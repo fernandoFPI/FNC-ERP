@@ -3,7 +3,6 @@ import { useMutation, useQuery } from '@apollo/client'
 import { useTranslation } from 'react-i18next'
 import { useTheme } from '../../theme/ThemeContext'
 import { useToastStore } from '../../store/toastStore'
-import { useAuthStore } from '../../store/authStore'
 import { Modal } from '../ui/Modal'
 import { ActionButton } from '../ui/ActionButton'
 import { Input } from '../ui/Input'
@@ -12,8 +11,9 @@ import { SearchableSelect } from '../ui/SearchableSelect'
 import { ReceiptDropZone } from './ReceiptDropZone'
 import { ADD_REVIEW_LINE } from '../../graphql/requisitions'
 import { PRODUCTS_QUERY } from '../../graphql/inventory'
-import { REQUEST_UPLOAD_URL, VENDORS_QUERY } from '../../graphql/procurement'
-import { uploadMimeType, uploadErrorDetail } from '../../lib/uploadMimeType'
+import { VENDORS_QUERY } from '../../graphql/procurement'
+import { uploadErrorDetail } from '../../lib/uploadMimeType'
+import { useReceiptUpload } from '../../hooks/useReceiptUpload'
 import { discountProblem } from '../../lib/purchaseDiscount'
 
 // Migration 330, playbook #116. In the organizer review he can add an item that was bought and forgotten: the line and its
@@ -55,7 +55,6 @@ export function AddReviewItemModal({
   const { t } = useTranslation()
   const { theme } = useTheme()
   const addToast = useToastStore((s) => s.addToast)
-  const accessToken = useAuthStore((s) => s.accessToken)
 
   const [productId, setProductId] = useState('')
   const [description, setDescription] = useState('')
@@ -81,9 +80,7 @@ export function AddReviewItemModal({
   const { data: vendorsData } = useQuery<{ vendors: (VendorRow | null)[] | null }>(VENDORS_QUERY, {
     skip: !open,
   })
-  const [requestUploadUrl] = useMutation<{ requestUploadUrl: { fileId: string } }>(
-    REQUEST_UPLOAD_URL,
-  )
+  const upload = useReceiptUpload()
   const [addLine] = useMutation(ADD_REVIEW_LINE)
 
   const products = useMemo(
@@ -135,33 +132,6 @@ export function AddReviewItemModal({
       setDescription('')
       if (!uom.trim() && p.uom) setUom(p.uom)
     }
-  }
-
-  async function upload(f: File): Promise<string> {
-    const { data } = await requestUploadUrl({
-      variables: {
-        filename: f.name,
-        mimeType: uploadMimeType(f),
-        sizeBytes: f.size,
-        category: 'attachment',
-      },
-    })
-    const fileId = data?.requestUploadUrl.fileId
-    if (!fileId) throw new Error(t('req.bought.couldNotPrepareUpload'))
-    const apiBase = import.meta.env.VITE_API_URL
-    const res = await fetch(`${apiBase}/api/v1/files/${fileId}/content`, {
-      method: 'POST',
-      body: f,
-      headers: {
-        'Content-Type': uploadMimeType(f),
-        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
-      },
-    })
-    if (!res.ok) {
-      const body = (await res.json().catch(() => ({}))) as { error?: { message?: string } }
-      throw new Error(body.error?.message ?? res.statusText)
-    }
-    return fileId
   }
 
   const fail = (message: string) => {

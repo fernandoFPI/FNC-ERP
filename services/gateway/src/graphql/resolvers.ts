@@ -39118,6 +39118,126 @@ const phase5MutationResolvers = {
     return getRequisitionForReturn(i.requisitionId)
   },
 
+  // A purchase that has no receipt photo (playbook #140). The review checks that every purchase has one (buyingGatesReason, gate 2) and
+  // the receipts window of the review is read-only, so a purchase that lost its photo (or never had it) blocked the whole review with
+  // nobody able to fix it. The organizer or an admin can attach one here, in Organizer Review only, and ONLY to a purchase that has none:
+  // the receipt of a purchase that has one is never replaced from here. The file must be one the caller just uploaded and nothing uses.
+  // The receipt is either a new file the caller just uploaded (fileId) or a photo this requisition already has on ANOTHER purchase
+  // (reuseAttachmentId): one bill often covers several items, and the same file is then attached to each purchase it covers (a second
+  // attachment row on the same file; removing one purchase's photo leaves the other's, see removeAttachment). Exactly one of the two.
+  attachReviewPurchaseReceipt: async (
+    _: unknown,
+    args: { purchaseId: string; fileId?: string | null; reuseAttachmentId?: string | null },
+    ctx: GQLContext,
+  ) => {
+    if (!ctx.auth) throw new Error('Unauthorized')
+    const auth = ctx.auth as GWAuth
+    if (!args.fileId === !args.reuseAttachmentId)
+      throw new Error('Give either a new receipt file or a photo this requisition already has, not both and not neither')
+    const found = await query<{ requisition_id: string }>(
+      `SELECT pl.requisition_id FROM po_line_purchases plp JOIN po_lines pl ON pl.id=plp.po_line_id WHERE plp.id=$1`,
+      [args.purchaseId],
+    )
+    const reqId = found.rows.at(0)?.requisition_id
+    if (!reqId) throw new Error('Purchase entry not found')
+    const isAdmin = await hasProcurementAuthorityGW(auth)
+
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN')
+      // Lock the requisition first (a submit landing at the same moment either goes first or sees this receipt), then the purchase.
+      const reqRow = await client.query<{
+        status: string
+        company_id: string
+        organizer_id: string | null
+      }>(`SELECT status, company_id, organizer_id FROM requisitions WHERE id=$1 FOR UPDATE`, [reqId])
+      const req = reqRow.rows.at(0)
+      if (!req || req.company_id !== auth.companyId) throw new Error('Purchase entry not found')
+      if (req.status !== 'organizer_review')
+        throw new Error('A receipt can be attached here only while the requisition is in Organizer Review')
+      if (
+        !canActOnReview({
+          callerId: auth.userId,
+          callerIsAdmin: isAdmin,
+          organizerId: req.organizer_id,
+        })
+      )
+        throw new Error(
+          "Only the requisition's organizer, or an admin, can attach a receipt in the review",
+        )
+      // A review reopened for a purchase order Finance sent back touches only that PO's purchases (playbook #129)
+      await assertPurchaseInHeldPOGW(client, reqId, args.purchaseId)
+
+      const purchase = await client.query<{
+        receipt_attachment_id: string | null
+        qty: string
+        actual_unit_price: string
+        currency_code: string
+        description: string
+      }>(
+        `SELECT plp.receipt_attachment_id, plp.qty, plp.actual_unit_price, plp.currency_code, pl.description
+           FROM po_line_purchases plp JOIN po_lines pl ON pl.id=plp.po_line_id
+          WHERE plp.id=$1 FOR UPDATE OF plp`,
+        [args.purchaseId],
+      )
+      const p = purchase.rows.at(0)
+      if (!p) throw new Error('Purchase entry not found')
+      if (p.receipt_attachment_id !== null)
+        throw new Error(
+          'This purchase already has a receipt. A receipt that is on a purchase is not replaced from the review',
+        )
+      let receiptFileId: string
+      let reusedFrom = ''
+      if (args.reuseAttachmentId) {
+        // A photo of ANOTHER purchase of this same requisition (never this purchase's own, never another requisition's or company's)
+        const source = await client.query<{ file_id: string; line_number: number; description: string }>(
+          `SELECT da.file_id, pl2.line_number, pl2.description
+             FROM document_attachments da
+             JOIN po_line_purchases p2 ON p2.id = da.entity_id
+             JOIN po_lines pl2 ON pl2.id = p2.po_line_id
+             JOIN files f ON f.id = da.file_id
+            WHERE da.id=$1 AND da.entity_type='po_line_purchase'
+              AND pl2.requisition_id=$2 AND p2.id <> $3
+              AND f.company_id=$4 AND f.status='attached'`,
+          [args.reuseAttachmentId, reqId, args.purchaseId, auth.companyId],
+        )
+        const s = source.rows.at(0)
+        if (!s) throw new Error("That photo is not one of this requisition's receipts")
+        receiptFileId = s.file_id
+        reusedFrom = ` (the photo of #${s.line_number} ${s.description})`
+      } else {
+        // The file: this company's, uploaded by the caller, confirmed and used by nothing (so a file of another document cannot be borrowed)
+        const fileId = args.fileId ?? ''
+        const file = await client.query(
+          `SELECT id FROM files
+            WHERE id=$1 AND company_id=$2 AND uploaded_by=$3 AND status='uploaded' AND category='attachment' FOR UPDATE`,
+          [fileId, auth.companyId, auth.userId],
+        )
+        if (!file.rows[0]) throw new Error('Receipt file not found or not yet uploaded')
+        receiptFileId = fileId
+      }
+      await attachPurchaseReceiptGW(client, args.purchaseId, receiptFileId, auth.userId)
+      await client.query(
+        `INSERT INTO requisition_approval_log (requisition_id, from_status, to_status, action, actor_id, notes)
+         VALUES ($1,'organizer_review','organizer_review','review_receipt_attached',$2,$3)`,
+        [
+          reqId,
+          auth.userId,
+          `Attached a receipt to ${p.description}: ${parseFloat(p.qty)} × ${parseFloat(p.actual_unit_price)} ${p.currency_code}${reusedFrom}`,
+        ],
+      )
+      await client.query(`UPDATE requisitions SET updated_at=NOW() WHERE id=$1`, [reqId])
+      await client.query('COMMIT')
+    } catch (e) {
+      await client.query('ROLLBACK')
+      throw e
+    } finally {
+      client.release()
+    }
+    void publishEntityChanged(auth.companyId, 'requisition', reqId, 'updated')
+    return getRequisitionForReturn(reqId)
+  },
+
   // A line that should not be there (migration 330): the organizer removes it in the review, with the reason. It counts as a
   // change a PO Admin has to approve, so what the line was (and what had been bought on it) is kept at the moment it goes.
   // A line the organizer added in this same review is simply taken back out: it was never approved, so there is nothing to keep.

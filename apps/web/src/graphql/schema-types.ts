@@ -2439,6 +2439,7 @@ export type Mutation = {
   attachDailyReportMachineryPhoto: ProjectDailyReportMachinery;
   attachFile: DocumentAttachment;
   attachReceiptPhoto: ReceiptPhoto;
+  attachReviewPurchaseReceipt: Requisition;
   auditJournalEntry: JournalEntry;
   bulkApproveOvertime?: Maybe<Array<Maybe<OvertimeLog>>>;
   bulkImportActivities: Scalars['Boolean']['output'];
@@ -3195,6 +3196,13 @@ export type MutationAttachReceiptPhotoArgs = {
   fileId: Scalars['ID']['input'];
   label?: InputMaybe<Scalars['String']['input']>;
   receiptId: Scalars['ID']['input'];
+};
+
+
+export type MutationAttachReviewPurchaseReceiptArgs = {
+  fileId?: InputMaybe<Scalars['ID']['input']>;
+  purchaseId: Scalars['ID']['input'];
+  reuseAttachmentId?: InputMaybe<Scalars['ID']['input']>;
 };
 
 

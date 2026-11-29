@@ -5779,6 +5779,15 @@ export type AddReviewLineMutationVariables = Exact<{
 
 export type AddReviewLineMutation = { addReviewLine: { id: string, status: string } };
 
+export type AttachReviewPurchaseReceiptMutationVariables = Exact<{
+  purchaseId: string | number;
+  fileId?: string | number | null | undefined;
+  reuseAttachmentId?: string | number | null | undefined;
+}>;
+
+
+export type AttachReviewPurchaseReceiptMutation = { attachReviewPurchaseReceipt: { id: string, status: string } };
+
 export type RemoveReviewLineMutationVariables = Exact<{
   requisitionId: string | number;
   lineId: string | number;

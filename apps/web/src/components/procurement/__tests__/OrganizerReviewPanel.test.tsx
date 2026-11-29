@@ -1208,10 +1208,11 @@ describe('in Arabic', () => {
 })
 
 describe('every text the panel asks for exists in both languages', () => {
-  // The panel, and the dialog it opens to add an item (its texts are in the same group).
+  // The panel, and the dialogs it opens to add an item and to attach a receipt (their texts are in the same group).
   const src = [
     'OrganizerReviewPanel.tsx',
     'AddReviewItemModal.tsx',
+    'AttachReceiptModal.tsx',
     'TakeFromStockModal.tsx',
     // the Lines table's own column header for the review
     '../../pages/procurement/requisitions/RequisitionDetail.tsx',

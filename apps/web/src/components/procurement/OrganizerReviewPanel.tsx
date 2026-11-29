@@ -14,6 +14,7 @@ import { StageActionBar } from './StageActionBar'
 import { LinePriceInput } from './LinePriceInput'
 import { EntityAttachments } from '../inventory/EntityAttachments'
 import { AddReviewItemModal } from './AddReviewItemModal'
+import { AttachReceiptModal } from './AttachReceiptModal'
 import { TakeFromStockModal } from './TakeFromStockModal'
 import { RowMenu } from './ListKit'
 import type { MenuItem } from './ListKit'
@@ -307,6 +308,8 @@ export function useOrganizerReview(
     currency: string
   } | null>(null)
   const [receiptsFor, setReceiptsFor] = useState<string | null>(null)
+  // The purchase that is being given a receipt photo (playbook #140), with the words that name it in the dialog.
+  const [attachFor, setAttachFor] = useState<{ id: string; label: string } | null>(null)
   const [sendBackOpen, setSendBackOpen] = useState(false)
   const [rejectOpen, setRejectOpen] = useState(false)
   const [reason, setReason] = useState('')
@@ -419,6 +422,8 @@ export function useOrganizerReview(
   const heldVendorIds = new Set(reopenedPos.map((p) => p.vendor_id))
   const canChangePurchase = (p: { vendor_id?: string | null }) =>
     canEdit && (!reopened || (!!p.vendor_id && heldVendorIds.has(p.vendor_id)))
+  const canAttachReceipt = (p: { vendor_id?: string | null; receipt_file_id?: string | null }) =>
+    canChangePurchase(p) && !p.receipt_file_id
   const lines = [...(requisition?.lines ?? [])]
     // the lines the fork made from the purchases are shown through their original line
     .filter((l) => !(reopened && l.origin_line_id))
@@ -519,6 +524,9 @@ export function useOrganizerReview(
     reopened,
     reopenedPos,
     canChangePurchase,
+    canAttachReceipt,
+    attachFor,
+    setAttachFor,
     showActions,
     onChanged,
     organizerName: requisition?.organizerName ?? '',
@@ -762,9 +770,26 @@ export function ReviewPurchasesCell({
                       {t('req.review.viewReceipts')}
                     </ActionButton>
                   ) : (
-                    <span style={{ color: theme.danger, fontSize: '13px' }}>
+                    <span
+                      data-testid="review-no-receipt"
+                      style={{ color: theme.danger, fontSize: '13px' }}
+                    >
                       {t('req.review.noReceipt')}
                     </span>
+                  )}
+                  {ctl.canAttachReceipt(p) && (
+                    <ActionButton
+                      fullWidth
+                      variant="outline"
+                      onClick={() => {
+                        ctl.setAttachFor({
+                          id: p.id,
+                          label: `${f.lineName}: ${fmt(p.qty)} @ ${fmt(purchaseUnitPrice(p))} ${p.currency_code}`,
+                        })
+                      }}
+                    >
+                      {t('req.review.attachReceipt')}
+                    </ActionButton>
                   )}
                 </div>
               </div>
@@ -793,6 +818,37 @@ export function ReviewPurchasesCell({
                   <div style={{ fontSize: '12px', color: theme.textSecondary }}>
                     {p.vendor_name ?? '—'} · {t('req.review.boughtBy')}: {p.bought_by_name ?? '—'}
                   </div>
+                  {!p.receipt_file_id && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <span
+                        data-testid="review-no-receipt"
+                        style={{ color: theme.danger, fontSize: '12px' }}
+                      >
+                        {t('req.review.noReceipt')}
+                      </span>
+                      {ctl.canAttachReceipt(p) && (
+                        <ActionButton
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            ctl.setAttachFor({
+                              id: p.id,
+                              label: `${f.lineName}: ${fmt(p.qty)} @ ${fmt(purchaseUnitPrice(p))} ${p.currency_code}`,
+                            })
+                          }}
+                        >
+                          {t('req.review.attachReceipt')}
+                        </ActionButton>
+                      )}
+                    </div>
+                  )}
                 </div>
                 {ctl.canChangePurchase(p) && (
                   <ActionButton
@@ -2038,6 +2094,19 @@ export function OrganizerReviewPanel({ ctl, barSlot }: OrganizerReviewPanelProps
       </Modal>
 
       {barSlot ? createPortal(bar, barSlot) : bar}
+
+      <AttachReceiptModal
+        purchase={ctl.attachFor}
+        // the requisition's other purchases: the photos on them can be reused (one bill often covers several items)
+        others={ctl.purchaseRows.map((r) => ({
+          id: r.id,
+          caption: r.vendor_name ? `${r.lineName} · ${r.vendor_name}` : r.lineName,
+        }))}
+        onClose={() => {
+          ctl.setAttachFor(null)
+        }}
+        onAttached={ctl.onChanged}
+      />
 
       <Modal
         open={ctl.receiptsFor !== null}

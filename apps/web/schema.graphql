@@ -261,6 +261,12 @@
     # Migration 330: in organizer_review the organizer can also add an item that was bought and forgotten (the line and its
     # purchase together, with the receipt) and remove a line with a reason. Both count as changes a PO Admin must approve.
     addReviewLine(input: AddReviewLineInput!): Requisition!
+    # A purchase with no receipt photo cannot pass the review's receipt check and the review's receipts window is read-only, so the
+    # organizer or an admin attaches one here, in organizer_review only, and only to a purchase that has none. fileId is a file the
+    # caller uploaded (status uploaded) that nothing uses yet.
+    # Exactly one of fileId (a new file) and reuseAttachmentId (a photo the requisition already has on another of its purchases:
+    # one bill often covers several items).
+    attachReviewPurchaseReceipt(purchaseId: ID!, fileId: ID, reuseAttachmentId: ID): Requisition!
     removeReviewLine(requisitionId: ID!, lineId: ID!, reason: String!): Requisition!
     # Migration 332: take the part of a line that was not bought from stock instead (it reserves the stock; the Store Out is
     # made when the purchase orders are), and put it back. A PO Admin approves it with the other changes.

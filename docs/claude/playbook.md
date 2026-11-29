@@ -4598,3 +4598,59 @@ Don't re-derive, check these first.
     verified in a browser, in Arabic on a real page or on a phone. Tests: `services/gateway/tests/po-return-to-organizer-review.test.ts` (6 more),
     web `poReturnToOrganizerPage.test.tsx`, `components/procurement/__tests__/OrganizerReviewFinanceFlags.test.tsx` and `RequisitionDetailReview.test.tsx`.
     Related to #129, #24, #36, #58.
+
+140. **A check that blocks a screen the person cannot fix from: the review demanded a receipt photo on every purchase, and its own
+    receipts window was read-only.** REQ-2026-0147 (Nishtimani Factory) sat in Organizer Review, reopened when Finance sent
+    NF-PO-2026-0182 back, and the organizer got "Attach a receipt photo to every recorded purchase before finishing buying" with
+    nothing on the page to attach one to. Read-only production SELECTs (three, rolled back) showed 10 purchases and 10 photos:
+    purchase #2 had TWO photos (attached one second apart) and purchase #5 (Circular Light energetic ZDL1110-Y 25W, 3 x 11,000 IQD,
+    bought 13 Nov) had none and never had one on record. A viewer that shows "10 receipts" looked complete: the check counts purchases
+    that have a photo, not photos. How the photo went is not known: the requisition had passed Finish Buying on 21 Nov under the same
+    check, nothing in `audit_log` or the requisition log names it, and removing a photo from a purchase (`removeAttachment`, playbook #21)
+    clears the link without a trace. Do not guess the cause from the symptom; say what the data shows and what it does not.
+    The dead end is the class: the check (`buyingGatesReason`, gate 2) also runs when the organizer confirms or submits the review, the
+    review's receipts dialog is `readOnly` (`EntityAttachments`), Items Bought is read-only in the review statuses, and the generic
+    `attachFile` has no screen there. A rule written for the buying step, carried into a later step, needs a way to satisfy it at that
+    step (same family as #116f2: a refusal rule from the buying step that a review step is meant to correct). Grep every message that
+    names something the person must DO ("Attach...", "Record...", "Choose...") and walk to the screen where they would do it.
+    Fix (the user chose it over a one-off data fix): `attachReviewPurchaseReceipt(purchaseId, fileId)` in the gateway and an **Attach
+    receipt** button on a purchase that has none, in the review. Rules, all enforced on the server and mirrored on the screen:
+    only the organizer or an admin (`canActOnReview`, the same people as Change; a PO Admin, a buyer and a stranger are refused), only in
+    `organizer_review` (not once submitted for approval, not after the purchase orders exist), only for a purchase with NO receipt (one that
+    already has a photo is never replaced from here: "already has a receipt"), in a reopened review only for the returned order's
+    purchases (`assertPurchaseInHeldPOGW`, the same rule as Change), the file must be this company's, uploaded by the caller, confirmed
+    (`status='uploaded'`, so a file another document already uses cannot be borrowed) and a plain attachment; the requisition row is
+    locked first so a submit landing at the same moment either goes first or sees the receipt; one log row, `review_receipt_attached`,
+    names the purchase. It reuses `attachPurchaseReceiptGW`, the helper `recordLinePurchase` and `addReviewLine` use, so there is one
+    way a receipt is linked. Not changed: the receipts window of the review stays read-only (no replacing a photo, no deleting), and a
+    PO Admin who only approves cannot attach (the table the user approved).
+    Web: `AttachReceiptModal` (one file, upload then attach, the server's own message on a refusal, cannot be closed or sent twice
+    while it works, forgets the file when closed) and the shared `hooks/useReceiptUpload.ts`, which the add-an-item form now uses too
+    instead of its own copy of the upload code. The panel says "No receipt" on the purchase itself (desktop: under the vendor line, no
+    need to open the line; phone: in the sheet) and the button sits there; `ReviewController.canAttachReceipt` is the one rule.
+    Tests: `services/gateway/tests/requisition-review-attach-receipt.test.ts` (22, real Postgres through the real mutations: the dead end
+    end to end (confirm is refused, attach, confirm works), the log row and the link, who may, the stages, every file refusal, a reopened
+    review, the lost photo made with the real `detachFile`), web `AttachReceiptModal.test.tsx` (15, the real upload hook with the network
+    mocked), `OrganizerReviewAttachReceipt.test.tsx` (10: desktop, phone sheet, who sees it, reopened review). Mutation-checked: 30 (12 on
+    the server, 18 on the web), all killed after four survived and each named a missing test: a file of another company uploaded by the
+    same person (the uploader check alone covered the company check), Escape while busy (the disabled button hid the missing guard in
+    `close`), several files chosen at once (a second pick gives only one file), and the busy flag not reset after a success, which would
+    have left the dialog stuck for the next purchase. Not verified in a browser or on the real REQ-2026-0147; after a deploy the organizer
+    attaches the photo of line 5 from the review. Needs the gateway restarted (#19). Related to #21, #115, #116, #129, #48, #131.
+    **Same day, reuse of a photo the requisition already has.** In the real case one bill covers several items, so the purchase without a
+    photo should point at the bill another purchase already carries, not at a new upload ("make that item one of the existing"). The
+    mutation takes EXACTLY ONE of `fileId` (a new upload) and `reuseAttachmentId` (an attachment of another purchase); the reuse branch
+    accepts only an attachment of entity type `po_line_purchase`, on a purchase of THIS requisition and not the target itself, whose file is
+    this company's and still `attached`, then adds a second `document_attachments` row on the same file (`attachPurchaseReceiptGW`, one way
+    to link); removing one purchase's photo leaves the other's (`removeAttachment` only reverts the file status when no attachment is left,
+    #21). The log note says which purchase the photo came from. The dialog (`AttachReceiptModal`) offers "Upload a photo" or "Use a photo
+    already here" (the second only when the requisition has other purchases), and reads the other purchases' photos through
+    `hooks/useRequisitionReceiptPhotos.ts`. Traps. (a) The reading lives in a child component (`ExistingPhotos`) that is mounted only in the
+    reuse choice: the dialog is always mounted by the panel, so a hook that needs the Apollo client in the dialog itself crashed every older
+    test that mocks `@apollo/client` without `useApolloClient` (73 of 77 panel tests, "Invariant Violation"), and a closed dialog should read
+    nothing anyway. (b) A mocked `useApolloClient` that returns a new object per call hangs vitest (#60.3): hoist one stable client. (c) A
+    heredoc-built edit script turned the template string `${r.lineName} · ${r.vendor_name}` into ` · ` (the shell expanded the variables);
+    the panel test that checks the captions caught it: after any scripted edit that contains `${`, read the line back (#69). Mutation-checked:
+    20 more (7 server, 13 web), four survived first and each named a missing test: a photo whose file is no longer `attached`, the "Loading the
+    photos" text, the choice chip not locked while an upload is being sent, and the entity type the photos are read with. Tests now: gateway
+    `requisition-review-attach-receipt.test.ts` 32, `AttachReceiptModal.test.tsx` 27, `OrganizerReviewAttachReceipt.test.tsx` 11.
