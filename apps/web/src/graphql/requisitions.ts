@@ -666,6 +666,20 @@ export const ADD_REVIEW_LINE = gql`
   }
 `
 
+// A purchase with no receipt photo gets one in the review (playbook #140): the organizer or an admin, in Organizer Review only, either a new file (fileId) or a photo the requisition already has on another purchase (reuseAttachmentId).
+export const ATTACH_REVIEW_PURCHASE_RECEIPT = gql`
+  mutation AttachReviewPurchaseReceipt($purchaseId: ID!, $fileId: ID, $reuseAttachmentId: ID) {
+    attachReviewPurchaseReceipt(
+      purchaseId: $purchaseId
+      fileId: $fileId
+      reuseAttachmentId: $reuseAttachmentId
+    ) {
+      id
+      status
+    }
+  }
+`
+
 export const REMOVE_REVIEW_LINE = gql`
   mutation RemoveReviewLine($requisitionId: ID!, $lineId: ID!, $reason: String!) {
     removeReviewLine(requisitionId: $requisitionId, lineId: $lineId, reason: $reason) {
