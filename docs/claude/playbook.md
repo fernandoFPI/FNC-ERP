@@ -4598,3 +4598,20 @@ Don't re-derive, check these first.
     verified in a browser, in Arabic on a real page or on a phone. Tests: `services/gateway/tests/po-return-to-organizer-review.test.ts` (6 more),
     web `poReturnToOrganizerPage.test.tsx`, `components/procurement/__tests__/OrganizerReviewFinanceFlags.test.tsx` and `RequisitionDetailReview.test.tsx`.
     Related to #129, #24, #36, #58.
+
+142. **A dashboard total that sums every status counts what was refused and what was never filed.** The expense claims dashboard
+    (`GET /finance/expense-claims/dashboard`, `ExpenseClaimDashboard.tsx`) rolled up `SUM(total_amount)` per employee with no status
+    condition (its own comment said "every claim, every status"), and the page's "Total Claimed" card and "Total Claims" count were
+    computed in the browser from the full list, so a rejected claim (and a draft) was added to every figure. The advance dashboard did
+    not have the fault: its queries and `/summary` already select `status IN ('approved','partially_settled')`, so a rejected advance
+    cannot reach them; it was reported with the expense one, so check which screen before assuming both. Fix: the rollups (per employee,
+    and a new `totals` per currency that feeds the card and the claim count) share ONE SQL fragment, `DASHBOARD_UNCOUNTED_STATUSES_SQL`
+    (`status NOT IN ('draft','rejected')`), and the page reads them instead of summing the list in the browser; the "All Claims" list
+    still carries every claim with its status badge so a rejected one can be found. It is a deny-list of two statuses, so a status added
+    later counts by default, which shows up as a figure that is too high, not as an amount that silently vanishes (the opposite default
+    from #33). How to spot it: a total whose rows include a status badge you would not call "claimed"; a figure computed in the browser
+    from a list that the server also rolls up (two places to keep in step); `SUM(...)` with no status filter over a table with a
+    workflow status. Tests: `services/finance/tests/expense-claims-dashboard-totals.test.ts` (real Postgres through the route, 5,
+    claims in a currency of their own so the shared test company cannot move the numbers; both halves of the fix mutation-checked: drafts
+    counted again fails 3, the totals query unfiltered fails 2). Not verified in a browser. Related to #33, #89 (a total across a
+    dimension it should not span), #24.
