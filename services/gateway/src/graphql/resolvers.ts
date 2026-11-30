@@ -2937,6 +2937,81 @@ async function assertQtyNotBelowReceivedGW(
     )
 }
 
+// "Use stock instead" in a REOPENED review (playbook #143). The purchase is removed at once (so the review shows the item as
+// covered from stock and the stock is reserved), but its PO line stays on the returned purchase order, locked, until the review is
+// approved: deleting it now would also delete its comments and could not be put back exactly. The PO lines that must go at approval
+// are written into the undo entry of the requisition line (`po_line_drops`), so Undo has nothing to restore on the PO and the approval
+// knows what to remove. Returns every PO line id still waiting to go, across the whole requisition.
+async function pendingStockDropsGW(run: Runner, reqId: string): Promise<string[]> {
+  const r = await run(
+    `SELECT DISTINCT d.value AS id
+       FROM po_lines root
+       CROSS JOIN LATERAL jsonb_array_elements(COALESCE(root.review_stock_undo, '[]'::jsonb)) e(value)
+       CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(e.value->'po_line_drops', '[]'::jsonb)) d(value)
+      WHERE root.requisition_id=$1`,
+    [reqId],
+  )
+  return r.rows.map((x) => String(x.id))
+}
+
+// Every PO line of the held purchase orders that will no longer be on its order once the review is approved because of stock:
+// the lines written into the undo entries (their purchase was removed and they are deleted), plus a requisition line that IS its
+// PO line and whose purchase is gone (it stays as a stock line and is detached from the order). A line that keeps a purchase and
+// only gives up part of its quantity is split, but its order keeps a line for it, so it does not leave.
+async function pendingStockLeaversGW(
+  run: Runner,
+  reqId: string,
+  held: HeldPOGW[],
+): Promise<string[]> {
+  const drops = await pendingStockDropsGW(run, reqId)
+  const r = await run(
+    `SELECT id FROM po_lines
+      WHERE po_id = ANY($1::uuid[]) AND origin_line_id IS NULL AND COALESCE(qty_from_stock,0) > 0 AND purchase_id IS NULL`,
+    [held.map((h) => h.id)],
+  )
+  return [...new Set([...drops, ...r.rows.map((x) => String(x.id))])]
+}
+
+// What stops these PO lines from leaving their purchase order, in plain words: something received, invoiced, returned or settled
+// against them (the same list Remove item uses), and a held PO would be left with no line. `already` is what other uses of stock
+// already plan to drop, so several of them cannot together empty a purchase order. Returns the first reason, or null.
+async function reopenedDropBlockReasonGW(
+  run: Runner,
+  reqId: string,
+  held: HeldPOGW[],
+  dropIds: string[],
+  already: string[],
+  // lines whose identity on the order changes (a requisition line that is its PO line and is split in two): checked for what
+  // is received or invoiced against them, but they do not count as leaving the order
+  alsoBlock: string[] = [],
+): Promise<string | null> {
+  if (dropIds.length === 0 && alsoBlock.length === 0) return null
+  const blocks = (
+    await lineRemovalBlocks(run, [...new Set([...dropIds, ...alsoBlock])], { requisitionId: reqId })
+  )
+    .map((b) => ({
+      ...b,
+      reasons: b.reasons.filter((x) => x !== 'other lines were split from it'),
+    }))
+    .filter((b) => b.reasons.length > 0)
+  if (blocks.length > 0)
+    return blocks
+      .map((b) => `"${b.description}" can't leave its purchase order: ${b.reasons.join('; ')}.`)
+      .join(' ')
+  const all = [...new Set([...already, ...dropIds])]
+  for (const h of held) {
+    const c = await run(
+      `SELECT COUNT(*) AS c, COUNT(*) FILTER (WHERE id = ANY($2::uuid[])) AS gone FROM po_lines WHERE po_id=$1`,
+      [h.id, all],
+    )
+    const count = parseInt(String(c.rows[0]?.c ?? '0'), 10)
+    const gone = parseInt(String(c.rows[0]?.gone ?? '0'), 10)
+    if (gone > 0 && count - gone <= 0)
+      return `This would leave purchase order ${h.po_number} with no items: ask an administrator to cancel the purchase order instead`
+  }
+  return null
+}
+
 // Removing an item in a REOPENED review (playbook #129). The requisition line is the item the organizer sees; behind it are the
 // PO line(s) its purchases became, on the held purchase orders. They can go only if every one of them is on a held PO, nothing is
 // received or invoiced against them, no stock covers part of the item, and each held PO keeps at least one line. The purchases
@@ -3164,6 +3239,117 @@ async function reapplyHeldPurchaseOrdersGW(
   action: 'confirm_review' | 'approve_review',
 ): Promise<void> {
   const counts = await reviewCountsGW(reqId, organizerId, client)
+  const runHere: Runner = (sql, params) => client.query(sql, params)
+  const droppedByPo = new Map<string, number>()
+  // Items the organizer covered from stock instead of their purchase (playbook #143). After the fork a requisition line whose
+  // purchase covered all of it IS its PO line, so there are three things to do, all under the checks made when stock was chosen
+  // (something may have been received or invoiced since):
+  //  1. a PO line made from the item whose purchase was removed is deleted;
+  //  2. the item itself, its purchase gone: it leaves the order and stays on the requisition as a stock line;
+  //  3. the item itself, part of it from stock and a purchase kept: split in two, the purchase's PO line is a new line made from the
+  //     item (the way the fork does it for a partly stock item) and the item stays on the requisition as the stock part.
+  const heldIds = held.map((h) => h.id)
+  const stockDrops = await pendingStockDropsGW(runHere, reqId)
+  const leavers = await pendingStockLeaversGW(runHere, reqId, held)
+  const splitRoots = (
+    await client.query<{ id: string }>(
+      `SELECT id FROM po_lines
+        WHERE po_id = ANY($1::uuid[]) AND origin_line_id IS NULL AND COALESCE(qty_from_stock,0) > 0 AND purchase_id IS NOT NULL
+        FOR UPDATE`,
+      [heldIds],
+    )
+  ).rows.map((x) => x.id)
+  if (leavers.length > 0 || splitRoots.length > 0) {
+    const why = await reopenedDropBlockReasonGW(runHere, reqId, held, leavers, [], splitRoots)
+    if (why) throw new Error(why)
+  }
+  if (stockDrops.length > 0) {
+    const gone = await client.query<{ id: string; po_id: string }>(
+      `DELETE FROM po_lines WHERE id = ANY($1::uuid[]) AND po_id = ANY($2::uuid[]) RETURNING id, po_id`,
+      [stockDrops, heldIds],
+    )
+    // the cost booked for a delivered line and the history of dead receipts go first, as when a line is removed
+    await dropDirectDeliveryCost(
+      client,
+      gone.rows.map((g) => g.id),
+    )
+    for (const g of gone.rows) droppedByPo.set(g.po_id, (droppedByPo.get(g.po_id) ?? 0) + 1)
+  }
+  const detach = leavers.filter((id) => !stockDrops.includes(id))
+  if (detach.length > 0) {
+    // RETURNING would give the order AFTER the update (none), so read it first
+    const was = await client.query<{ id: string; po_id: string }>(
+      `SELECT id, po_id FROM po_lines WHERE id = ANY($1::uuid[]) AND po_id = ANY($2::uuid[])`,
+      [detach, heldIds],
+    )
+    await client.query(
+      `UPDATE po_lines
+          SET po_id=NULL, audit_status='pending', audit_note=NULL, audit_flagged_by_email=NULL, audit_flagged_at=NULL
+        WHERE id = ANY($1::uuid[])`,
+      [was.rows.map((g) => g.id)],
+    )
+    for (const g of was.rows) droppedByPo.set(g.po_id, (droppedByPo.get(g.po_id) ?? 0) + 1)
+  }
+  for (const rootId of splitRoots) {
+    const x = (
+      await client.query<{
+        po_id: string
+        requisition_id: string
+        line_number: number
+        description: string | null
+        product_id: string | null
+        unit_price: string | null
+        initial_unit_price: string | null
+        actual_unit_price: string | null
+        currency_code: string
+        uom: string | null
+        account_id: string | null
+        cost_center_id: string | null
+        approved_unit_price: string | null
+        purchase_id: string
+      }>(
+        `SELECT po_id, requisition_id, line_number, description, product_id, unit_price, initial_unit_price, actual_unit_price,
+                currency_code, uom, account_id, cost_center_id, approved_unit_price, purchase_id
+           FROM po_lines WHERE id=$1`,
+        [rootId],
+      )
+    ).rows.at(0)
+    if (!x) continue
+    // the item first leaves the order (the order has one line per line number), then the purchase gets its own line
+    await client.query(
+      `UPDATE po_lines
+          SET po_id=NULL, purchase_id=NULL, qty_ordered=qty_from_stock, total_price=0, in_stock=true,
+              audit_status='pending', audit_note=NULL, audit_flagged_by_email=NULL, audit_flagged_at=NULL
+        WHERE id=$1`,
+      [rootId],
+    )
+    await client.query(
+      `INSERT INTO po_lines
+         (po_id, requisition_id, line_number, description, product_id, qty_ordered, unit_price, initial_unit_price,
+          actual_unit_price, currency_code, uom, total_price, account_id, cost_center_id, approved_unit_price,
+          qty_from_stock, in_stock, origin_line_id, purchase_id, audit_status)
+       SELECT $1, $2, $3, $4, $5, plp.qty, $6::numeric, $7::numeric, $8::numeric, $9, $10, plp.qty * COALESCE($6::numeric, 0),
+              $11, $12, $13::numeric, 0, false, $14, plp.id, 'pending'
+         FROM po_line_purchases plp WHERE plp.id=$15`,
+      [
+        x.po_id,
+        x.requisition_id,
+        x.line_number,
+        x.description,
+        x.product_id,
+        x.unit_price,
+        x.initial_unit_price,
+        x.actual_unit_price,
+        x.currency_code,
+        x.uom,
+        x.account_id,
+        x.cost_center_id,
+        x.approved_unit_price,
+        rootId,
+        x.purchase_id,
+      ],
+    )
+  }
   for (const po of held) {
     const purchases = await client.query<{
       id: string
@@ -3267,12 +3453,24 @@ async function reapplyHeldPurchaseOrdersGW(
       target === 'goods_received' ? 'reopen_receiving' : 'resubmit_to_finance',
       auth,
       `Review ${action === 'approve_review' ? 'approved again' : 'confirmed'}: ${changed} line(s) changed, ${added} added` +
+        (droppedByPo.get(po.id) ? `, ${droppedByPo.get(po.id)} line(s) moved to stock` : '') +
         (target === 'goods_received'
           ? '. A quantity was raised or an item added: record a receipt for the extra, then send it to Finance review again'
           : ''),
     )
   }
   if (counts.added > 0 || counts.removed > 0) await refreshApprovedTotalsGW(client, reqId)
+  // Stock the organizer took in this review gets its draft Store Out only now, once approved, so nobody can issue it to the
+  // project before (idempotent: only the part no Store Out covers yet). Same as the first review (playbook #117).
+  if (counts.stocked > 0) {
+    const full = await client.query(`SELECT * FROM requisitions WHERE id=$1`, [reqId])
+    await coverRequisitionStockLines(
+      client,
+      full.rows[0] as Record<string, unknown>,
+      auth.companyId,
+      auth.userId,
+    )
+  }
   // The review is over: its marks no longer count toward a later one.
   await client.query(
     `UPDATE po_line_purchases plp
@@ -3354,6 +3552,7 @@ interface UndoEntryGW {
   location_id: string
   replaced_added: number
   line_before: {
+    qty_ordered?: string | null
     qty_from_stock: string | null
     in_stock: boolean | null
     source_location_id: string | null
@@ -3366,6 +3565,12 @@ interface UndoEntryGW {
     review_stock_at: string | null
   }
   line_after_from_stock: number
+  // Made while the review was reopened for a purchase order Finance sent back (playbook #143): the PO lines of the purchases that
+  // were removed (`po_line_drops`) leave their purchase order when the review is approved, and `po_line_links` says which
+  // purchase each was made from so Undo can link it back.
+  reopened?: boolean
+  po_line_drops?: string[]
+  po_line_links?: { purchase_id: string; po_line_id: string }[]
   removed: { purchase: Record<string, unknown>; attachments: Record<string, unknown>[] }[]
   reduced: {
     id: string
@@ -39676,7 +39881,12 @@ const phase5MutationResolvers = {
     if (!ctx.auth) throw new Error('Unauthorized')
     const auth = ctx.auth as GWAuth
     const req = await loadRequisitionInReviewGW(args.requisitionId, auth, 'organizer_review')
-    await assertNotReopenedGW(args.requisitionId, 'Using stock instead of the purchases')
+    // In a review reopened for purchase orders Finance sent back this is available too (playbook #143), under extra checks below.
+    const heldAtStart = await heldPurchaseOrdersGW(
+      (sql, params) => query(sql, params),
+      args.requisitionId,
+    )
+    const reopened = heldAtStart.length > 0
     const isAdmin = await hasProcurementAuthorityGW(auth)
     if (
       !canActOnReview({
@@ -39701,11 +39911,17 @@ const phase5MutationResolvers = {
       )
       if (locked.rows.at(0)?.status !== 'organizer_review')
         throw new Error('Stock can be used only while the requisition is in Organizer Review')
+      const heldNow = reopened
+        ? await heldPurchaseOrdersGW((sql, params) => client.query(sql, params), args.requisitionId)
+        : []
+      if (reopened && heldNow.length === 0)
+        throw new Error('The review is no longer reopened: reload the page')
 
       const lineRes = await client.query<{
         description: string | null
         product_id: string | null
         po_id: string | null
+        origin_line_id: string | null
         qty_ordered: string
         qty_from_stock: string | null
         source_location_id: string | null
@@ -39718,7 +39934,7 @@ const phase5MutationResolvers = {
         review_stock_by: string | null
         review_stock_at: string | null
       }>(
-        `SELECT description, product_id, po_id, qty_ordered, qty_from_stock, source_location_id,
+        `SELECT description, product_id, po_id, origin_line_id, qty_ordered, qty_from_stock, source_location_id,
                 in_stock, total_price, short_marked_at, short_marked_by, short_reason,
                 review_stock_qty, review_stock_by, review_stock_at
            FROM po_lines WHERE id=$1 AND requisition_id=$2 FOR UPDATE`,
@@ -39726,7 +39942,18 @@ const phase5MutationResolvers = {
       )
       const line = lineRes.rows.at(0)
       if (!line) throw new Error('That line is not part of this requisition')
-      if (line.po_id) throw new Error('This line already belongs to a purchase order')
+      // After the fork a requisition line whose purchase covered all of it IS the PO line (it has a po_id); a line that was
+      // partly stock or short stays on the requisition and its purchases are separate lines made from it. A reopened review
+      // can use stock on either kind, as long as the purchase order is one Finance sent back.
+      if (line.origin_line_id)
+        throw new Error('This is a line made from another one: use stock on the item it belongs to')
+      const onPo = !!line.po_id
+      if (onPo && !(reopened && heldNow.some((h) => h.id === line.po_id)))
+        throw new Error(
+          reopened
+            ? `This item is on a purchase order that was not sent back: only ${heldNow.map((h) => h.po_number).join(', ')} can be changed in this review`
+            : 'This line already belongs to a purchase order',
+        )
       itemName = line.description?.trim() || 'the item'
       if (!line.product_id) throw new Error('A custom (non-catalog) item has no stock to use')
 
@@ -39776,13 +40003,24 @@ const phase5MutationResolvers = {
           WHERE m.po_line_id=$1 AND h.status <> 'cancelled'`,
         [args.lineId],
       )
-      if (storeOut.rows.length > 0)
+      // (In a reopened review an item that was part stock when the orders were made has a Store Out for that part, which this does
+      // not touch: only what is added now is covered, and only at approval.)
+      if (!reopened && storeOut.rows.length > 0)
         throw new Error(
           `"${itemName}" already has a Store Out (${storeOut.rows.map((r) => r.issue_number).join(', ')}): cancel it first`,
         )
 
+      // A reopened review: every purchase of the item must be on a purchase order Finance sent back (or be of a vendor with one,
+      // for an item added in this review), or the change would reach a purchase order that is not open to it.
+      if (reopened)
+        for (const p of purchases.rows)
+          await assertPurchaseInHeldPOGW(client, args.requisitionId, p.id)
+
       const fromStock = parseFloat(line.qty_from_stock ?? '0')
-      const toCover = parseFloat(line.qty_ordered) - fromStock
+      const bought = purchases.rows.reduce((s, p) => s + parseFloat(p.qty), 0)
+      // In a reopened review only what was BOUGHT can come from stock instead (the rest of the item was already stock or accepted
+      // short when the purchase orders were made); in the first review it is everything not yet covered.
+      const toCover = reopened ? bought : parseFloat(line.qty_ordered) - fromStock
       if (!(toCover > 0.0001)) throw new Error(`"${itemName}" is already fully covered from stock`)
       const wanted = args.qty == null ? toCover : Number(args.qty)
       if (!(wanted > 0)) throw new Error('qty must be greater than 0')
@@ -39792,8 +40030,13 @@ const phase5MutationResolvers = {
         throw new Error(
           `"${itemName}" already draws ${fromStock} from another location: take the rest from the same one`,
         )
-      const bought = purchases.rows.reduce((s, p) => s + parseFloat(p.qty), 0)
       const split = splitStockQuantity({ toCover, bought, take: wanted })
+      // A part of an item that was bought in several purchases is not offered in a reopened review (which purchase would give it up
+      // is the organizer's call): take the whole item, or lower the purchases one at a time with Change.
+      if (reopened && !split.all && purchases.rows.length > 1)
+        throw new Error(
+          `"${itemName}" was bought in ${purchases.rows.length} purchases: take all of it from stock, or lower the purchases one at a time with Change`,
+        )
       await reserveReviewStockGW(client, line.product_id, args.sourceLocationId, split.take)
 
       // Which purchases give up quantity: all of them when everything is replaced, otherwise the newest first.
@@ -39804,6 +40047,62 @@ const phase5MutationResolvers = {
             split.reduceBy,
           )
       const byId = new Map(purchases.rows.map((p) => [p.id, p]))
+
+      // Reopened review: what leaves a purchase order (the PO lines of the purchases that are removed entirely) must be free to go,
+      // and what is reduced must not drop below what was already received. The PO lines themselves leave at approval.
+      const poLineDrops: string[] = []
+      const poLineLinks: { purchase_id: string; po_line_id: string }[] = []
+      if (reopened) {
+        const mapped = await client.query<{
+          id: string
+          purchase_id: string
+          qty_received: string | null
+          description: string | null
+        }>(
+          `SELECT id, purchase_id, qty_received, description FROM po_lines WHERE purchase_id = ANY($1::uuid[]) FOR UPDATE`,
+          [purchases.rows.map((p) => p.id)],
+        )
+        const lineOfPurchase = new Map(mapped.rows.map((m) => [m.purchase_id, m]))
+        const run: Runner = (sql, params) => client.query(sql, params)
+        // PO lines that stop being on the purchase order, and the line itself when it is split (see reapplyHeldPurchaseOrdersGW)
+        const leaving: string[] = []
+        const splitting: string[] = []
+        for (const step of plan) {
+          const target = lineOfPurchase.get(step.id)
+          if (!target) continue // an item added in this review: no PO line yet
+          const received = parseFloat(target.qty_received ?? '0')
+          const isTheLineItself = target.id === args.lineId
+          if (step.after === null) {
+            if (received > 0.00005)
+              throw new Error(
+                `"${itemName}" already has ${received} received on the purchase order: reverse the receipt first, or take from stock only the part that is not received`,
+              )
+            leaving.push(target.id)
+            // a line made from this one is deleted at approval; the line itself stays, as a stock line, off the order
+            if (!isTheLineItself) poLineDrops.push(target.id)
+            poLineLinks.push({ purchase_id: step.id, po_line_id: target.id })
+          } else if (isTheLineItself) {
+            // part of an item that IS its PO line: the line is split in two at approval, which moves what hangs off it, so
+            // nothing may be received or invoiced against it
+            if (received > 0.00005)
+              throw new Error(
+                `"${itemName}" already has ${received} received on the purchase order: reverse the receipt first`,
+              )
+            splitting.push(target.id)
+          } else {
+            await assertQtyNotBelowReceivedGW(run, step.id, step.after)
+          }
+        }
+        const why = await reopenedDropBlockReasonGW(
+          run,
+          args.requisitionId,
+          heldNow,
+          leaving,
+          await pendingStockLeaversGW(run, args.requisitionId, heldNow),
+          splitting,
+        )
+        if (why) throw new Error(why)
+      }
       const removedRows: { purchase: Record<string, unknown>; attachments: unknown[] }[] = []
       const reducedRows: {
         id: string
@@ -39872,12 +40171,21 @@ const phase5MutationResolvers = {
         }
       }
 
-      const newFromStock = split.all ? parseFloat(line.qty_ordered) : fromStock + split.take
+      // After the fork a line that stayed on the requisition holds only what was NOT bought (stock / accepted short) as its
+      // ordered quantity, so what comes back from the purchases is added to it; a line that IS its PO line keeps its quantity.
+      const newFromStock = reopened
+        ? fromStock + split.take
+        : split.all
+          ? parseFloat(line.qty_ordered)
+          : fromStock + split.take
+      const newOrdered =
+        reopened && !onPo ? parseFloat(line.qty_ordered) + split.take : parseFloat(line.qty_ordered)
       const undoEntry = {
         took: split.take,
         location_id: args.sourceLocationId,
         replaced_added: removedSnapshots.length,
         line_before: {
+          qty_ordered: line.qty_ordered,
           qty_from_stock: line.qty_from_stock,
           in_stock: line.in_stock,
           source_location_id: line.source_location_id,
@@ -39892,14 +40200,17 @@ const phase5MutationResolvers = {
         line_after_from_stock: newFromStock,
         removed: removedRows,
         reduced: reducedRows,
+        ...(reopened
+          ? { reopened: true, po_line_drops: poLineDrops, po_line_links: poLineLinks }
+          : {}),
       }
       await client.query(
         `UPDATE po_lines
-            SET qty_from_stock=$2::numeric, in_stock=($2::numeric >= qty_ordered), source_location_id=$3,
-                total_price = ${toPurchaseTotalSql({ price: 'COALESCE(unit_price, 0)', fromStock: '$2::numeric' })},
-                short_marked_at = CASE WHEN $2::numeric >= qty_ordered THEN NULL ELSE short_marked_at END,
-                short_marked_by = CASE WHEN $2::numeric >= qty_ordered THEN NULL ELSE short_marked_by END,
-                short_reason = CASE WHEN $2::numeric >= qty_ordered THEN NULL ELSE short_reason END,
+            SET qty_ordered=$8::numeric, qty_from_stock=$2::numeric, in_stock=($2::numeric >= $8::numeric), source_location_id=$3,
+                total_price = ${toPurchaseTotalSql({ price: 'COALESCE(unit_price, 0)', fromStock: '$2::numeric', ordered: '$8::numeric' })},
+                short_marked_at = CASE WHEN $2::numeric >= $8::numeric THEN NULL ELSE short_marked_at END,
+                short_marked_by = CASE WHEN $2::numeric >= $8::numeric THEN NULL ELSE short_marked_by END,
+                short_reason = CASE WHEN $2::numeric >= $8::numeric THEN NULL ELSE short_reason END,
                 review_stock_qty = COALESCE(review_stock_qty,0) + $4::numeric, review_stock_by=$5::uuid, review_stock_at=NOW(),
                 review_replaced = CASE WHEN $6::jsonb = '[]'::jsonb THEN review_replaced
                                        ELSE COALESCE(review_replaced, '[]'::jsonb) || $6::jsonb END,
@@ -39913,6 +40224,7 @@ const phase5MutationResolvers = {
           auth.userId,
           JSON.stringify(removedSnapshots),
           JSON.stringify([undoEntry]),
+          newOrdered,
         ],
       )
       const touched = removedRows.length + reducedRows.length
@@ -39972,7 +40284,12 @@ const phase5MutationResolvers = {
     if (!ctx.auth) throw new Error('Unauthorized')
     const auth = ctx.auth as GWAuth
     const req = await loadRequisitionInReviewGW(args.requisitionId, auth, 'organizer_review')
-    await assertNotReopenedGW(args.requisitionId, 'Undoing a use of stock')
+    // In a reopened review only a use of stock made in it can be undone (playbook #143): an older one belongs to purchases that
+    // became purchase order lines long ago.
+    const heldAtStart = await heldPurchaseOrdersGW(
+      (sql, params) => query(sql, params),
+      args.requisitionId,
+    )
     const isAdmin = await hasProcurementAuthorityGW(auth)
     if (
       !canActOnReview({
@@ -40007,11 +40324,20 @@ const phase5MutationResolvers = {
       )
       const line = lineRes.rows.at(0)
       if (!line) throw new Error('That line is not part of this requisition')
-      if (line.po_id) throw new Error('This line already belongs to a purchase order')
+      // a requisition line that IS its PO line (a purchase covered all of it) is still on the returned purchase order in a
+      // reopened review; it leaves it only at approval
+      if (line.po_id && !heldAtStart.some((h) => h.id === line.po_id))
+        throw new Error('This line already belongs to a purchase order')
       const name = line.description?.trim() || 'the item'
       const entries = line.review_stock_undo ?? []
       const entry = entries.at(-1)
       if (!entry) throw new Error(`There is nothing to undo for "${name}"`)
+      if (heldAtStart.length > 0 && !entry.reopened)
+        throw new Error(
+          `"${name}" was covered from stock before the purchase orders were created, so it can't be undone while the review is reopened`,
+        )
+      if (heldAtStart.length === 0 && entry.reopened)
+        throw new Error(`"${name}" can't be undone: it was made in a review that is already over`)
 
       const storeOut = await client.query<{ issue_number: string }>(
         `SELECT DISTINCT h.issue_number
@@ -40019,7 +40345,27 @@ const phase5MutationResolvers = {
           WHERE m.po_line_id=$1 AND h.status <> 'cancelled'`,
         [args.lineId],
       )
-      if (storeOut.rows.length > 0)
+      // In a reopened review the Store Out of the part that was stock before is normal; what counts is that nothing covers the
+      // quantity this use of stock added (that Store Out is only made at approval).
+      const coveredQty = entry.reopened
+        ? parseFloat(
+            String(
+              (
+                await client.query<{ q: string }>(
+                  `SELECT COALESCE(SUM(m.qty_issued), 0) AS q -- currency-safe: a stock quantity
+                     FROM project_material_issue_lines m JOIN project_material_issues h ON h.id = m.issue_id
+                    WHERE m.po_line_id=$1 AND h.status <> 'cancelled'`,
+                  [args.lineId],
+                )
+              ).rows[0]?.q ?? '0',
+            ),
+          )
+        : 0
+      if (
+        entry.reopened
+          ? coveredQty > parseFloat(entry.line_before.qty_from_stock ?? '0') + 0.0001
+          : storeOut.rows.length > 0
+      )
         throw new Error(
           `"${name}" already has a Store Out (${storeOut.rows.map((r) => r.issue_number).join(', ')}): cancel it before undoing`,
         )
@@ -40068,6 +40414,18 @@ const phase5MutationResolvers = {
           [JSON.stringify(r.purchase)],
         )
       }
+      // Reopened review: the PO line each purchase was made from is still on its purchase order (it only leaves at approval), but
+      // deleting the purchase cleared its link. Put the link back; if the line is no longer there nothing can be restored.
+      for (const l of entry.po_line_links ?? []) {
+        const up = await client.query(
+          `UPDATE po_lines SET purchase_id=$1 WHERE id=$2 AND purchase_id IS NULL`,
+          [l.purchase_id, l.po_line_id],
+        )
+        if (up.rowCount !== 1)
+          throw new Error(
+            `"${name}" can't be undone: its line on the purchase order is no longer there`,
+          )
+      }
       for (const r of entry.reduced)
         await client.query(
           `UPDATE po_line_purchases
@@ -40101,7 +40459,8 @@ const phase5MutationResolvers = {
             SET qty_from_stock=$2::numeric, in_stock=$3::boolean, source_location_id=$4::uuid, total_price=$5::numeric,
                 short_marked_at=$6::timestamptz, short_marked_by=$7::uuid, short_reason=$8,
                 review_stock_qty=$9::numeric, review_stock_by=$10::uuid, review_stock_at=$11::timestamptz,
-                review_replaced=$12::jsonb, review_stock_undo=$13::jsonb
+                review_replaced=$12::jsonb, review_stock_undo=$13::jsonb,
+                qty_ordered=COALESCE($14::numeric, qty_ordered)
           WHERE id=$1`,
         [
           args.lineId,
@@ -40117,6 +40476,7 @@ const phase5MutationResolvers = {
           b.review_stock_at,
           replacedLeft.length > 0 ? JSON.stringify(replacedLeft) : null,
           entriesLeft.length > 0 ? JSON.stringify(entriesLeft) : null,
+          b.qty_ordered ?? null,
         ],
       )
       await client.query(
@@ -42186,6 +42546,14 @@ const phase5MutationResolvers = {
         [reqId],
       )
       if (r.status === 'sourcing') {
+        // The review that created the purchase orders is over: what it took from stock no longer counts as a change of this
+        // round, and its undo entries (purchases that became PO lines long ago) must never be put back (playbook #143).
+        await client.query(
+          `UPDATE po_lines
+              SET review_stock_undo=NULL, review_stock_qty=NULL, review_stock_by=NULL, review_stock_at=NULL
+            WHERE requisition_id=$1 AND (review_stock_undo IS NOT NULL OR review_stock_qty IS NOT NULL)`,
+          [reqId],
+        )
         await reqTransition(
           client,
           reqId,

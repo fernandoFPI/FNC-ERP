@@ -4654,3 +4654,67 @@ Don't re-derive, check these first.
     20 more (7 server, 13 web), four survived first and each named a missing test: a photo whose file is no longer `attached`, the "Loading the
     photos" text, the choice chip not locked while an upload is being sent, and the entity type the photos are read with. Tests now: gateway
     `requisition-review-attach-receipt.test.ts` 32, `AttachReceiptModal.test.tsx` 27, `OrganizerReviewAttachReceipt.test.tsx` 11.
+
+142. **A dashboard total that sums every status counts what was refused and what was never filed.** The expense claims dashboard
+    (`GET /finance/expense-claims/dashboard`, `ExpenseClaimDashboard.tsx`) rolled up `SUM(total_amount)` per employee with no status
+    condition (its own comment said "every claim, every status"), and the page's "Total Claimed" card and "Total Claims" count were
+    computed in the browser from the full list, so a rejected claim (and a draft) was added to every figure. The advance dashboard did
+    not have the fault: its queries and `/summary` already select `status IN ('approved','partially_settled')`, so a rejected advance
+    cannot reach them; it was reported with the expense one, so check which screen before assuming both. Fix: the rollups (per employee,
+    and a new `totals` per currency that feeds the card and the claim count) share ONE SQL fragment, `DASHBOARD_UNCOUNTED_STATUSES_SQL`
+    (`status NOT IN ('draft','rejected')`), and the page reads them instead of summing the list in the browser; the "All Claims" list
+    still carries every claim with its status badge so a rejected one can be found. It is a deny-list of two statuses, so a status added
+    later counts by default, which shows up as a figure that is too high, not as an amount that silently vanishes (the opposite default
+    from #33). How to spot it: a total whose rows include a status badge you would not call "claimed"; a figure computed in the browser
+    from a list that the server also rolls up (two places to keep in step); `SUM(...)` with no status filter over a table with a
+    workflow status. Tests: `services/finance/tests/expense-claims-dashboard-totals.test.ts` (real Postgres through the route, 5,
+    claims in a currency of their own so the shared test company cannot move the numbers; both halves of the fix mutation-checked: drafts
+    counted again fails 3, the totals query unfiltered fails 2). Not verified in a browser. Related to #33, #89 (a total across a
+    dimension it should not span), #24.
+
+143. **A rule written for "the requisition line" meets the fork's two shapes: after the purchase orders exist the line can BE its PO line.**
+    Finance returned NF-PO-2026-0184 with "use it from factory" on one line (NF-REQ-2026-0174), and the organizer's menu in the reopened
+    review offered only Remove item: #129 had left stock out of a reopened review on purpose, assuming a returned PO only needs price,
+    quantity, currency, add or remove. The user asked for "Use stock instead" there, all of an item or part (decided: whole or part; the
+    store keeper signs off as for any stock taken in a review). My first rules said "the PO line leaves the order", and the first test run
+    showed that was too simple: `forkChildPurchaseOrders` has TWO shapes. When nothing else covers the line (`mutateOriginal`: no stock,
+    not marked short) the requisition line ITSELF becomes the first PO line (`po_id` set, `purchase_id` set), and further purchases are
+    lines made from it (`origin_line_id`); when the line was part stock or short it stays on the requisition with only the not-bought
+    quantity as `qty_ordered`, and every purchase is a made line. So "the item", "its PO line" and "what the review shows" are one row in
+    the first shape and two kinds of row in the second, and every receipt, invoice, stock move and comment hangs off the PO line's id.
+    Fix (`replaceReviewPurchasesWithStock` and `undoReviewStockInstead`, `reapplyHeldPurchaseOrdersGW`; no migration):
+    (a) *Nothing leaves the order until approval.* The purchase and its receipt go at once and the stock is reserved, as in the first review,
+    but the PO line stays on the locked order: deleting it now would delete its comments (`po_line_comments` cascade) and could not be put
+    back exactly. The lines that must go are written into the undo entry (`po_line_drops`, with `po_line_links` so Undo can relink them,
+    because deleting a purchase clears `po_lines.purchase_id` through ON DELETE SET NULL), and the entry carries `reopened: true`.
+    (b) *Three end states at approval,* one function, all before the purchases are re-applied: a line made from the item whose purchase was
+    removed is deleted; the item itself with its purchase gone is detached (`po_id` NULL), staying as a stock line; the item itself with
+    part from stock and a purchase kept is SPLIT, the way the fork shapes a part-stock item (the purchase gets a new line made from the
+    item, the item stays on the requisition as the stock part). A split moves the PO line's identity, so nothing may be received or
+    invoiced against it (the same list Remove item uses, `lineRemovalBlocks`); a made line that only gets a lower quantity needs only the
+    received check. Each order must keep at least one line, counting what other uses of stock already plan to take away
+    (`pendingStockLeaversGW`); the checks run when stock is chosen AND again at approval.
+    (c) *"Ordered" differs by shape,* so a reopened review can cover only what was BOUGHT: a kept requisition line's `qty_ordered` is the
+    remainder, and what comes back from the purchases is added to it (and `qty_from_stock`), and Undo restores `qty_ordered` too. A part of
+    an item bought in several purchases is refused (which purchase gives it up is the organizer's call; take all of it, or Change them).
+    (d) *The Store Out and the reservation work as in the first review:* reserved at once (the usual shelf rules), the draft Store Out made
+    only when the review is approved (`coverRequisitionStockLines`, idempotent: it tops up an item that already had a Store Out for its
+    earlier stock part, so the "already has a Store Out" refusal is skipped in a reopened review and Undo only refuses when a Store Out
+    covers the quantity this use of stock added).
+    (e) *A new round starts clean.* A mark that outlives its review resurrects things: the first review's `review_stock_undo` entries refer
+    to purchases deleted before the orders existed, and Undo in a reopened review would have put one back as an order line. They (and
+    `review_stock_qty`, which would force a store keeper sign-off for nothing) are cleared when Finance sends the first order back, and a
+    reopened review refuses an entry that is not marked `reopened`.
+    How to spot the class: a feature that acts on "the line" after the fork; read what the fork did to that row (`git grep mutateOriginal`),
+    then ask which tables point at its id. Tooling traps met: `pnpm exec` in a worktree with junctioned `node_modules` tries to reinstall
+    (aborted only by the no-TTY guard; call the binaries with node); a Python script that inserted text with `\n` into a CRLF file left mixed
+    endings that no later exact-match script could find (normalise, or use the Edit tool, which tolerates both); `RETURNING` after an UPDATE
+    that clears `po_id` returns the NEW (empty) value, so read the order first; a mutation script written through a heredoc lost its
+    backslashes again (#69). Mutation-checked: 12 gateway mutations (drops not deleted, no detach, no split, no Store Out at approval,
+    received goods allowed, emptying an order allowed, stale marks kept, no relink on Undo, an old entry accepted, a purchase of an order
+    not sent back accepted, a part of a multi-purchase item accepted, the kept line's ordered quantity not raised), two survived first and
+    each named a missing test (the split's end state, the two-purchase refusal); 1 web mutation. Not done: part of an item that already
+    has goods received (reverse the receipt first), Take from stock and Put back in a reopened review, a new vendor. Not verified in a
+    browser or on production (NF-REQ-2026-0174 can use it after the deploy). Tests: `services/gateway/tests/requisition-reopened-use-stock.test.ts`
+    (18, real Postgres through the real mutations: whole, part, approval with the store keeper, both shapes, two purchases, Undo, every
+    refusal, a new round, the real schema), `OrganizerReviewReopened.test.tsx` (menu rules). Related to #117, #118, #120, #123, #129, #131, #45.

@@ -30,9 +30,18 @@ interface EmployeeRollup {
   total_amount: number
 }
 
+interface CurrencyTotal {
+  currency_code: string
+  claim_count: number
+  total_amount: number
+}
+
 interface Dashboard {
+  // Every claim, for the list at the bottom (rejected and draft ones included).
   claims: DashboardClaim[]
+  // Rolled up by the server over the claims that count: not rejected, not draft.
   by_employee: EmployeeRollup[]
+  totals: CurrencyTotal[]
 }
 
 // Groups rows that may be split per-currency (either every claim for the
@@ -93,10 +102,12 @@ export default function ExpenseClaimDashboard() {
     void load()
   }, [load])
 
-  const totalByCurrency = sumByCurrency(data?.claims ?? [])
+  // The card and both counts come from the server's rollup, which leaves out
+  // rejected and draft claims; the list below still shows every claim.
+  const totalByCurrency = sumByCurrency(data?.totals ?? [])
   const totalCurrencies = sortedCurrencies(totalByCurrency)
   const employeeCount = new Set((data?.by_employee ?? []).map((e) => e.employee_id)).size
-  const claimCount = data?.claims.length ?? 0
+  const claimCount = (data?.totals ?? []).reduce((s, r) => s + Number(r.claim_count), 0)
 
   // Re-groups the (possibly per-currency-split) by_employee rows from the
   // backend into one visual row per employee, each with its own per-currency
