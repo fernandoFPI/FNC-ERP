@@ -3,14 +3,14 @@
 // no "Send back to Items Bought", the lines the fork made from the purchases hidden behind their original line. The server enforces
 // all of it (po-return-to-organizer-review.test.ts); these tests pin that the screen does not offer what the server refuses.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, renderHook, screen, fireEvent, within } from '@testing-library/react'
+import { cleanup, render, renderHook, screen, fireEvent, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import type * as ApolloClientModule from '@apollo/client'
 import i18n from '../../../i18n'
 import { ThemeProvider } from '../../../theme/ThemeContext'
 import { ReviewHarness } from './reviewHarness'
 import { useOrganizerReview } from '../OrganizerReviewPanel'
-import type { ReviewData, ReviewRequisition } from '../OrganizerReviewPanel'
+import type { ReviewData, ReviewLineRow, ReviewRequisition } from '../OrganizerReviewPanel'
 
 vi.mock('@apollo/client', async (importOriginal) => {
   const actual = await importOriginal<typeof ApolloClientModule>()
@@ -198,11 +198,45 @@ describe('Change', () => {
 })
 
 describe("a line's menu", () => {
-  it('offers only Remove item in a reopened review, never the stock actions', () => {
+  it('offers Use stock instead and Remove item in a reopened review, but not Take from stock or Put back', () => {
     show(reopened())
+    expect(menuItemOf('Pipe 20mm', 'Use stock instead')).not.toBeNull()
     expect(menuItemOf('Pipe 20mm', 'Remove item')).not.toBeNull()
     expect(menuItemOf('Pipe 20mm', 'Take from stock')).toBeNull()
-    expect(menuItemOf('Pipe 20mm', 'Use stock instead')).toBeNull()
+    expect(menuItemOf('Pipe 20mm', 'Put back')).toBeNull()
+  })
+
+  it('offers Use stock instead for an item that was part stock when the orders were made (its ordered quantity is only the stock part)', () => {
+    const r = reopened()
+    r.lines[0] = {
+      ...r.lines[0],
+      qty: '2',
+      qty_from_stock: '2',
+      purchases: [purchase({ qty: '3' })],
+    } as ReviewLineRow
+    show(r)
+    expect(menuItemOf('Pipe 20mm', 'Use stock instead')).not.toBeNull()
+  })
+
+  it('does not offer Use stock instead for a catalog item bought on an order that did not come back', () => {
+    const r = reopened()
+    r.lines[1] = {
+      ...r.lines[1],
+      product_id: 'prod-2',
+      product_name: 'Valve body',
+    } as ReviewLineRow
+    show(r)
+    expect(screen.queryByRole('button', { name: 'More actions for Valve body' })).toBeNull()
+  })
+
+  it('offers Undo only for a use of stock made in this review', () => {
+    const r = reopened()
+    r.lines[0] = { ...r.lines[0], review_can_undo_stock: true } as ReviewLineRow
+    show(r)
+    expect(menuItemOf('Pipe 20mm', 'Undo')).not.toBeNull()
+    cleanup()
+    show(reopened())
+    expect(menuItemOf('Pipe 20mm', 'Undo')).toBeNull()
   })
 
   it('has no menu at all for a line bought on an order that did not come back', () => {

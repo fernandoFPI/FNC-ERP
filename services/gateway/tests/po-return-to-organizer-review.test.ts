@@ -437,9 +437,7 @@ describe('what the reopened review does not offer', () => {
     await expect(
       M.takeReviewLineFromStock(null, { requisitionId: f.reqId, lineId: f.lines[0], locationId: userIds.admin, qty: 1 }, org),
     ).rejects.toThrow(/is not available while the review is reopened/)
-    await expect(
-      M.replaceReviewPurchasesWithStock(null, { requisitionId: f.reqId, lineId: f.lines[0], locationId: userIds.admin }, org),
-    ).rejects.toThrow(/is not available while the review is reopened/)
+    // Use stock instead IS available in a reopened review since playbook #143: requisition-reopened-use-stock.test.ts
     await expect(
       M.sendBackToBuying(null, { requisitionId: f.reqId, reason: 'x' }, org),
     ).rejects.toThrow(/Sending the requisition back to the buyers is not available/)
