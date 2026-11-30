@@ -412,18 +412,21 @@ expenseClaimsRouter.get('/mine', asyncHandler(async (req, res) => {
 
 // ─── Company-wide claims dashboard ──────────────────────────────────────────
 //
-// Every claim, every status — a full overview rather than just the
-// posted-but-unpaid "outstanding" slice it used to be scoped to. Each
-// claim's own status badge (below) still shows what's actually owed vs.
-// paid vs. rejected vs. still pending; this view's job is just to roll
-// all of it up by employee.
+// The claims LIST holds every claim, every status, so a person can still find
+// a rejected or draft one. The TOTALS (`totals`, `by_employee`) leave out what
+// is not an amount anyone is claiming: a rejected claim was refused and a
+// draft was never filed. One SQL fragment feeds both rollups so the card, the
+// employee rows and both counts cannot disagree. A status added later counts
+// by default (deny-list of the two that do not), which is the visible way to
+// be wrong, not a silently missing amount.
+const DASHBOARD_UNCOUNTED_STATUSES_SQL = `status NOT IN ('draft','rejected')`
 
 expenseClaimsRouter.get(
   '/dashboard',
   requirePermission('finance.expenses.view', 'view'),
   asyncHandler(async (req, res) => {
     try {
-      const [claims, byEmployee] = await Promise.all([
+      const [claims, byEmployee, totals] = await Promise.all([
         query(
           `SELECT id, claim_number, employee_id, employee_name, total_amount, currency_code, status, created_at, approved_at
            FROM expense_claims
@@ -441,13 +444,24 @@ expenseClaimsRouter.get(
                   COUNT(*)::INT AS claim_count,
                   COALESCE(SUM(total_amount),0) AS total_amount
            FROM expense_claims
-           WHERE company_id=$1
+           WHERE company_id=$1 AND ${DASHBOARD_UNCOUNTED_STATUSES_SQL}
            GROUP BY employee_id, employee_name, currency_code
            ORDER BY total_amount DESC`,
           [getAuth(req).companyId],
         ),
+        // The card's figure and the claim count: one row per currency.
+        query(
+          `SELECT currency_code,
+                  COUNT(*)::INT AS claim_count,
+                  COALESCE(SUM(total_amount),0) AS total_amount
+           FROM expense_claims
+           WHERE company_id=$1 AND ${DASHBOARD_UNCOUNTED_STATUSES_SQL}
+           GROUP BY currency_code
+           ORDER BY currency_code`,
+          [getAuth(req).companyId],
+        ),
       ])
-      sendOk(res, { claims: claims.rows, by_employee: byEmployee.rows })
+      sendOk(res, { claims: claims.rows, by_employee: byEmployee.rows, totals: totals.rows })
     } catch (err) {
       sendError(res, 500, 'INTERNAL_ERROR', 'Failed to load dashboard', err)
     }
