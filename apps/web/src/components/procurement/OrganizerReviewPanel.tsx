@@ -248,6 +248,9 @@ function lineFacts(l: ReviewLineRow) {
   const bought = purchases.reduce((s, p) => s + num(p.qty), 0)
   return {
     purchases,
+    /** Everything bought on the line. In a reopened review this is what can come from stock instead (the rest of the item was
+     * already stock or accepted short when the purchase orders were made). */
+    bought,
     lineName: lineNameOf(l),
     added: !!l.review_added_at,
     /** What is left to cover on the line: ordered, minus stock, minus what was bought (zero or more). */
@@ -1141,6 +1144,30 @@ export function reviewLineMenuItems(
   const f = lineFacts(line)
   const items: MenuItem[] = []
   if (ctl.reopened) {
+    // Finance asked to use it from stock: the item can come from stock instead of its purchase, all of it or part, when every
+    // purchase of it is on a purchase order Finance sent back (playbook #143). Take from stock and Put back stay unavailable.
+    const onHeldOrders =
+      f.purchases.length > 0 && f.purchases.every((p) => ctl.canChangePurchase(p))
+    if (onHeldOrders && f.hasProduct && f.bought > 0.0001)
+      items.push({
+        label: t('req.review.useStock'),
+        onClick: () => {
+          ctl.setStockFor({
+            id: line.id,
+            name: f.lineName,
+            shortfall: f.bought,
+            location: f.fromStock > 0 ? f.stockLocation : null,
+            mode: 'replace',
+          })
+        },
+      })
+    if (f.canUndo)
+      items.push({
+        label: t('req.review.undoStock'),
+        onClick: () => {
+          void ctl.undoStock({ variables: { requisitionId: ctl.requisitionId, lineId: line.id } })
+        },
+      })
     if (f.purchases.length > 0 && f.purchases.every((p) => ctl.canChangePurchase(p)))
       items.push({
         label: t('req.review.removeItem'),
