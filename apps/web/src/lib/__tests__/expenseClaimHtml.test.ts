@@ -32,3 +32,39 @@ describe('buildExpenseClaimHTML line numbers', () => {
     expect(firstCells(html)).toEqual(['1', '2', '3'])
   })
 })
+
+describe('buildExpenseClaimHTML escaping (playbook #54)', () => {
+  it('prints database text as text, never as markup', () => {
+    const evil = '<img src=x onerror=alert(1)>'
+    const html = buildExpenseClaimHTML({
+      ...base,
+      claimNumber: evil,
+      employeeName: evil,
+      requestedByName: evil + 'b',
+      approvedByName: evil,
+      paidByName: evil,
+      description: evil,
+      companyName: evil,
+      lines: [
+        {
+          lineNumber: 1,
+          expenseDate: '2026-03-03',
+          categoryName: evil,
+          accountCode: evil,
+          accountName: evil,
+          description: evil,
+          amount: 10,
+        },
+      ],
+    })
+    expect(html).not.toContain('<img src=x')
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;')
+  })
+
+  it('still prints ordinary text and amounts unchanged', () => {
+    const html = buildExpenseClaimHTML(base)
+    expect(html).toContain('Nadia')
+    expect(html).toContain('Taxi')
+    expect(html).toContain('35,000.00 IQD')
+  })
+})

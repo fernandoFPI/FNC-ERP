@@ -6492,7 +6492,9 @@
       "cashbox": "Cashbox",
       "approveAdvance": "Approve Advance",
       "approveHint": "Approving sends the request to the cashbox handler, who pays it out of a cashbox.",
-      "costCenterHint": "An expense claim or settlement against this advance is booked to it, and is refused without one. Choose it if you know it."
+      "costCenterHint": "An expense claim or settlement against this advance is booked to it, and is refused without one. Choose it if you know it.",
+      "print": "Print",
+      "printAdvance": "Print Advance Request — {{advance_number}}"
     }
   },
   "proj": {

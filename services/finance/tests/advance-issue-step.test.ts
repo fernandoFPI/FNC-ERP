@@ -248,6 +248,11 @@ describe('the request', () => {
     expect(found.project_code).toBe(`${PREFIX}PRJ`)
     expect(found.rejection_reason).toBe('Amount is too high')
     expect(found.can_revise).toBe(true)
+    // what the requester's printed form needs: the dates it shows and the balance (never issued here, so those are null / zero)
+    expect(found).toMatchObject({ employee_name: expect.any(String), issued_at: null, approved_at: null })
+    expect(found.submitted_at).not.toBeNull()
+    expect(Number(found.returned_amount)).toBe(0)
+    expect(Number(found.outstanding_amount)).toBe(5000)
     const strangers = await request(app).get('/finance/advances/mine').set(bearer(strangerToken))
     expect(strangers.body.data).toEqual([]) // no employee record: nothing of the owner's is shown
   })
