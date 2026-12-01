@@ -14,6 +14,9 @@ import { Textarea } from '../ui/Textarea'
 import { AmountDisplay } from '../ui/AmountDisplay'
 import { api } from '../../lib/axios'
 import { useToastStore } from '../../store/toastStore'
+import { useCompany } from '../../hooks/useCompany'
+import { buildAdvanceHTML } from '../../lib/advanceHtml'
+import { PrintPreviewModal } from './PrintPreviewModal'
 
 export interface MyAdvance {
   id: string
@@ -28,6 +31,15 @@ export interface MyAdvance {
   rejection_reason?: string | null
   // From GET /finance/advances/mine: the same rule the server applies on save (the person who filed it, or an admin).
   can_revise?: boolean
+  // Also from /mine, used only for the printed form.
+  employee_name?: string | null
+  created_at?: string | null
+  submitted_at?: string | null
+  approved_at?: string | null
+  issued_at?: string | null
+  settled_amount?: number | string | null
+  returned_amount?: number | string | null
+  outstanding_amount?: number | string | null
 }
 
 const errorMessage = (err: unknown, fallback: string): string => {
@@ -180,11 +192,17 @@ export function MyAdvanceModal({
 }) {
   const { t } = useTranslation()
   const { theme } = useTheme()
+  const { activeCompany } = useCompany()
   // Which request the form is open for (not a boolean): a different request always opens in read mode.
   const [editingId, setEditingId] = useState<string | null>(null)
+  // Which request's printed form is open (an id, so a different request never opens with the print window up).
+  const [printingId, setPrintingId] = useState<string | null>(null)
   // Closing the popup ends the edit, so the same request reopens in read mode too.
   useEffect(() => {
-    if (!advance) setEditingId(null)
+    if (!advance) {
+      setEditingId(null)
+      setPrintingId(null)
+    }
   }, [advance])
 
   const rejected = advance?.status === 'rejected'
@@ -209,8 +227,26 @@ export function MyAdvanceModal({
                 {advance.project_code} — {advance.project_name}
               </span>
             )}
-            {canRevise && !editing && (
-              <span style={{ marginInlineStart: 'auto' }}>
+            <span
+              style={{
+                marginInlineStart: 'auto',
+                display: 'flex',
+                gap: '8px',
+                alignItems: 'center',
+              }}
+            >
+              {!editing && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setPrintingId(advance.id)
+                  }}
+                >
+                  {t('fin.advRequest.print')}
+                </Button>
+              )}
+              {canRevise && !editing && (
                 <Button
                   variant="primary"
                   size="sm"
@@ -220,8 +256,8 @@ export function MyAdvanceModal({
                 >
                   {t('fin.advRequest.editResubmit')}
                 </Button>
-              </span>
-            )}
+              )}
+            </span>
           </div>
 
           {hintKey && !editing && (
@@ -275,6 +311,37 @@ export function MyAdvanceModal({
             </div>
           )}
         </div>
+      )}
+      {advance && printingId === advance.id && (
+        <PrintPreviewModal
+          open
+          onClose={() => {
+            setPrintingId(null)
+          }}
+          title={t('fin.advRequest.printAdvance', { advance_number: advance.advance_number })}
+          iframeTitle={advance.advance_number}
+          html={buildAdvanceHTML({
+            advanceNumber: advance.advance_number,
+            employeeName: advance.employee_name ?? '',
+            currencyCode: advance.currency_code,
+            amount: Number(advance.amount),
+            statusLabel,
+            purpose: advance.purpose,
+            projectLabel: advance.project_code
+              ? `${advance.project_code} — ${advance.project_name ?? ''}`.trim()
+              : null,
+            createdAt: advance.created_at,
+            submittedAt: advance.submitted_at,
+            approvedAt: advance.approved_at,
+            issuedAt: advance.issued_at,
+            settledAmount: advance.settled_amount == null ? null : Number(advance.settled_amount),
+            returnedAmount:
+              advance.returned_amount == null ? null : Number(advance.returned_amount),
+            outstandingAmount:
+              advance.outstanding_amount == null ? null : Number(advance.outstanding_amount),
+            companyName: activeCompany?.name,
+          })}
+        />
       )}
     </Modal>
   )

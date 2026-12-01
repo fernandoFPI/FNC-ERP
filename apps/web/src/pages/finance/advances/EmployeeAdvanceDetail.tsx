@@ -16,6 +16,9 @@ import { useToastStore } from '../../../store/toastStore'
 import { advanceStatusLabel } from '../../../lib/advanceStatus'
 import { IssueAdvanceModal } from '../../../components/finance/IssueAdvanceModal'
 import { MyAdvanceModal } from '../../../components/finance/MyAdvanceModal'
+import { PrintPreviewModal } from '../../../components/finance/PrintPreviewModal'
+import { buildAdvanceHTML } from '../../../lib/advanceHtml'
+import { useCompany } from '../../../hooks/useCompany'
 
 interface Settlement {
   id: string
@@ -203,6 +206,8 @@ export default function EmployeeAdvanceDetail() {
   const addToast = useToastStore((s) => s.addToast)
   const [showIssue, setShowIssue] = useState(false)
   const [showRevise, setShowRevise] = useState(false)
+  const [showPrint, setShowPrint] = useState(false)
+  const { activeCompany } = useCompany()
   const [advance, setAdvance] = useState<Advance | null>(null)
   const [glAccounts, setGlAccounts] = useState<GLAccount[]>([])
   const [costCenters, setCostCenters] = useState<CostCenter[]>([])
@@ -696,6 +701,15 @@ export default function EmployeeAdvanceDetail() {
               }}
             >
               {t('fin.advDetail.back')}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setShowPrint(true)
+              }}
+            >
+              {t('fin.advRequest.print')}
             </Button>
             {canEdit && advance.status === 'draft' && (
               <Button variant="primary" size="sm" onClick={() => void act('submit')} disabled={acting}>
@@ -1607,6 +1621,40 @@ export default function EmployeeAdvanceDetail() {
           void load()
         }}
       />
+
+      {showPrint && (
+        <PrintPreviewModal
+          open
+          onClose={() => {
+            setShowPrint(false)
+          }}
+          title={t('fin.advRequest.printAdvance', { advance_number: advance.advance_number })}
+          iframeTitle={advance.advance_number}
+          html={buildAdvanceHTML({
+            advanceNumber: advance.advance_number,
+            employeeName: advance.employee_name,
+            currencyCode: advance.currency_code,
+            amount: Number(advance.amount),
+            statusLabel: advanceStatusLabel(advance.status),
+            purpose: advance.purpose,
+            projectLabel: advance.project_code
+              ? `${advance.project_code} — ${advance.project_name ?? ''}`.trim()
+              : null,
+            costCenterLabel: advance.cost_center_name
+              ? `${advance.cost_center_code ?? ''} · ${advance.cost_center_name}`.trim()
+              : null,
+            cashboxName: advance.cashbox_name,
+            createdAt: advance.created_at,
+            submittedAt: advance.submitted_at,
+            approvedAt: advance.approved_at,
+            issuedAt: advance.issued_at,
+            settledAmount: Number(advance.settled_amount),
+            returnedAmount: Number(advance.returned_amount),
+            outstandingAmount: Number(advance.outstanding_amount),
+            companyName: activeCompany?.name,
+          })}
+        />
+      )}
 
       {/* A rejected request, corrected and sent again by whoever filed it (or an admin). */}
       <MyAdvanceModal

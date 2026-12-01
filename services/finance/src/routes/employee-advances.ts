@@ -509,7 +509,8 @@ employeeAdvancesRouter.get('/mine', asyncHandler(async (req, res) => {
     const r = await query(
       `SELECT a.id, a.advance_number, a.employee_id, a.employee_name, a.purpose, a.project_id,
               p.code AS project_code, p.name AS project_name, a.amount, a.settled_amount, a.outstanding_amount,
-              a.currency_code, a.status, a.rejection_reason, a.rejected_at, a.created_at, a.updated_at
+              a.currency_code, a.status, a.rejection_reason, a.rejected_at, a.created_at, a.updated_at,
+              a.submitted_at, a.approved_at, a.issued_at, a.returned_amount
        FROM employee_advances a
        LEFT JOIN projects p ON p.id = a.project_id AND p.company_id = a.company_id
        WHERE a.company_id=$1 AND a.employee_id=$2

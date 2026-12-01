@@ -9,6 +9,9 @@ import { EntityAttachments } from '../inventory/EntityAttachments'
 import { ExpenseClaimEditor, type EditableClaimLine } from './ExpenseClaimEditor'
 import { ExpenseLineFlag } from './ExpenseLineFlag'
 import { lineFlagState } from '../../lib/expenseClaimFlags'
+import { useCompany } from '../../hooks/useCompany'
+import { buildExpenseClaimHTML } from '../../lib/expenseClaimHtml'
+import { PrintPreviewModal } from './PrintPreviewModal'
 
 export interface MyExpenseClaim {
   id: string
@@ -23,6 +26,12 @@ export interface MyExpenseClaim {
   rejection_reason?: string | null
   // From GET /finance/expense-claims/mine: the same rule the server applies on save.
   can_revise?: boolean
+  // Also from /mine (the whole claim row), used only for the printed form.
+  employee_name?: string | null
+  created_at?: string | null
+  submitted_at?: string | null
+  approved_at?: string | null
+  paid_at?: string | null
   lines?: (Omit<EditableClaimLine, 'category_id' | 'line_number' | 'amount'> & {
     category_id?: string | null
     line_number?: number
@@ -52,11 +61,14 @@ export function MyExpenseClaimModal({
 }) {
   const { t } = useTranslation()
   const { theme } = useTheme()
+  const { activeCompany } = useCompany()
   const [editing, setEditing] = useState(false)
+  const [printing, setPrinting] = useState(false)
 
-  // A different claim opens in read mode.
+  // A different claim opens in read mode, with no print window up.
   useEffect(() => {
     setEditing(false)
+    setPrinting(false)
   }, [claim?.id])
 
   const lines = claim?.lines ?? []
@@ -85,8 +97,26 @@ export function MyExpenseClaimModal({
                 {claim.project_code} — {claim.project_name}
               </span>
             )}
-            {canRevise && !editing && (
-              <span style={{ marginInlineStart: 'auto' }}>
+            <span
+              style={{
+                marginInlineStart: 'auto',
+                display: 'flex',
+                gap: '8px',
+                alignItems: 'center',
+              }}
+            >
+              {!editing && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setPrinting(true)
+                  }}
+                >
+                  {t('fin.expDetail.print')}
+                </Button>
+              )}
+              {canRevise && !editing && (
                 <Button
                   variant="primary"
                   size="sm"
@@ -96,8 +126,8 @@ export function MyExpenseClaimModal({
                 >
                   {rejected ? t('fin.expDetail.editResubmit') : t('fin.expDetail.edit')}
                 </Button>
-              </span>
-            )}
+              )}
+            </span>
           </div>
 
           {rejected && claim.rejection_reason && (
@@ -247,6 +277,36 @@ export function MyExpenseClaimModal({
             />
           )}
         </div>
+      )}
+      {claim && printing && (
+        <PrintPreviewModal
+          open
+          onClose={() => {
+            setPrinting(false)
+          }}
+          title={t('fin.expDetail.printExpenseClaim', { claim_number: claim.claim_number })}
+          iframeTitle={claim.claim_number}
+          html={buildExpenseClaimHTML({
+            claimNumber: claim.claim_number,
+            employeeName: claim.employee_name ?? '',
+            currencyCode: claim.currency_code,
+            totalAmount: Number(claim.total_amount),
+            description: claim.description,
+            createdAt: claim.created_at ?? '',
+            submittedAt: claim.submitted_at,
+            approvedAt: claim.approved_at,
+            paidAt: claim.paid_at,
+            companyName: activeCompany?.name,
+            lines: lines.map((l) => ({
+              lineNumber: l.line_number,
+              expenseDate: l.expense_date,
+              categoryName: l.category_name,
+              description: l.description,
+              amount: Number(l.amount),
+              currencyCode: l.currency_code,
+            })),
+          })}
+        />
       )}
     </Modal>
   )

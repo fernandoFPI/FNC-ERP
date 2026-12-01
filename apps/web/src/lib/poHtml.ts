@@ -1,3 +1,5 @@
+import { esc } from './htmlEscape'
+
 export interface POPrintLineNote {
   text: string
   author: string
@@ -43,6 +45,8 @@ export interface POPrintData {
   subtotal: number
   vendor_name?: string | null
   created_by_email?: string | null
+  /** The requisition this PO was forked from (e.g. "NY-REQ-2026-0123"); null for a PO that was not. */
+  requisition_number?: string | null
   companyName?: string | null
   lines: POPrintLine[]
   /** Per-currency purchased-amount subtotal — mirrors po.currencyTotals
@@ -213,6 +217,15 @@ export function buildPurchaseOrderHTML(po: POPrintData): string {
         <tr>
           <td style="padding:4px 0;font-size:11px;color:#888">Expected delivery</td>
           <td style="padding:4px 0;font-size:12px;font-weight:600;text-align:right">${fmtDate(po.expected_delivery_date)}</td>
+        </tr>`
+            : ''
+        }
+        ${
+          po.requisition_number
+            ? `
+        <tr>
+          <td style="padding:4px 0;font-size:11px;color:#888">Requisition</td>
+          <td style="padding:4px 0;font-size:12px;font-weight:600;text-align:right;font-family:monospace">${esc(po.requisition_number)}</td>
         </tr>`
             : ''
         }

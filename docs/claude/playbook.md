@@ -855,8 +855,10 @@ Don't re-derive, check these first.
     every `innerHTML =` in a generated `<script>`. Regression test: `lib/__tests__/invoiceHtml.test.ts` puts a hostile
     string in EVERY field of both the standard and the letterhead invoice (bank block, company name, image sources)
     and asserts no extra `<script>`, no `on*` attribute, and that the text is shown literally; each `esc` / `safeImageSrc`
-    call was removed in turn and the test failed. **Still open: the six sibling builders above and
-    `PaymentVoucherDetail`'s `document.write`**: about 330 interpolations, none escaped. Do them one at a time with the
+    call was removed in turn and the test failed. **Still open: five of the six sibling builders above (`expenseClaimHtml.ts` was escaped on 2026-12-01 when its
+    print was added to the requester's popup, test in `expenseClaimHtml.test.ts`; `poHtml.ts` escapes only the new
+    requisition reference, the rest is not done) and `PaymentVoucherDetail`'s `document.write`**: about 300
+    interpolations, none escaped. The new advance print (`advanceHtml.ts`) escapes everything from the start. Do them one at a time with the
     same hostile-field test, because each document's look must stay identical. A `sandbox` on the iframe is NOT the
     fix by itself: the invoice's own pagination script needs `allow-scripts`, and without `allow-same-origin` the page
     can no longer call `contentWindow.print()`.

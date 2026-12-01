@@ -1,3 +1,5 @@
+import { esc } from './htmlEscape'
+
 export interface ExpenseClaimPrintLine {
   // The line's stored number (the "#" an approver quotes); falls back to its position.
   lineNumber?: number | null
@@ -57,12 +59,12 @@ export function buildExpenseClaimHTML(ec: ExpenseClaimPrintData): string {
     <tr>
       <td style="padding:10px 12px;border-bottom:1px solid #f0f0f0;font-size:12px;color:#888">${l.lineNumber ?? i + 1}</td>
       <td style="padding:10px 12px;border-bottom:1px solid #f0f0f0;font-size:12px;color:#666">${fmtDate(l.expenseDate)}</td>
-      <td style="padding:10px 12px;border-bottom:1px solid #f0f0f0;font-size:12px">${l.categoryName ?? '—'}</td>
+      <td style="padding:10px 12px;border-bottom:1px solid #f0f0f0;font-size:12px">${esc(l.categoryName ?? '—')}</td>
       <td style="padding:10px 12px;border-bottom:1px solid #f0f0f0;font-size:12px">
-        ${l.accountCode ? `<span style="color:#888;font-family:monospace">${l.accountCode}</span> ` : ''}${l.accountName ?? ''}
+        ${l.accountCode ? `<span style="color:#888;font-family:monospace">${esc(l.accountCode)}</span> ` : ''}${esc(l.accountName ?? '')}
       </td>
-      <td style="padding:10px 12px;border-bottom:1px solid #f0f0f0;font-size:12px;color:#666">${l.description ?? '—'}</td>
-      <td style="padding:10px 12px;border-bottom:1px solid #f0f0f0;font-size:12px;text-align:right;font-family:monospace;font-weight:600">${fmt(l.amount)} ${lineCcy}</td>
+      <td style="padding:10px 12px;border-bottom:1px solid #f0f0f0;font-size:12px;color:#666">${esc(l.description ?? '—')}</td>
+      <td style="padding:10px 12px;border-bottom:1px solid #f0f0f0;font-size:12px;text-align:right;font-family:monospace;font-weight:600">${esc(fmt(l.amount))} ${esc(lineCcy)}</td>
     </tr>
   `
     })
@@ -72,7 +74,7 @@ export function buildExpenseClaimHTML(ec: ExpenseClaimPrintData): string {
 <html>
 <head>
   <meta charset="UTF-8">
-  <title>Expense Claim ${ec.claimNumber}</title>
+  <title>Expense Claim ${esc(ec.claimNumber)}</title>
   <style>
     @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -90,11 +92,11 @@ export function buildExpenseClaimHTML(ec: ExpenseClaimPrintData): string {
   <!-- Header -->
   <div style="display:flex;justify-content:space-between;align-items:flex-start;padding-bottom:24px;border-bottom:3px solid #1a3c5e;margin-bottom:32px">
     <div>
-      <div style="font-size:22px;font-weight:700;color:#1a3c5e;margin-bottom:4px">${ec.companyName ?? ''}</div>
+      <div style="font-size:22px;font-weight:700;color:#1a3c5e;margin-bottom:4px">${esc(ec.companyName ?? '')}</div>
     </div>
     <div style="text-align:right">
       <div style="font-size:24px;font-weight:700;color:#1a3c5e;text-transform:uppercase;letter-spacing:2px">Expense Claim</div>
-      <div style="font-size:15px;font-family:monospace;color:#1a3c5e;margin-top:4px;font-weight:600">${ec.claimNumber}</div>
+      <div style="font-size:15px;font-family:monospace;color:#1a3c5e;margin-top:4px;font-weight:600">${esc(ec.claimNumber)}</div>
     </div>
   </div>
 
@@ -102,10 +104,10 @@ export function buildExpenseClaimHTML(ec: ExpenseClaimPrintData): string {
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-bottom:32px">
     <div>
       <div style="font-size:10px;font-weight:600;color:#888;text-transform:uppercase;letter-spacing:0.08em;margin-bottom:8px">Employee</div>
-      <div style="font-size:15px;font-weight:600;color:#1a1a1a">${ec.employeeName}</div>
+      <div style="font-size:15px;font-weight:600;color:#1a1a1a">${esc(ec.employeeName)}</div>
       ${
         ec.requestedByName && ec.requestedByName !== ec.employeeName
-          ? `<div style="font-size:12px;color:#888;margin-top:4px">Requested by: ${ec.requestedByName}</div>`
+          ? `<div style="font-size:12px;color:#888;margin-top:4px">Requested by: ${esc(ec.requestedByName)}</div>`
           : ''
       }
     </div>
@@ -113,19 +115,19 @@ export function buildExpenseClaimHTML(ec: ExpenseClaimPrintData): string {
       <table style="width:100%;border-collapse:collapse">
         <tr>
           <td style="padding:4px 0;font-size:11px;color:#888">Created</td>
-          <td style="padding:4px 0;font-size:12px;font-weight:600;text-align:right">${fmtDate(ec.createdAt)}</td>
+          <td style="padding:4px 0;font-size:12px;font-weight:600;text-align:right">${esc(fmtDate(ec.createdAt))}</td>
         </tr>
         <tr>
           <td style="padding:4px 0;font-size:11px;color:#888">Submitted</td>
-          <td style="padding:4px 0;font-size:12px;text-align:right;color:#555">${fmtDate(ec.submittedAt)}</td>
+          <td style="padding:4px 0;font-size:12px;text-align:right;color:#555">${esc(fmtDate(ec.submittedAt))}</td>
         </tr>
         <tr>
           <td style="padding:4px 0;font-size:11px;color:#888">Approved</td>
-          <td style="padding:4px 0;font-size:12px;text-align:right;color:#555">${fmtDate(ec.approvedAt)}${ec.approvedByName ? ` — ${ec.approvedByName}` : ''}</td>
+          <td style="padding:4px 0;font-size:12px;text-align:right;color:#555">${esc(fmtDate(ec.approvedAt))}${ec.approvedByName ? ` — ${esc(ec.approvedByName)}` : ''}</td>
         </tr>
         <tr>
           <td style="padding:4px 0;font-size:11px;color:#888">Paid</td>
-          <td style="padding:4px 0;font-size:12px;text-align:right;color:#555">${fmtDate(ec.paidAt)}${ec.paidByName ? ` — ${ec.paidByName}` : ''}</td>
+          <td style="padding:4px 0;font-size:12px;text-align:right;color:#555">${esc(fmtDate(ec.paidAt))}${ec.paidByName ? ` — ${esc(ec.paidByName)}` : ''}</td>
         </tr>
       </table>
     </div>
@@ -134,7 +136,7 @@ export function buildExpenseClaimHTML(ec: ExpenseClaimPrintData): string {
   ${
     ec.description
       ? `<div style="margin-bottom:24px;padding:12px 16px;background:#f8f9fa;border-radius:6px;font-size:12px;color:#555">
-    <strong style="color:#1a3c5e">Description:</strong> ${ec.description}
+    <strong style="color:#1a3c5e">Description:</strong> ${esc(ec.description)}
   </div>`
       : ''
   }
@@ -159,7 +161,7 @@ export function buildExpenseClaimHTML(ec: ExpenseClaimPrintData): string {
     <table style="border-collapse:collapse;min-width:280px">
       <tr style="border-top:2px solid #1a3c5e;background:#f8f9fa">
         <td style="padding:10px 16px;font-size:14px;font-weight:700;color:#1a3c5e">Total</td>
-        <td style="padding:10px 16px;font-size:14px;font-weight:700;text-align:right;font-family:monospace;color:#1a3c5e">${fmt(ec.totalAmount)} ${ccy}</td>
+        <td style="padding:10px 16px;font-size:14px;font-weight:700;text-align:right;font-family:monospace;color:#1a3c5e">${esc(fmt(ec.totalAmount))} ${esc(ccy)}</td>
       </tr>
     </table>
   </div>
@@ -178,7 +180,7 @@ export function buildExpenseClaimHTML(ec: ExpenseClaimPrintData): string {
 
   <!-- Footer -->
   <div style="border-top:1px solid #e5e7eb;padding-top:16px;display:flex;justify-content:space-between;font-size:11px;color:#888">
-    <div>${ec.companyName ?? ''} — ${ec.claimNumber}</div>
+    <div>${esc(ec.companyName ?? '')} — ${esc(ec.claimNumber)}</div>
     <div>Generated ${new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}</div>
   </div>
 

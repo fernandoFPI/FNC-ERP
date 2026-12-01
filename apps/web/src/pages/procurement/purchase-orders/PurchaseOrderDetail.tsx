@@ -7601,6 +7601,7 @@ export default function PurchaseOrderDetail() {
                         : 0,
                   vendor_name: po.vendor_name,
                   created_by_email: po.created_by_email,
+                  requisition_number: po.requisitionNumber,
                   companyName: po.company_name,
                   currencyTotals: po.currencyTotals.map((ct) => ({
                     currency: ct.currency_code,
