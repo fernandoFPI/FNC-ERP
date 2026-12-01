@@ -15,7 +15,7 @@ import {
   reopenedNotAvailable,
   returnTargetStatus,
 } from '../src/lib/poReturnReview.js'
-import { passReview } from './review-helpers.js'
+import { passReview, confirmCheck } from './review-helpers.js'
 
 const COMPANY_ID = 'f0000000-0000-0000-0000-000000000009'
 const EMAIL_PREFIX = 'po-return-test-'
@@ -152,6 +152,7 @@ async function reachFinanceReview(): Promise<Fixture> {
     asAdmin('organizer'),
   )) as { id: string; requisition_number: string }
   await M.submitRequisitionDirectSupply(null, { id: created.id }, asAdmin('organizer'))
+  await confirmCheck(created.id, ctxFor('admin'))
   await M.approveRequisition(null, { id: created.id }, ctxFor('admin'))
   const lines = (
     await pool.query<{ id: string }>(`SELECT id FROM po_lines WHERE requisition_id=$1 ORDER BY line_number`, [created.id])
@@ -415,6 +416,30 @@ describe('Finance sends a purchase order back', () => {
     await M.submitReviewForApproval(null, { requisitionId: f.reqId }, ctxFor('organizer'))
     await expect(send(f.poB)).rejects.toThrow(/waiting for a PO Admin's approval/)
     expect((await poRow(f.poB)).status).toBe('finance_review')
+  })
+
+  it('the organizer fixes wait at the ONE approval (Pending approval); the ordinary approval and its send-backs are refused while an order is held', async () => {
+    const f = await reachFinanceReview()
+    await send(f.poA)
+    await M.editReviewPurchase(null, { purchaseId: f.purchases[0], actualUnitPrice: 41 }, ctxFor('organizer'))
+    await M.submitReviewForApproval(null, { requisitionId: f.reqId }, ctxFor('organizer'))
+    expect(await reqStatus(f.reqId)).toBe('pending_approval')
+    const admin = ctxFor('admin')
+    // approving would issue stock and snapshot prices a second time: only the review's own approve / reject may act here
+    await expect(M.approveRequisition(null, { id: f.reqId }, admin)).rejects.toThrow()
+    await expect(M.rejectRequisitionApproval(null, { id: f.reqId, reason: 'x', lineFlags: [] }, admin)).rejects.toThrow()
+    await expect(
+      M.rejectRequisitionToMarketPricing(null, { id: f.reqId, reason: 'x', lineFlags: [] }, admin),
+    ).rejects.toThrow()
+    await expect(
+      M.rejectRequisitionToInventoryCheck(null, { id: f.reqId, reason: 'x', lineFlags: [] }, admin),
+    ).rejects.toThrow()
+    expect(await reqStatus(f.reqId)).toBe('pending_approval')
+    expect((await poRow(f.poA)).status).toBe('returned_to_organizer')
+    // the review's own approval is what applies the change and returns the order to Finance review
+    await M.approveReview(null, { requisitionId: f.reqId }, admin)
+    expect(await reqStatus(f.reqId)).toBe('sourcing')
+    expect((await poRow(f.poA)).status).toBe('finance_review')
   })
 })
 

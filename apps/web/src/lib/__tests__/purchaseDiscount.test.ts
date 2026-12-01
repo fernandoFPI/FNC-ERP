@@ -5,9 +5,12 @@ import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 import {
+  discountedPriceFromPercent,
   discountPercent,
   discountProblem,
   hasDiscount,
+  percentProblem,
+  percentTextFromDiscountedPrice,
   purchaseUnitPrice,
 } from '../purchaseDiscount'
 
@@ -102,5 +105,49 @@ describe('the page and the server say the same thing', () => {
     ).toBe(true)
     expect(web.includes('!(d > 0)'), 'the page marks zero or less').toBe(true)
     expect(web.includes('d > q + 0.00005'), 'the page marks one above the quoted price').toBe(true)
+  })
+})
+
+describe('the discount percentage helpers', () => {
+  it('percentProblem: empty is fine (no discount), a real discount is fine, anything else is out of range', () => {
+    expect(percentProblem('')).toBeNull()
+    expect(percentProblem('  ')).toBeNull()
+    expect(percentProblem('5')).toBeNull()
+    expect(percentProblem('0.5')).toBeNull()
+    expect(percentProblem('99.99')).toBeNull()
+    expect(percentProblem('0')).toBe('range')
+    expect(percentProblem('100')).toBe('range')
+    expect(percentProblem('150')).toBe('range')
+    expect(percentProblem('-5')).toBe('range')
+    expect(percentProblem('abc')).toBe('range')
+  })
+
+  it('discountedPriceFromPercent: the unit price after the percentage, rounded to four decimals', () => {
+    expect(discountedPriceFromPercent(100, '10')).toBe('90')
+    expect(discountedPriceFromPercent('42.5', '5')).toBe('40.375')
+    expect(discountedPriceFromPercent(10, '33.333')).toBe('6.6667')
+    expect(discountedPriceFromPercent(200, '0.5')).toBe('199')
+  })
+
+  it('discountedPriceFromPercent: empty for no price, no percentage or an invalid one', () => {
+    expect(discountedPriceFromPercent('', '10')).toBe('')
+    expect(discountedPriceFromPercent(0, '10')).toBe('')
+    expect(discountedPriceFromPercent(100, '')).toBe('')
+    expect(discountedPriceFromPercent(100, '0')).toBe('')
+    expect(discountedPriceFromPercent(100, '100')).toBe('')
+    expect(discountedPriceFromPercent(100, '250')).toBe('')
+  })
+
+  it('percentTextFromDiscountedPrice: the percentage a price works out to, two decimals at most', () => {
+    expect(percentTextFromDiscountedPrice(100, '90')).toBe('10')
+    expect(percentTextFromDiscountedPrice(100, '75')).toBe('25')
+    expect(percentTextFromDiscountedPrice(3, '2')).toBe('33.33')
+  })
+
+  it('percentTextFromDiscountedPrice: empty when there is no discount or it is not a valid one', () => {
+    expect(percentTextFromDiscountedPrice(100, '')).toBe('')
+    expect(percentTextFromDiscountedPrice(100, '100')).toBe('')
+    expect(percentTextFromDiscountedPrice(100, '120')).toBe('')
+    expect(percentTextFromDiscountedPrice(100, '0')).toBe('')
   })
 })

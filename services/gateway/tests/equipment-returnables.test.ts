@@ -12,6 +12,7 @@ import { pool } from '@fnc-erp/db'
 import { resolvers } from '../src/graphql/resolvers.js'
 import { addDaysToDateOnly } from '../src/lib/equipmentReturns.js'
 import { buildCostPlusLines } from '../../../packages/billing/src/index.js'
+import { confirmCheck } from './review-helpers.js'
 
 const TEST_COMPANY_ID = 'f0000000-0000-0000-0000-000000000009'
 const FACTORY_COMPANY_ID = 'f0000000-0000-0000-0000-000000000010'
@@ -806,6 +807,7 @@ describe('equipment never goes through the Material Return or billing paths', ()
         { id: created.id, lineStockQtys: [{ lineId, qtyFromStock: 2, sourceLocationId: warehouseId }] },
         ctx as never,
       )
+      await confirmCheck(created.id, ctx)
       await resolvers.Mutation.approveRequisition(null, { id: created.id }, ctx as never)
       const issueId = (
         await pool.query<{ id: string }>(`SELECT id FROM project_material_issues WHERE requisition_id=$1`, [created.id])

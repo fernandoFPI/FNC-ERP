@@ -70,6 +70,8 @@ interface ExpenseClaimQueueApiRow {
   employee_name: string
   status: string
   created_at: string
+  // Assign to department (migration 339): 'pending' while the claim waits for the employee it was handed to
+  dept_review_status?: string | null
 }
 
 // An advance REQUEST (migration 322): waiting for its manager (pending_approval) or, once approved, for the cashbox
@@ -221,10 +223,21 @@ export default function MyQueuePage() {
   // Expense claims / settlements live in the finance REST service; only
   // approvers have anything to act on there.
   const [expenseRows, setExpenseRows] = useState<ExpenseClaimQueueApiRow[]>([])
+  // Expense claims handed to THIS person for a department review (migration 339). Not gated by any permission: the
+  // assignment itself is the right, and the assignee usually holds no finance key.
+  const [reviewRows, setReviewRows] = useState<ExpenseClaimQueueApiRow[]>([])
   const [settlementRows, setSettlementRows] = useState<SettlementQueueApiRow[]>([])
   const [advancePending, setAdvancePending] = useState<AdvanceQueueApiRow[]>([])
   const [advanceIssue, setAdvanceIssue] = useState<AdvanceQueueApiRow[]>([])
   const loadFinanceItems = useCallback(() => {
+    api
+      .get<ExpenseClaimQueueApiRow[]>('/finance/expense-claims/awaiting-my-review')
+      .then((r) => {
+        setReviewRows(r.data)
+      })
+      .catch(() => {
+        /* handled — the queue just won't include claims assigned to this person this refresh */
+      })
     if (canApproveExpenses) {
       // Two waits on this approver: 'submitted' (legitimacy approval) and
       // 'approved' (Finance's funding-source decision) — the list endpoint
@@ -301,7 +314,14 @@ export default function MyQueuePage() {
         status: r.status,
         statusLabel: getRequisitionStatusLabel(r.status),
         statusVariant: getRequisitionStatusVariant(r.status),
-        action: tAct(action?.label ?? 'Action needed'),
+        action:
+          // the organizer's review BEFORE the approval (playbook #144), not the review of what was bought
+          r.in_organizer_check
+            ? t('orgCheck.queueAction')
+            : r.dept_review_status === 'pending'
+            ? // handed to an employee for a first approval (migration 339)
+              t('deptReview.queueActionRequisition')
+            : tAct(action?.label ?? 'Action needed'),
         role: roleLabel(action, r.organizer_id, currentUserId),
         updatedAt: r.updated_at,
         href:
@@ -352,13 +372,44 @@ export default function MyQueuePage() {
         status: c.status,
         statusLabel: funding ? tAct('Awaiting funding decision') : tAct('Pending approval'),
         statusVariant: 'warning',
-        action: funding ? tAct('Decide expense funding source') : tAct('Approve expense claim'),
+        action: funding
+          ? tAct('Decide expense funding source')
+          : c.dept_review_status === 'pending'
+            ? // handed to an employee for a first approval: the final approve waits for them
+              t('deptReview.queueActionWaiting')
+            : tAct('Approve expense claim'),
         role: i18n.t('queue.role.approver', { defaultValue: 'Approver' }),
         updatedAt: c.created_at,
         href: `/finance/expense-claims/${c.id}`,
         // A claim waiting for approval is a sign-off the person is asked for. The funding decision that follows approval is
         // Finance's own step, not a sign-off, so it stays out of the tile (it is still in the queue and the Overdue count).
         needsApproval: !funding,
+        priority: null,
+      })
+    }
+    // Claims handed to this person for a department review (migration 339). A claim this person can already see above as an
+    // approver is not listed twice: that row opens the claim page, which carries the review buttons too.
+    const listedClaims = new Set(expenseRows.map((c) => c.id))
+    for (const c of reviewRows) {
+      if (listedClaims.has(c.id)) continue
+      out.push({
+        key: `expr-${c.id}`,
+        kind: 'expense',
+        id: c.id,
+        number: c.claim_number,
+        headline: c.employee_name,
+        sub: t('queue.expenseClaim'),
+        status: c.status,
+        statusLabel: t('deptReview.queueStatus'),
+        statusVariant: 'warning',
+        action: t('deptReview.queueActionClaim'),
+        role: t('deptReview.queueRole'),
+        // waiting since it was handed to them
+        updatedAt: c.created_at,
+        // their own page, outside /finance (which needs finance.accounts.view)
+        href: `/expense-review/${c.id}`,
+        // the sign-off asked of them
+        needsApproval: true,
         priority: null,
       })
     }
@@ -425,7 +476,17 @@ export default function MyQueuePage() {
     }
     // Longest-waiting first — the oldest item is the most overdue.
     return out.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
-  }, [reqData, poData, expenseRows, settlementRows, advancePending, advanceIssue, currentUserId, t])
+  }, [
+    reqData,
+    poData,
+    expenseRows,
+    reviewRows,
+    settlementRows,
+    advancePending,
+    advanceIssue,
+    currentUserId,
+    t,
+  ])
 
   const loading = (poLoading || reqLoading) && items.length === 0
   const count = (k: Kind) => items.filter((i) => i.kind === k).length

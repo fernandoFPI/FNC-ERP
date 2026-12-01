@@ -82,6 +82,14 @@ import {
   undoBlockedReason,
 } from '../lib/reviewStockUndo.js'
 import {
+  assigneeProblem,
+  canAssignDepartmentReview,
+  canDecideDepartmentReview,
+  departmentReviewBlocksApproval,
+  departmentReviewPendingMessage,
+  readDepartmentReviewStatus,
+} from '../lib/departmentReview.js'
+import {
   INVOICE_LINES_SQL,
   invoiceHeaderFlagFields,
   invoiceRejectionFields,
@@ -2182,6 +2190,16 @@ async function reqTransition(
     toStatus,
     reqId,
   ])
+  // The department review (migration 339) belongs to ONE visit to the approval step: it starts clean on every way in, and is
+  // cleared on every way out except the approval itself (which keeps it as the record of who looked at it first). A stale
+  // "approved" must never carry into a new round (playbook #123).
+  if (toStatus === 'pending_approval' || (fromStatus === 'pending_approval' && toStatus !== 'approved')) {
+    await client.query(
+      `UPDATE requisitions SET dept_review_employee_id=NULL, dept_review_status=NULL, dept_review_assigned_by=NULL,
+              dept_review_assigned_at=NULL, dept_review_decided_at=NULL, dept_review_note=NULL WHERE id=$1`,
+      [reqId],
+    )
+  }
   if (toStatus === 'market_pricing') {
     // Market pricing is done in two parts (the owner's lines and procurement's, migration 315). Every
     // way into the stage, first arrival or sent back, starts it with neither part submitted.
@@ -2423,6 +2441,33 @@ async function userIsAssignedApproverForRequisitionGW(
     [reqId, userId],
   )
   return r.rows.length > 0
+}
+
+// "Assign to department" (migration 339, playbook #143): the employee a requisition was handed to for a first approval.
+// True only while that review is pending, so an employee who already decided (or was never assigned) is not "the reviewer".
+async function userIsDeptReviewerForRequisitionGW(userId: string, reqId: string): Promise<boolean> {
+  const r = await query(
+    `SELECT 1 FROM requisitions req JOIN employees e ON e.id=req.dept_review_employee_id JOIN users u ON u.id=e.user_id
+      WHERE req.id=$1 AND u.id=$2 AND req.dept_review_status='pending' LIMIT 1`,
+    [reqId, userId],
+  )
+  return r.rows.length > 0
+}
+
+// A short notice to one user about a department review. Best effort: the assignment has already committed.
+async function notifyDepartmentReviewGW(
+  userId: string | null,
+  requisitionId: string,
+  type: 'REQ_DEPT_REVIEW_REQUIRED' | 'REQ_DEPT_REVIEW_DECIDED',
+  title: string,
+  body: string,
+): Promise<void> {
+  if (!userId) return
+  try {
+    await notifyUserForRequisitionGW(userId, requisitionId, { type, title, body })
+  } catch (err) {
+    console.error('[department review] could not notify', requisitionId, err)
+  }
 }
 
 // Mirrors issueStockForPOLines exactly (see that function's own comments
@@ -2710,7 +2755,37 @@ async function notifyUserForRequisitionGW(
 // The worker reads `requisitionId` for every REQ_* event, so these go through notifyUserForRequisitionGW. All best effort:
 // the action that triggered them has already committed and must not fail because of a notice.
 
-// Buying is finished: the organizer has to review what was bought before any purchase order exists.
+// The organizer review is BEFORE the approval (playbook #144): the prices are in, so the organizer is asked to check the requisition
+// and confirm it (or send it back). Without an organizer the approvers are told instead, since an admin acts for him. Best effort:
+// the submission has already committed. (REQ_REVIEW_REQUIRED is a type the worker already handles.)
+async function notifyOrganizerOfPricedRequisitionGW(reqId: string): Promise<void> {
+  try {
+    const r = await query<{ organizer_id: string | null; requisition_number: string }>(
+      `SELECT organizer_id, requisition_number FROM requisitions WHERE id=$1`,
+      [reqId],
+    )
+    const row = r.rows.at(0)
+    if (!row) return
+    if (!row.organizer_id) {
+      await notifyDeptHeadsAndAdminsForRequisitionGW(reqId, {
+        type: 'REQ_APPROVAL_REQUIRED',
+        title: 'Requisition review required',
+        body: `${row.requisition_number} has no organizer: it needs your review before it can go for approval`,
+      })
+      return
+    }
+    await notifyUserForRequisitionGW(row.organizer_id, reqId, {
+      type: 'REQ_REVIEW_REQUIRED',
+      title: 'Review your requisition before approval',
+      body: `${row.requisition_number}: the prices are in. Check the lines, then confirm it so it can go for approval, or send it back`,
+    })
+  } catch (err) {
+    console.error('[organizer review] could not notify the organizer', reqId, err)
+  }
+}
+
+// Buying finished again for a review left over from before the change (see finishBuyingRequisitionCore): the organizer is asked to
+// finish it.
 async function notifyOrganizerReviewRequired(reqId: string): Promise<void> {
   try {
     const r = await query<{ organizer_id: string | null; requisition_number: string }>(
@@ -2718,11 +2793,11 @@ async function notifyOrganizerReviewRequired(reqId: string): Promise<void> {
       [reqId],
     )
     const row = r.rows[0]
-    if (!row.organizer_id) return
+    if (!row?.organizer_id) return
     await notifyUserForRequisitionGW(row.organizer_id, reqId, {
       type: 'REQ_REVIEW_REQUIRED',
       title: 'Review what was bought',
-      body: `${row.requisition_number}: buying is finished. Check the purchases and receipts, then confirm so the purchase orders can be created`,
+      body: `${row.requisition_number}: buying is finished again. Check the purchases and receipts, then confirm or submit your changes`,
     })
   } catch (err) {
     console.error('[review] could not notify the organizer', reqId, err)
@@ -2823,10 +2898,49 @@ async function notifyBuyersSentBack(
 
 // Reads a requisition for one of the review mutations: it must be this company's and in the expected review status. The
 // answers say which of the two steps the requisition is in, so a click on a screen that has not caught up is explained.
+// True once the requisition has been through the approval (the log has an 'approve' row). The organizer review sits BEFORE the
+// approval now (playbook #144): a requisition in organizer_review that was never approved is in the "check" mode (nothing was
+// bought yet); one that was approved is in the "purchases" mode (a Finance return, or a review left over from before the change).
+async function requisitionWasApprovedGW(reqId: string, run: Runner = (s, p) => query(s, p)): Promise<boolean> {
+  // A requisition that already has purchase orders was approved whatever its log says (migrated requisitions may have no 'approve' row).
+  const r = await run(
+    `SELECT 1 WHERE EXISTS (SELECT 1 FROM requisition_approval_log WHERE requisition_id=$1 AND action='approve')
+                 OR EXISTS (SELECT 1 FROM purchase_orders WHERE requisition_id=$1)`,
+    [reqId],
+  )
+  return r.rows.length > 0
+}
+
+// The organizer review BEFORE the approval (playbook #144): the requisition must be this company's, waiting in organizer_review and
+// never approved. A requisition in the purchases review (approved before) uses the review mutations instead.
+async function loadRequisitionForOrganizerCheckGW(
+  reqId: string,
+  auth: GWAuth,
+): Promise<{ status: string; organizer_id: string | null; requisition_number: string }> {
+  const r = await query<{
+    status: string
+    company_id: string
+    organizer_id: string | null
+    requisition_number: string
+  }>(`SELECT status, company_id, organizer_id, requisition_number FROM requisitions WHERE id=$1`, [reqId])
+  const row = r.rows.at(0)
+  if (!row || row.company_id !== auth.companyId) throw new Error('Requisition not found')
+  if (row.status !== 'organizer_review')
+    throw new Error(`The requisition is in '${row.status}', not waiting for the organizer's review`)
+  if (await requisitionWasApprovedGW(reqId))
+    throw new Error(
+      'This requisition was already approved: its review is about the purchases, use the review buttons',
+    )
+  return row
+}
+
+// `expected` 'approval' means the step where the PO Admin approves what the organizer changed: Re-approval (review_approval, the
+// review left over from before the change) OR, for a purchase order Finance returned, the one approval (pending_approval with a
+// held purchase order). The row's own status says which.
 async function loadRequisitionInReviewGW(
   reqId: string,
   auth: GWAuth,
-  expected: 'organizer_review' | 'review_approval',
+  expected: 'organizer_review' | 'review_approval' | 'approval',
 ): Promise<{ status: string; organizer_id: string | null; requisition_number: string }> {
   const r = await query<{
     status: string
@@ -2838,6 +2952,21 @@ async function loadRequisitionInReviewGW(
   ])
   const row = r.rows.at(0)
   if (!row || row.company_id !== auth.companyId) throw new Error('Requisition not found')
+  if (expected === 'approval') {
+    const held =
+      row.status === 'pending_approval'
+        ? await heldPurchaseOrdersGW((sql, params) => query(sql, params), reqId)
+        : []
+    if (row.status !== 'review_approval' && !(row.status === 'pending_approval' && held.length > 0))
+      throw new Error(`The requisition is in '${row.status}', not waiting for a PO Admin's approval`)
+    return row
+  }
+  if (row.status === 'organizer_review' && expected === 'organizer_review') {
+    if (!(await requisitionWasApprovedGW(reqId)))
+      throw new Error(
+        'This requisition has not been approved yet, so nothing was bought to review: confirm it or send it back instead',
+      )
+  }
   if (row.status !== expected)
     throw new Error(
       expected === 'organizer_review'
@@ -2870,6 +2999,17 @@ async function heldPurchaseOrdersGW(run: Runner, reqId: string): Promise<HeldPOG
     po_number: String(x.po_number),
     vendor_id: String(x.vendor_id),
   }))
+}
+
+// The ordinary approval (approve, send back, assign to a department) is not the approval of a purchase order Finance returned: that one
+// approves the organizer's changes to the held purchase order (approveReview / rejectReview), and the ordinary one would issue
+// stock and snapshot prices again. Refused while a purchase order is held.
+async function assertNotReturnedPOApprovalGW(reqId: string): Promise<void> {
+  const held = await heldPurchaseOrdersGW((sql, params) => query(sql, params), reqId)
+  if (held.length > 0)
+    throw new Error(
+      "This approval is for the changes to a purchase order Finance returned: use the review's approve or send back",
+    )
 }
 
 // Refuses an action the reopened review does not offer (stock changes, sending back to the buyers): they act on the whole
@@ -3277,7 +3417,8 @@ async function reapplyHeldPurchaseOrdersGW(
   await client.query(
     `UPDATE po_line_purchases plp
         SET review_original_qty=NULL, review_original_price=NULL, review_original_currency=NULL,
-            review_edited_by=NULL, review_edited_at=NULL
+            review_edited_by=NULL, review_edited_at=NULL,
+            review_receipt_changed_at=NULL, review_receipt_changed_by=NULL, review_receipt_was=NULL
        FROM po_lines pl WHERE pl.id = plp.po_line_id AND pl.requisition_id=$1`,
     [reqId],
   )
@@ -3299,7 +3440,8 @@ async function reviewCountsGW(
                       COUNT(*) FILTER (WHERE plp.over_tolerance AND plp.tolerance_approved_by IS NULL) AS unsigned_tolerance,
                       (SELECT COUNT(*) FROM po_lines al WHERE al.requisition_id = $1 AND al.review_added_at IS NOT NULL) AS added,
                       (SELECT COUNT(*) FROM requisition_review_removed_lines rl WHERE rl.requisition_id = $1 AND rl.closed_at IS NULL) AS removed,
-                      (SELECT COUNT(*) FROM po_lines sl2 WHERE sl2.requisition_id = $1 AND sl2.review_stock_qty IS NOT NULL) AS stocked
+                      (SELECT COUNT(*) FROM po_lines sl2 WHERE sl2.requisition_id = $1 AND sl2.review_stock_qty IS NOT NULL) AS stocked,
+                      COUNT(*) FILTER (WHERE plp.review_receipt_changed_at IS NOT NULL) AS receipt_changed
                  FROM po_line_purchases plp JOIN po_lines pl ON pl.id = plp.po_line_id
                 WHERE pl.requisition_id = $1`
   const params = [reqId, organizerId]
@@ -3310,6 +3452,7 @@ async function reviewCountsGW(
     added: string
     removed: string
     stocked: string
+    receipt_changed: string
   }
   const res = client
     ? await client.query<CountsRow>(sql, params)
@@ -3322,6 +3465,7 @@ async function reviewCountsGW(
     added: parseInt(row?.added ?? '0', 10),
     removed: parseInt(row?.removed ?? '0', 10),
     stocked: parseInt(row?.stocked ?? '0', 10),
+    receiptChanged: parseInt(row?.receipt_changed ?? '0', 10),
   }
 }
 
@@ -3637,8 +3781,10 @@ async function decideReviewStockGW(
 async function forkChildPurchaseOrders(
   reqId: string,
   auth: GWAuth,
-  fromStatus: 'organizer_review' | 'review_approval',
-  action: 'confirm_review' | 'approve_review',
+  // 'items_bought' is Finish Buying (the normal road now, playbook #144); the others are the purchases-mode review: left over from
+  // before the change (organizer_review, review_approval) or a Finance return approved at the one approval (pending_approval).
+  fromStatus: 'items_bought' | 'organizer_review' | 'review_approval' | 'pending_approval',
+  action: 'finish_buying' | 'confirm_review' | 'approve_review',
   opts: {
     notes?: string
     actorPosition?: string
@@ -3674,7 +3820,11 @@ async function forkChildPurchaseOrders(
       [reqId],
     )
     if (locked.rows[0]?.status !== fromStatus)
-      throw new Error(`Requisition must be in ${fromStatus} status to create its purchase orders`)
+      throw new Error(
+        fromStatus === 'items_bought'
+          ? 'Requisition must be in items_bought status to finish buying'
+          : `Requisition must be in ${fromStatus} status to create its purchase orders`,
+      )
     if (opts.beforeFork) await opts.beforeFork(client)
     // The review is ending (confirmed, or approved by someone who has seen the lines): flags an approver raised in it are
     // settled, so they do not hang on a requisition that is already in Sourcing.
@@ -3687,8 +3837,26 @@ async function forkChildPurchaseOrders(
     // A review reopened for purchase orders Finance sent back (playbook #129): they already exist, so nothing is created. The
     // changes are applied to those purchase orders in place (same number) and the requisition returns to Sourcing.
     const heldPOs = await heldPurchaseOrdersGW((sql, params) => client.query(sql, params), reqId)
+    // A replaced receipt (migration 338) counted toward this review only: once the purchase orders are made it is just the receipt.
+    // (A reopened review clears it in reapplyHeldPurchaseOrdersGW, after it has counted what changed.)
+    if (heldPOs.length === 0)
+      await client.query(
+        `UPDATE po_line_purchases plp
+            SET review_receipt_changed_at=NULL, review_receipt_changed_by=NULL, review_receipt_was=NULL
+           FROM po_lines pl WHERE pl.id = plp.po_line_id AND pl.requisition_id=$1
+            AND plp.review_receipt_changed_at IS NOT NULL`,
+        [reqId],
+      )
     if (heldPOs.length > 0) {
-      await reapplyHeldPurchaseOrdersGW(client, reqId, auth, heldPOs, req.organizer_id, action)
+      // (a held purchase order only exists in the purchases review, never at Finish Buying)
+      await reapplyHeldPurchaseOrdersGW(
+        client,
+        reqId,
+        auth,
+        heldPOs,
+        req.organizer_id,
+        action === 'finish_buying' ? 'confirm_review' : action,
+      )
       await reqTransition(
         client,
         reqId,
@@ -3707,8 +3875,20 @@ async function forkChildPurchaseOrders(
     // snapshot that reports read is brought in step with the lines (per currency), in the same transaction as the POs.
     // A quantity the organizer changed above or below what a line was ordered for is settled first (the ordered quantity
     // follows the purchases, a shortfall becomes an accepted short), so the snapshot and the fork both read the final lines.
-    const settledQty = await settleReviewLineQuantitiesGW(client, reqId)
-    const reviewChanges = await reviewCountsGW(reqId, req.organizer_id, client)
+    // Finish Buying has no review behind it any more, so there is nothing to settle or count: the lines are as buyers left them.
+    const inReview = fromStatus !== 'items_bought'
+    const settledQty = inReview ? await settleReviewLineQuantitiesGW(client, reqId) : 0
+    const reviewChanges: ReviewCounts = inReview
+      ? await reviewCountsGW(reqId, req.organizer_id, client)
+      : {
+          edited: 0,
+          organizerBought: 0,
+          unsignedTolerance: 0,
+          added: 0,
+          removed: 0,
+          stocked: 0,
+          receiptChanged: 0,
+        }
     if (reviewChanges.added > 0 || reviewChanges.removed > 0 || settledQty > 0)
       await refreshApprovedTotalsGW(client, reqId)
 
@@ -3930,34 +4110,51 @@ async function forkChildPurchaseOrders(
 }
 
 // Buying is finished: the last purchase is in, every line bought or marked short, every receipt attached, every
-// over-tolerance purchase signed off. The requisition now goes to the organizer's review (no purchase order exists yet),
-// and the organizer is told. Throws when it is not ready (finishBuyingNotReadyReason). Used by the Finish Buying button
-// and, normally, by tryAutoFinishBuying.
+// over-tolerance purchase signed off. The child purchase orders (one per vendor) are made now and the requisition goes
+// straight to Sourcing: the organizer review sits BEFORE the approval since playbook #144, so nothing reviews the purchases here
+// (Finance's audit can still send a purchase order back to the review). Throws when it is not ready
+// (finishBuyingNotReadyReason). Used by the Finish Buying button and, normally, by tryAutoFinishBuying. The fork takes the row
+// lock, so two last actions landing together do not both do it (the loser gets the 'must be in items_bought status' message).
 async function finishBuyingRequisitionCore(reqId: string, auth: GWAuth): Promise<void> {
   const notReady = await finishBuyingNotReadyReason(reqId, auth.companyId)
   if (notReady) throw new Error(notReady)
-
-  const client = await pool.connect()
-  try {
-    await client.query('BEGIN')
-    // Two last actions landing together must not both move it: whoever gets the lock first does, the other sees
-    // the status has moved on (and says so in these words, which the race test pins).
-    const locked = await client.query<{ status: string }>(
-      `SELECT status FROM requisitions WHERE id=$1 FOR UPDATE`,
-      [reqId],
-    )
-    if (locked.rows[0]?.status !== 'items_bought')
-      throw new Error('Requisition must be in items_bought status to finish buying')
-    await reqTransition(client, reqId, 'items_bought', 'organizer_review', 'finish_buying', auth)
-    await client.query('COMMIT')
-  } catch (e) {
-    await client.query('ROLLBACK')
-    throw e
-  } finally {
-    client.release()
+  // A review left over from before the change, sent back to the buyers, still carries the changes a PO Admin has to approve (an item
+  // added or removed, an edited purchase, stock taken, a replaced receipt). Those must not skip the approval: it returns to that
+  // review. Everything else forks straight to Sourcing.
+  const organizer = await query<{ organizer_id: string | null }>(
+    `SELECT organizer_id FROM requisitions WHERE id=$1`,
+    [reqId],
+  )
+  const marks = await reviewCountsGW(reqId, organizer.rows.at(0)?.organizer_id ?? null)
+  if (
+    marks.edited > 0 ||
+    marks.added > 0 ||
+    marks.removed > 0 ||
+    marks.stocked > 0 ||
+    marks.receiptChanged > 0
+  ) {
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN')
+      const locked = await client.query<{ status: string }>(
+        `SELECT status FROM requisitions WHERE id=$1 FOR UPDATE`,
+        [reqId],
+      )
+      if (locked.rows[0]?.status !== 'items_bought')
+        throw new Error('Requisition must be in items_bought status to finish buying')
+      await reqTransition(client, reqId, 'items_bought', 'organizer_review', 'finish_buying', auth)
+      await client.query('COMMIT')
+    } catch (e) {
+      await client.query('ROLLBACK')
+      throw e
+    } finally {
+      client.release()
+    }
+    void publishEntityChanged(auth.companyId, 'requisition', reqId, 'updated')
+    await notifyOrganizerReviewRequired(reqId)
+    return
   }
-  void publishEntityChanged(auth.companyId, 'requisition', reqId, 'updated')
-  await notifyOrganizerReviewRequired(reqId)
+  await forkChildPurchaseOrders(reqId, auth, 'items_bought', 'finish_buying')
 }
 
 // Finish Buying happens by itself: the moment the last line of a requisition in Items Bought is bought (or marked
@@ -13005,6 +13202,8 @@ export const resolvers = {
                      -- organizer review (migration 329): what the purchase held before the organizer changed it (null = not changed)
                      'review_original_qty', plp.review_original_qty, 'review_original_price', plp.review_original_price,
                      'review_original_currency', plp.review_original_currency,
+                     -- the receipt photo was replaced in this review (migration 338): when, and the file it had before
+                     'review_receipt_changed_at', plp.review_receipt_changed_at, 'review_receipt_was', plp.review_receipt_was,
                      -- Finance flagged this purchase's line when it sent the purchase order back to the organizer (playbook #131)
                      'finance_flag_reason', ff.audit_note, 'finance_flagged_by', ff.audit_flagged_by_email,
                      'finance_flagged_at', ff.audit_flagged_at
@@ -13075,6 +13274,7 @@ export const resolvers = {
         callerIsDeptHead,
         callerIsAssignedApprover,
         callerHasReqAdmin,
+        callerIsDeptReviewer,
       ] = await Promise.all([
         isAdmin ||
           userHasPositionForRequisitionGW(
@@ -13119,13 +13319,21 @@ export const resolvers = {
         userIsDeptHeadForRequisitionGW(ctx.auth.userId, args.id),
         userIsAssignedApproverForRequisitionGW(ctx.auth.userId, args.id),
         callerHasPOAdmin(ctx.auth.userId, ctx.auth.companyId),
+        userIsDeptReviewerForRequisitionGW(ctx.auth.userId, args.id),
       ])
       const callerId = ctx.auth.userId
       const requisitionOrganizerId = (req.rows[0].organizer_id as string | null) ?? null
       // The organizer review (migration 329): decided here, by the same functions the mutations use.
       let review: Record<string, unknown> | null = null
       const reqStatus = req.rows[0].status as string
-      if (isReviewStatus(reqStatus)) {
+      // Where the organizer review sits (playbook #144): BEFORE the approval a requisition in organizer_review is in the "check" mode
+      // (nothing bought yet, no purchases panel); in the "purchases" mode it is a Finance return or a review left over from before the
+      // change. A Finance return is approved at Pending approval, with a purchase order held.
+      const inOrganizerCheck = reqStatus === 'organizer_review' && !(await requisitionWasApprovedGW(args.id))
+      const heldForApproval =
+        reqStatus === 'pending_approval' &&
+        (await heldPurchaseOrdersGW((sql, params) => query(sql, params), args.id)).length > 0
+      if ((isReviewStatus(reqStatus) && !inOrganizerCheck) || heldForApproval) {
         const counts = await reviewCountsGW(args.id, requisitionOrganizerId)
         const [reviewTotals, removedLines, lastDecision] = await Promise.all([
           query<{ currency_code: string; was: string; now: string; purchases: string }>(
@@ -13245,6 +13453,7 @@ export const resolvers = {
           unsigned_tolerance_count: counts.unsignedTolerance,
           added_count: counts.added,
           stocked_count: counts.stocked,
+          receipt_changed_count: counts.receiptChanged,
           removed_count: counts.removed,
           removed_lines: removedLines.rows,
           caller_can_edit:
@@ -13255,7 +13464,7 @@ export const resolvers = {
               organizerId: requisitionOrganizerId,
             }),
           caller_can_approve:
-            reqStatus === 'review_approval' &&
+            (reqStatus === 'review_approval' || heldForApproval) &&
             canApproveReview({
               callerId,
               callerIsAdmin: isAdmin,
@@ -13288,6 +13497,16 @@ export const resolvers = {
       return {
         ...req.rows[0],
         review,
+        // the organizer review before the approval: whether the CALLER may confirm or send it back (null outside that mode)
+        organizer_check: inOrganizerCheck
+          ? {
+              caller_can_act: canActOnReview({
+                callerId,
+                callerIsAdmin: isAdmin,
+                organizerId: requisitionOrganizerId,
+              }),
+            }
+          : null,
         lines: lines.rows,
         approval_log: approvals.rows,
         currencyTotals,
@@ -13308,6 +13527,22 @@ export const resolvers = {
         // shares this exact same authorization set.
         callerCanApprove:
           isAdmin || callerIsDeptHead || callerIsAssignedApprover || callerHasReqAdmin,
+        // Assign to department (migration 339): decided here by the same functions the mutations use, so the page keeps
+        // no copy of the rule. `department_review` itself is a field resolver on the type (it must survive every
+        // mutation that returns a requisition, not only this query).
+        callerCanAssignDepartment: canAssignDepartmentReview({
+          documentStatus: reqStatus,
+          // the approval of a purchase order Finance returned is not assigned to a department
+          callerMayAssign: (isAdmin || callerHasReqAdmin) && !heldForApproval,
+        }),
+        callerCanDecideDepartmentReview: canDecideDepartmentReview({
+          documentStatus: reqStatus,
+          callerIsAssignee: callerIsDeptReviewer,
+          reviewStatus: readDepartmentReviewStatus(
+            (req.rows[0].dept_review_employee_id as string | null) ?? null,
+            (req.rows[0].dept_review_status as string | null) ?? null,
+          ),
+        }),
       }
     },
 
@@ -13414,6 +13649,10 @@ export const resolvers = {
       return (
         await query(
           `SELECT DISTINCT req.*, cb.name AS branch_name,
+                  -- in the organizer's review BEFORE the approval (playbook #144), so the row can say so
+                  (req.status='organizer_review'
+                   AND NOT EXISTS (SELECT 1 FROM requisition_approval_log al WHERE al.requisition_id=req.id AND al.action='approve')
+                   AND NOT EXISTS (SELECT 1 FROM purchase_orders hp WHERE hp.requisition_id=req.id)) AS in_organizer_check,
                   p.code AS "projectCode", p.name AS "projectName",
                   COALESCE(u.first_name || ' ' || u.last_name, u.email) AS "organizerName"
            FROM requisitions req
@@ -13430,8 +13669,13 @@ export const resolvers = {
                OR (req.status='market_pricing' AND ${positionScope('procurement_officer')})
                OR (req.status='price_verification' AND ${positionScope('procurement_2nd')})
                OR (req.status='pending_approval' AND (
-                     EXISTS (SELECT 1 FROM departments d WHERE d.manager_id=$3 AND d.id=org_emp.department_id)
-                     OR req.assigned_approver_id=$3
+                     -- the approval of a purchase order Finance returned (playbook #144) is the PO Admins' and the admins', not the
+                     -- department head's, the assigned approver's or a department reviewer's
+                     (NOT EXISTS (SELECT 1 FROM purchase_orders hpo WHERE hpo.requisition_id=req.id AND hpo.status='returned_to_organizer') AND (
+                       EXISTS (SELECT 1 FROM departments d WHERE d.manager_id=$3 AND d.id=org_emp.department_id)
+                       OR req.assigned_approver_id=$3
+                       -- assigned to this employee for a department review (migration 339), until they decide
+                       OR (req.dept_review_employee_id=$3 AND req.dept_review_status='pending')))
                      -- po_admin is unscoped, matching callerHasPOAdmin (approveRequisition).
                      OR EXISTS (
                        SELECT 1 FROM po_position_assignments ppa
@@ -36054,6 +36298,161 @@ async function syncModuleAdminPermissions(
   }
 }
 
+interface ReviewReceiptArgsGW {
+  purchaseId: string
+  fileId?: string | null
+  reuseAttachmentId?: string | null
+}
+
+// Attach (a purchase with no receipt) and replace (a purchase that has one) share everything but the middle: who, the stage, the held
+// PO of a reopened review and the file checks are one code path, so the two cannot drift (playbook #140, #141).
+async function changeReviewReceiptGW(
+  args: ReviewReceiptArgsGW,
+  ctx: GQLContext,
+  mode: 'attach' | 'replace',
+) {
+  if (!ctx.auth) throw new Error('Unauthorized')
+  const auth = ctx.auth as GWAuth
+  const verb = mode === 'attach' ? 'attached' : 'changed'
+  if (!args.fileId === !args.reuseAttachmentId)
+    throw new Error('Give either a new receipt file or a photo this requisition already has, not both and not neither')
+  const found = await query<{ requisition_id: string }>(
+    `SELECT pl.requisition_id FROM po_line_purchases plp JOIN po_lines pl ON pl.id=plp.po_line_id WHERE plp.id=$1`,
+    [args.purchaseId],
+  )
+  const reqId = found.rows.at(0)?.requisition_id
+  if (!reqId) throw new Error('Purchase entry not found')
+  const isAdmin = await hasProcurementAuthorityGW(auth)
+
+  const client = await pool.connect()
+  try {
+    await client.query('BEGIN')
+    // Lock the requisition first (a submit landing at the same moment either goes first or sees this receipt), then the purchase.
+    const reqRow = await client.query<{
+      status: string
+      company_id: string
+      organizer_id: string | null
+    }>(`SELECT status, company_id, organizer_id FROM requisitions WHERE id=$1 FOR UPDATE`, [reqId])
+    const req = reqRow.rows.at(0)
+    if (!req || req.company_id !== auth.companyId) throw new Error('Purchase entry not found')
+    if (req.status !== 'organizer_review')
+      throw new Error(`A receipt can be ${verb} here only while the requisition is in Organizer Review`)
+    if (
+      !canActOnReview({
+        callerId: auth.userId,
+        callerIsAdmin: isAdmin,
+        organizerId: req.organizer_id,
+      })
+    )
+      throw new Error(
+        `Only the requisition's organizer, or an admin, can ${mode === 'attach' ? 'attach' : 'change'} a receipt in the review`,
+      )
+    // A review reopened for a purchase order Finance sent back touches only that PO's purchases (playbook #129)
+    await assertPurchaseInHeldPOGW(client, reqId, args.purchaseId)
+
+    const purchase = await client.query<{
+      receipt_attachment_id: string | null
+      old_file_id: string | null
+      old_filename: string | null
+      qty: string
+      actual_unit_price: string
+      currency_code: string
+      description: string
+    }>(
+      `SELECT plp.receipt_attachment_id, rf.id AS old_file_id, rf.original_filename AS old_filename,
+              plp.qty, plp.actual_unit_price, plp.currency_code, pl.description
+         FROM po_line_purchases plp JOIN po_lines pl ON pl.id=plp.po_line_id
+         LEFT JOIN document_attachments oda ON oda.id=plp.receipt_attachment_id
+         LEFT JOIN files rf ON rf.id=oda.file_id
+        WHERE plp.id=$1 FOR UPDATE OF plp`,
+      [args.purchaseId],
+    )
+    const p = purchase.rows.at(0)
+    if (!p) throw new Error('Purchase entry not found')
+    if (mode === 'attach' && p.receipt_attachment_id !== null)
+      throw new Error(
+        'This purchase already has a receipt. Use Change receipt to replace it',
+      )
+    if (mode === 'replace' && p.receipt_attachment_id === null)
+      throw new Error('This purchase has no receipt yet. Attach one instead')
+    let receiptFileId: string
+    let newFilename = ''
+    let reusedFrom = ''
+    if (args.reuseAttachmentId) {
+      // A photo of ANOTHER purchase of this same requisition (never this purchase's own, never another requisition's or company's)
+      const source = await client.query<{
+        file_id: string
+        line_number: number
+        description: string
+        filename: string
+      }>(
+        `SELECT da.file_id, pl2.line_number, pl2.description, f.original_filename AS filename
+           FROM document_attachments da
+           JOIN po_line_purchases p2 ON p2.id = da.entity_id
+           JOIN po_lines pl2 ON pl2.id = p2.po_line_id
+           JOIN files f ON f.id = da.file_id
+          WHERE da.id=$1 AND da.entity_type='po_line_purchase'
+            AND pl2.requisition_id=$2 AND p2.id <> $3
+            AND f.company_id=$4 AND f.status='attached'`,
+        [args.reuseAttachmentId, reqId, args.purchaseId, auth.companyId],
+      )
+      const s = source.rows.at(0)
+      if (!s) throw new Error("That photo is not one of this requisition's receipts")
+      receiptFileId = s.file_id
+      newFilename = s.filename
+      reusedFrom = ` (the photo of #${s.line_number} ${s.description})`
+    } else {
+      // The file: this company's, uploaded by the caller, confirmed and used by nothing (so a file of another document cannot be borrowed)
+      const fileId = args.fileId ?? ''
+      const file = await client.query<{ original_filename: string }>(
+        `SELECT original_filename FROM files
+          WHERE id=$1 AND company_id=$2 AND uploaded_by=$3 AND status='uploaded' AND category='attachment' FOR UPDATE`,
+        [fileId, auth.companyId, auth.userId],
+      )
+      if (!file.rows[0]) throw new Error('Receipt file not found or not yet uploaded')
+      receiptFileId = fileId
+      newFilename = file.rows[0].original_filename
+    }
+    if (mode === 'replace' && receiptFileId === p.old_file_id)
+      throw new Error("That photo is already this purchase's receipt")
+    await attachPurchaseReceiptGW(client, args.purchaseId, receiptFileId, auth.userId)
+    if (mode === 'replace' && p.receipt_attachment_id !== null) {
+      // The old photo leaves THIS purchase only. A bill that another purchase also carries stays on that purchase and on its file.
+      await removeAttachment(client, p.receipt_attachment_id, 'po_line_purchase', args.purchaseId)
+      // The purchase remembers that its receipt changed (a PO Admin has to approve it) and what it was when the review began: a second
+      // change keeps the FIRST file name.
+      await client.query(
+        `UPDATE po_line_purchases
+            SET review_receipt_changed_at=NOW(), review_receipt_changed_by=$2,
+                review_receipt_was=COALESCE(review_receipt_was, $3)
+          WHERE id=$1`,
+        [args.purchaseId, auth.userId, p.old_filename ?? ''],
+      )
+    }
+    await client.query(
+      `INSERT INTO requisition_approval_log (requisition_id, from_status, to_status, action, actor_id, notes)
+       VALUES ($1,'organizer_review','organizer_review',$2,$3,$4)`,
+      [
+        reqId,
+        mode === 'attach' ? 'review_receipt_attached' : 'review_receipt_replaced',
+        auth.userId,
+        mode === 'attach'
+          ? `Attached a receipt to ${p.description}: ${parseFloat(p.qty)} × ${parseFloat(p.actual_unit_price)} ${p.currency_code}${reusedFrom}`
+          : `Replaced the receipt of ${p.description}: ${p.old_filename ?? 'the old photo'} → ${newFilename}${reusedFrom}`,
+      ],
+    )
+    await client.query(`UPDATE requisitions SET updated_at=NOW() WHERE id=$1`, [reqId])
+    await client.query('COMMIT')
+  } catch (e) {
+    await client.query('ROLLBACK')
+    throw e
+  } finally {
+    client.release()
+  }
+  void publishEntityChanged(auth.companyId, 'requisition', reqId, 'updated')
+  return getRequisitionForReturn(reqId)
+}
+
 const phase5MutationResolvers = {
   // ── PO edit requests ──────────────────────────────────────────────────────
 
@@ -36779,7 +37178,7 @@ const phase5MutationResolvers = {
         client,
         args.id,
         'draft',
-        'pending_approval',
+        'organizer_review',
         'submit_direct_supply',
         auth,
         args.notes,
@@ -36791,11 +37190,7 @@ const phase5MutationResolvers = {
     } finally {
       client.release()
     }
-    void notifyDeptHeadsAndAdminsForRequisitionGW(args.id, {
-      type: 'REQ_APPROVAL_REQUIRED',
-      title: 'Requisition approval required',
-      body: 'A requisition is awaiting your approval',
-    })
+    void notifyOrganizerOfPricedRequisitionGW(args.id)
     void publishEntityChanged(auth.companyId, 'requisition', args.id, 'updated')
     return getRequisitionForReturn(args.id)
   },
@@ -37089,7 +37484,7 @@ const phase5MutationResolvers = {
           client,
           args.id,
           'inventory_check',
-          'pending_approval',
+          'organizer_review',
           'confirm_inventory_check',
           auth,
           args.notes,
@@ -37127,16 +37522,10 @@ const phase5MutationResolvers = {
         body: 'Requisition requires external vendor quotes',
       })
     } else {
-      // No market_pricing/price_verification stage was ever visited for this
-      // requisition, so verifyRequisitionPrices' own REQ_APPROVAL_REQUIRED
-      // ping — the only other place that fires it — never runs either.
-      // Without this, a 100%-from-stock requisition would reach
-      // pending_approval completely silently.
-      void notifyDeptHeadsAndAdminsForRequisitionGW(args.id, {
-        type: 'REQ_APPROVAL_REQUIRED',
-        title: 'Requisition approval required',
-        body: 'A requisition is awaiting your approval',
-      })
+      // No market_pricing/price_verification stage was ever visited for this requisition, so verifyRequisitionPrices' own ping
+      // to the organizer never runs either. Without this, a 100%-from-stock requisition would reach the organizer review
+      // completely silently.
+      void notifyOrganizerOfPricedRequisitionGW(args.id)
     }
     // Stale stock cost (playbook #111): the store prices were just copied from each product's Cost. When the Cost behind a line drawn from
     // stock has not changed or been confirmed for over a month, the store keepers are asked to double-check it. Best effort: the check is
@@ -37601,7 +37990,7 @@ const phase5MutationResolvers = {
         client,
         args.id,
         'price_verification',
-        'pending_approval',
+        'organizer_review',
         'submit_for_approval',
         auth,
         args.verificationNotes,
@@ -37613,11 +38002,7 @@ const phase5MutationResolvers = {
     } finally {
       client.release()
     }
-    void notifyDeptHeadsAndAdminsForRequisitionGW(args.id, {
-      type: 'REQ_APPROVAL_REQUIRED',
-      title: 'Requisition approval required',
-      body: 'A requisition is awaiting your approval',
-    })
+    void notifyOrganizerOfPricedRequisitionGW(args.id)
     void publishEntityChanged(auth.companyId, 'requisition', args.id, 'updated')
     return getRequisitionForReturn(args.id)
   },
@@ -37876,11 +38261,31 @@ const phase5MutationResolvers = {
     if (!reqRow.rows[0]) throw new Error('Requisition not found')
     if (reqRow.rows[0].status !== 'pending_approval')
       throw new Error(`Cannot approve requisition in status '${reqRow.rows[0].status as string}'`)
+    await assertNotReturnedPOApprovalGW(args.id)
 
     const client = await pool.connect()
     let issued: { issueId: string; issueNumber: string }[] = []
     try {
       await client.query('BEGIN')
+      // Assign to department (migration 339): the final approve waits for the assigned employee. The row lock keeps an
+      // assignment that lands at the same moment from slipping past this check.
+      const reviewLock = await client.query<{
+        dept_review_employee_id: string | null
+        dept_review_status: string | null
+        assignee_name: string | null
+      }>(
+        `SELECT r.dept_review_employee_id, r.dept_review_status,
+                COALESCE(NULLIF(TRIM(e.first_name || ' ' || e.last_name), ''), e.email) AS assignee_name
+           FROM requisitions r LEFT JOIN employees e ON e.id = r.dept_review_employee_id
+          WHERE r.id=$1 FOR UPDATE OF r`,
+        [args.id],
+      )
+      const lockedReview = reviewLock.rows.at(0)
+      if (
+        lockedReview &&
+        departmentReviewBlocksApproval(lockedReview.dept_review_employee_id, lockedReview.dept_review_status)
+      )
+        throw new Error(departmentReviewPendingMessage(lockedReview.assignee_name))
       const fullReqRes = await client.query(`SELECT * FROM requisitions WHERE id=$1`, [args.id])
       const fullReq = fullReqRes.rows[0] as Record<string, unknown>
       issued = await issueStockForRequisitionLines(client, fullReq, auth.companyId, auth.userId)
@@ -37971,6 +38376,217 @@ const phase5MutationResolvers = {
     return getRequisitionForReturn(args.id)
   },
 
+  // ── Assign to department (migration 339, playbook #143) ────────────────────────────────────────────────────────────
+  // A PO Admin or an administrator hands a requisition that is waiting for approval to ONE employee. The employee approves
+  // it first (approveRequisitionDepartmentReview) or rejects it outright (rejectRequisitionApproval, extended for them); the
+  // administrator's own approve waits until the employee has approved, or the assignment is withdrawn.
+  assignRequisitionToDepartment: async (
+    _: unknown,
+    args: { requisitionId: string; employeeId: string },
+    ctx: GQLContext,
+  ) => {
+    if (!ctx.auth) throw new Error('Unauthorized')
+    const auth = ctx.auth as GWAuth
+    const isAdmin = await hasProcurementAuthorityGW(auth)
+    const mayAssign = isAdmin || (await callerHasPOAdmin(auth.userId, auth.companyId))
+    if (!mayAssign)
+      throw new Error('Only a PO Admin or an administrator can assign a requisition to a department')
+    await assertNotReturnedPOApprovalGW(args.requisitionId)
+    const client = await pool.connect()
+    let assigneeUserId: string | null = null
+    let assigneeName = ''
+    let reqNumber = ''
+    try {
+      await client.query('BEGIN')
+      const locked = await client.query<{
+        status: string
+        requisition_number: string
+        dept_review_employee_id: string | null
+        dept_review_status: string | null
+      }>(
+        `SELECT status, requisition_number, dept_review_employee_id, dept_review_status
+           FROM requisitions WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+        [args.requisitionId, auth.companyId],
+      )
+      const row = locked.rows.at(0)
+      if (!row) throw new Error('Requisition not found')
+      if (!canAssignDepartmentReview({ documentStatus: row.status, callerMayAssign: mayAssign }))
+        throw new Error(
+          `Cannot assign a requisition in status '${row.status}': it has to be waiting for approval`,
+        )
+      if (readDepartmentReviewStatus(row.dept_review_employee_id, row.dept_review_status) === 'approved')
+        throw new Error('The assigned employee has already approved it. Approve it yourself or reject it')
+      const emp = await client.query<{
+        status: string | null
+        user_id: string | null
+        user_is_active: boolean | null
+        name: string
+      }>(
+        `SELECT e.status, e.user_id, u.is_active AS user_is_active,
+                COALESCE(NULLIF(TRIM(e.first_name || ' ' || e.last_name), ''), e.email) AS name
+           FROM employees e LEFT JOIN users u ON u.id = e.user_id
+          WHERE e.id=$1 AND e.company_id=$2`,
+        [args.employeeId, auth.companyId],
+      )
+      const problem = assigneeProblem(emp.rows.at(0) ?? null)
+      if (problem) throw new Error(problem)
+      assigneeUserId = emp.rows[0].user_id
+      assigneeName = emp.rows[0].name
+      reqNumber = row.requisition_number
+      await client.query(
+        `UPDATE requisitions
+            SET dept_review_employee_id=$2, dept_review_status='pending', dept_review_assigned_by=$3,
+                dept_review_assigned_at=NOW(), dept_review_decided_at=NULL, dept_review_note=NULL
+          WHERE id=$1`,
+        [args.requisitionId, args.employeeId, auth.userId],
+      )
+      await client.query(
+        `INSERT INTO requisition_approval_log (requisition_id, from_status, to_status, action, actor_id, notes, actor_position)
+         VALUES ($1,'pending_approval','pending_approval','assign_department',$2,$3,$4)`,
+        [
+          args.requisitionId,
+          auth.userId,
+          `Assigned to ${assigneeName}`,
+          isAdmin ? 'admin' : 'po_admin',
+        ],
+      )
+      await client.query('COMMIT')
+    } catch (e) {
+      await client.query('ROLLBACK')
+      throw e
+    } finally {
+      client.release()
+    }
+    await notifyDepartmentReviewGW(
+      assigneeUserId,
+      args.requisitionId,
+      'REQ_DEPT_REVIEW_REQUIRED',
+      'A requisition needs your approval first',
+      `${reqNumber}: you were asked to review it before the final approval. Approve it, or reject it if something is wrong`,
+    )
+    void publishEntityChanged(auth.companyId, 'requisition', args.requisitionId, 'updated')
+    return getRequisitionForReturn(args.requisitionId)
+  },
+
+  withdrawRequisitionDepartmentAssignment: async (
+    _: unknown,
+    args: { requisitionId: string },
+    ctx: GQLContext,
+  ) => {
+    if (!ctx.auth) throw new Error('Unauthorized')
+    const auth = ctx.auth as GWAuth
+    const isAdmin = await hasProcurementAuthorityGW(auth)
+    const mayAssign = isAdmin || (await callerHasPOAdmin(auth.userId, auth.companyId))
+    if (!mayAssign)
+      throw new Error('Only a PO Admin or an administrator can withdraw a department assignment')
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN')
+      const locked = await client.query<{
+        status: string
+        dept_review_employee_id: string | null
+        dept_review_status: string | null
+      }>(
+        `SELECT status, dept_review_employee_id, dept_review_status FROM requisitions WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+        [args.requisitionId, auth.companyId],
+      )
+      const row = locked.rows.at(0)
+      if (!row) throw new Error('Requisition not found')
+      if (readDepartmentReviewStatus(row.dept_review_employee_id, row.dept_review_status) !== 'pending')
+        throw new Error('There is no pending department assignment to withdraw')
+      await client.query(
+        `UPDATE requisitions SET dept_review_employee_id=NULL, dept_review_status=NULL, dept_review_assigned_by=NULL,
+                dept_review_assigned_at=NULL, dept_review_decided_at=NULL, dept_review_note=NULL WHERE id=$1`,
+        [args.requisitionId],
+      )
+      await client.query(
+        `INSERT INTO requisition_approval_log (requisition_id, from_status, to_status, action, actor_id, notes, actor_position)
+         VALUES ($1,$2,$2,'withdraw_department_review',$3,NULL,$4)`,
+        [args.requisitionId, row.status, auth.userId, isAdmin ? 'admin' : 'po_admin'],
+      )
+      await client.query('COMMIT')
+    } catch (e) {
+      await client.query('ROLLBACK')
+      throw e
+    } finally {
+      client.release()
+    }
+    void publishEntityChanged(auth.companyId, 'requisition', args.requisitionId, 'updated')
+    return getRequisitionForReturn(args.requisitionId)
+  },
+
+  // The assigned employee approves; the requisition stays at pending approval and goes back to the administrator, whose own
+  // Approve is now unblocked. Only the employee it was assigned to, only while pending.
+  approveRequisitionDepartmentReview: async (
+    _: unknown,
+    args: { requisitionId: string; note?: string | null },
+    ctx: GQLContext,
+  ) => {
+    if (!ctx.auth) throw new Error('Unauthorized')
+    const auth = ctx.auth as GWAuth
+    const client = await pool.connect()
+    let assignedBy: string | null = null
+    let reqNumber = ''
+    let reviewerName = ''
+    try {
+      await client.query('BEGIN')
+      const locked = await client.query<{
+        status: string
+        requisition_number: string
+        dept_review_employee_id: string | null
+        dept_review_status: string | null
+        dept_review_assigned_by: string | null
+        assignee_user_id: string | null
+        assignee_name: string | null
+      }>(
+        `SELECT r.status, r.requisition_number, r.dept_review_employee_id, r.dept_review_status, r.dept_review_assigned_by,
+                e.user_id AS assignee_user_id,
+                COALESCE(NULLIF(TRIM(e.first_name || ' ' || e.last_name), ''), e.email) AS assignee_name
+           FROM requisitions r LEFT JOIN employees e ON e.id = r.dept_review_employee_id
+          WHERE r.id=$1 AND r.company_id=$2 FOR UPDATE OF r`,
+        [args.requisitionId, auth.companyId],
+      )
+      const row = locked.rows.at(0)
+      if (!row) throw new Error('Requisition not found')
+      if (
+        !canDecideDepartmentReview({
+          documentStatus: row.status,
+          callerIsAssignee: row.assignee_user_id === auth.userId,
+          reviewStatus: readDepartmentReviewStatus(row.dept_review_employee_id, row.dept_review_status),
+        })
+      )
+        throw new Error('This requisition is not waiting for your department review')
+      assignedBy = row.dept_review_assigned_by
+      reqNumber = row.requisition_number
+      reviewerName = row.assignee_name ?? ''
+      const note = args.note?.trim() ? args.note.trim().slice(0, 1000) : null
+      await client.query(
+        `UPDATE requisitions SET dept_review_status='approved', dept_review_decided_at=NOW(), dept_review_note=$2 WHERE id=$1`,
+        [args.requisitionId, note],
+      )
+      await client.query(
+        `INSERT INTO requisition_approval_log (requisition_id, from_status, to_status, action, actor_id, notes, actor_position)
+         VALUES ($1,'pending_approval','pending_approval','approve_department_review',$2,$3,'dept_reviewer')`,
+        [args.requisitionId, auth.userId, note],
+      )
+      await client.query('COMMIT')
+    } catch (e) {
+      await client.query('ROLLBACK')
+      throw e
+    } finally {
+      client.release()
+    }
+    await notifyDepartmentReviewGW(
+      assignedBy,
+      args.requisitionId,
+      'REQ_DEPT_REVIEW_DECIDED',
+      'The department review is done',
+      `${reqNumber}: ${reviewerName} approved it. It is back with you for the final approval`,
+    )
+    void publishEntityChanged(auth.companyId, 'requisition', args.requisitionId, 'updated')
+    return getRequisitionForReturn(args.requisitionId)
+  },
+
   rejectRequisitionApproval: async (
     _: unknown,
     args: { id: string; reason: string; lineFlags: { lineId: string; reason: string }[] },
@@ -37982,7 +38598,10 @@ const phase5MutationResolvers = {
     const isDeptHead = await userIsDeptHeadForRequisitionGW(auth.userId, args.id)
     const isApprover = await userIsAssignedApproverForRequisitionGW(auth.userId, args.id)
     const isReqAdmin = await callerHasPOAdmin(auth.userId, auth.companyId)
-    if (!isAdmin && !isDeptHead && !isApprover && !isReqAdmin)
+    // The employee a requisition was assigned to for a department review may reject it outright (migration 339); only
+    // this mutation, not the send-back-to-an-earlier-step ones, which stay with the approvers.
+    const isDeptReviewer = await userIsDeptReviewerForRequisitionGW(auth.userId, args.id)
+    if (!isAdmin && !isDeptHead && !isApprover && !isReqAdmin && !isDeptReviewer)
       throw new Error('Not authorized to reject this requisition')
     if (!args.reason.trim()) throw new Error('reason is required')
     const actorPosition = isAdmin
@@ -37991,12 +38610,15 @@ const phase5MutationResolvers = {
         ? 'dept_head'
         : isApprover
           ? 'assigned_approver'
-          : 'po_admin'
+          : isReqAdmin
+            ? 'po_admin'
+            : 'dept_reviewer'
 
     const reqRow = await query(`SELECT status FROM requisitions WHERE id=$1`, [args.id])
     if (!reqRow.rows[0]) throw new Error('Requisition not found')
     if (reqRow.rows[0].status !== 'pending_approval')
       throw new Error(`Cannot reject requisition in status '${reqRow.rows[0].status as string}'`)
+    await assertNotReturnedPOApprovalGW(args.id)
 
     const client = await pool.connect()
     try {
@@ -38063,6 +38685,7 @@ const phase5MutationResolvers = {
       throw new Error(
         `Cannot reject to market pricing from status '${reqRow.rows[0].status as string}'`,
       )
+    await assertNotReturnedPOApprovalGW(args.id)
     await refuseForDirectSupplyGW(
       args.id,
       auth.companyId,
@@ -38124,6 +38747,7 @@ const phase5MutationResolvers = {
       throw new Error(
         `Cannot reject to inventory check from status '${reqRow.rows[0].status as string}'`,
       )
+    await assertNotReturnedPOApprovalGW(args.id)
     await refuseForDirectSupplyGW(
       args.id,
       auth.companyId,
@@ -39125,118 +39749,14 @@ const phase5MutationResolvers = {
   // The receipt is either a new file the caller just uploaded (fileId) or a photo this requisition already has on ANOTHER purchase
   // (reuseAttachmentId): one bill often covers several items, and the same file is then attached to each purchase it covers (a second
   // attachment row on the same file; removing one purchase's photo leaves the other's, see removeAttachment). Exactly one of the two.
-  attachReviewPurchaseReceipt: async (
-    _: unknown,
-    args: { purchaseId: string; fileId?: string | null; reuseAttachmentId?: string | null },
-    ctx: GQLContext,
-  ) => {
-    if (!ctx.auth) throw new Error('Unauthorized')
-    const auth = ctx.auth as GWAuth
-    if (!args.fileId === !args.reuseAttachmentId)
-      throw new Error('Give either a new receipt file or a photo this requisition already has, not both and not neither')
-    const found = await query<{ requisition_id: string }>(
-      `SELECT pl.requisition_id FROM po_line_purchases plp JOIN po_lines pl ON pl.id=plp.po_line_id WHERE plp.id=$1`,
-      [args.purchaseId],
-    )
-    const reqId = found.rows.at(0)?.requisition_id
-    if (!reqId) throw new Error('Purchase entry not found')
-    const isAdmin = await hasProcurementAuthorityGW(auth)
+  attachReviewPurchaseReceipt: (_: unknown, args: ReviewReceiptArgsGW, ctx: GQLContext) =>
+    changeReviewReceiptGW(args, ctx, 'attach'),
 
-    const client = await pool.connect()
-    try {
-      await client.query('BEGIN')
-      // Lock the requisition first (a submit landing at the same moment either goes first or sees this receipt), then the purchase.
-      const reqRow = await client.query<{
-        status: string
-        company_id: string
-        organizer_id: string | null
-      }>(`SELECT status, company_id, organizer_id FROM requisitions WHERE id=$1 FOR UPDATE`, [reqId])
-      const req = reqRow.rows.at(0)
-      if (!req || req.company_id !== auth.companyId) throw new Error('Purchase entry not found')
-      if (req.status !== 'organizer_review')
-        throw new Error('A receipt can be attached here only while the requisition is in Organizer Review')
-      if (
-        !canActOnReview({
-          callerId: auth.userId,
-          callerIsAdmin: isAdmin,
-          organizerId: req.organizer_id,
-        })
-      )
-        throw new Error(
-          "Only the requisition's organizer, or an admin, can attach a receipt in the review",
-        )
-      // A review reopened for a purchase order Finance sent back touches only that PO's purchases (playbook #129)
-      await assertPurchaseInHeldPOGW(client, reqId, args.purchaseId)
-
-      const purchase = await client.query<{
-        receipt_attachment_id: string | null
-        qty: string
-        actual_unit_price: string
-        currency_code: string
-        description: string
-      }>(
-        `SELECT plp.receipt_attachment_id, plp.qty, plp.actual_unit_price, plp.currency_code, pl.description
-           FROM po_line_purchases plp JOIN po_lines pl ON pl.id=plp.po_line_id
-          WHERE plp.id=$1 FOR UPDATE OF plp`,
-        [args.purchaseId],
-      )
-      const p = purchase.rows.at(0)
-      if (!p) throw new Error('Purchase entry not found')
-      if (p.receipt_attachment_id !== null)
-        throw new Error(
-          'This purchase already has a receipt. A receipt that is on a purchase is not replaced from the review',
-        )
-      let receiptFileId: string
-      let reusedFrom = ''
-      if (args.reuseAttachmentId) {
-        // A photo of ANOTHER purchase of this same requisition (never this purchase's own, never another requisition's or company's)
-        const source = await client.query<{ file_id: string; line_number: number; description: string }>(
-          `SELECT da.file_id, pl2.line_number, pl2.description
-             FROM document_attachments da
-             JOIN po_line_purchases p2 ON p2.id = da.entity_id
-             JOIN po_lines pl2 ON pl2.id = p2.po_line_id
-             JOIN files f ON f.id = da.file_id
-            WHERE da.id=$1 AND da.entity_type='po_line_purchase'
-              AND pl2.requisition_id=$2 AND p2.id <> $3
-              AND f.company_id=$4 AND f.status='attached'`,
-          [args.reuseAttachmentId, reqId, args.purchaseId, auth.companyId],
-        )
-        const s = source.rows.at(0)
-        if (!s) throw new Error("That photo is not one of this requisition's receipts")
-        receiptFileId = s.file_id
-        reusedFrom = ` (the photo of #${s.line_number} ${s.description})`
-      } else {
-        // The file: this company's, uploaded by the caller, confirmed and used by nothing (so a file of another document cannot be borrowed)
-        const fileId = args.fileId ?? ''
-        const file = await client.query(
-          `SELECT id FROM files
-            WHERE id=$1 AND company_id=$2 AND uploaded_by=$3 AND status='uploaded' AND category='attachment' FOR UPDATE`,
-          [fileId, auth.companyId, auth.userId],
-        )
-        if (!file.rows[0]) throw new Error('Receipt file not found or not yet uploaded')
-        receiptFileId = fileId
-      }
-      await attachPurchaseReceiptGW(client, args.purchaseId, receiptFileId, auth.userId)
-      await client.query(
-        `INSERT INTO requisition_approval_log (requisition_id, from_status, to_status, action, actor_id, notes)
-         VALUES ($1,'organizer_review','organizer_review','review_receipt_attached',$2,$3)`,
-        [
-          reqId,
-          auth.userId,
-          `Attached a receipt to ${p.description}: ${parseFloat(p.qty)} × ${parseFloat(p.actual_unit_price)} ${p.currency_code}${reusedFrom}`,
-        ],
-      )
-      await client.query(`UPDATE requisitions SET updated_at=NOW() WHERE id=$1`, [reqId])
-      await client.query('COMMIT')
-    } catch (e) {
-      await client.query('ROLLBACK')
-      throw e
-    } finally {
-      client.release()
-    }
-    void publishEntityChanged(auth.companyId, 'requisition', reqId, 'updated')
-    return getRequisitionForReturn(reqId)
-  },
+  // The receipt of a purchase that already has one is replaced here (migration 338, playbook #141): the organizer or an admin, in
+  // Organizer Review only. The new photo becomes the receipt, the old one is detached from THIS purchase only (a purchase that
+  // shares the same bill keeps it), and the change counts toward a PO Admin's approval, like a changed price. Same arguments as attach.
+  replaceReviewPurchaseReceipt: (_: unknown, args: ReviewReceiptArgsGW, ctx: GQLContext) =>
+    changeReviewReceiptGW(args, ctx, 'replace'),
 
   // A line that should not be there (migration 330): the organizer removes it in the review, with the reason. It counts as a
   // change a PO Admin has to approve, so what the line was (and what had been bought on it) is kept at the moment it goes.
@@ -40144,6 +40664,147 @@ const phase5MutationResolvers = {
 
   // The organizer confirms: nothing was changed and he did not record any purchase himself, so no PO Admin is needed.
   // The purchase orders are created now and the requisition moves to Sourcing.
+  // ── The organizer review BEFORE the approval (playbook #144) ─────────────────────────────────────────────────────────
+  // After Price verification (and on the Direct Supply and all-from-stock shortcuts) the requisition waits for its organizer
+  // (or an admin acting for him). He confirms it, and it goes on to the one approval (Pending approval), or sends it back to an
+  // earlier step with flagged lines and a reason. Only a requisition that was never approved is in this mode; the purchases
+  // review (Finance returns, and reviews left over from before the change) is the mutations below.
+  confirmOrganizerCheck: async (_: unknown, args: { requisitionId: string }, ctx: GQLContext) => {
+    if (!ctx.auth) throw new Error('Unauthorized')
+    const auth = ctx.auth as GWAuth
+    const req = await loadRequisitionForOrganizerCheckGW(args.requisitionId, auth)
+    const isAdmin = await hasProcurementAuthorityGW(auth)
+    if (
+      !canActOnReview({
+        callerId: auth.userId,
+        callerIsAdmin: isAdmin,
+        organizerId: req.organizer_id,
+      })
+    )
+      throw new Error("Only the requisition's organizer, or an admin, can confirm it")
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN')
+      // lines an approver or the organizer flagged earlier are answered by confirming again
+      await markAllOpenFlagsAddressed(client, args.requisitionId, 'requisition_id')
+      await reqTransition(
+        client,
+        args.requisitionId,
+        'organizer_review',
+        'pending_approval',
+        'confirm_organizer_check',
+        auth,
+        undefined,
+        isAdmin ? 'admin' : 'organizer',
+      )
+      await client.query('COMMIT')
+    } catch (e) {
+      await client.query('ROLLBACK')
+      throw e
+    } finally {
+      client.release()
+    }
+    void notifyDeptHeadsAndAdminsForRequisitionGW(args.requisitionId, {
+      type: 'REQ_APPROVAL_REQUIRED',
+      title: 'Requisition approval required',
+      body: 'A requisition is awaiting your approval',
+    })
+    void publishEntityChanged(auth.companyId, 'requisition', args.requisitionId, 'updated')
+    return getRequisitionForReturn(args.requisitionId)
+  },
+
+  sendBackOrganizerCheck: async (
+    _: unknown,
+    args: {
+      requisitionId: string
+      destination: string
+      reason: string
+      lineFlags: { lineId: string; reason: string }[]
+    },
+    ctx: GQLContext,
+  ) => {
+    if (!ctx.auth) throw new Error('Unauthorized')
+    const auth = ctx.auth as GWAuth
+    const reason = args.reason.trim()
+    if (!reason) throw new Error('reason is required')
+    const destinations = {
+      draft: { to: 'draft', action: 'reject' },
+      market_pricing: { to: 'market_pricing', action: 'reject_to_market_pricing' },
+      inventory_check: { to: 'inventory_check', action: 'reject_to_inventory_check' },
+    } as const
+    const dest = (destinations as Record<string, (typeof destinations)[keyof typeof destinations]>)[
+      args.destination
+    ] as (typeof destinations)[keyof typeof destinations] | undefined
+    if (!dest) throw new Error('Send it back to draft, market_pricing or inventory_check')
+    const req = await loadRequisitionForOrganizerCheckGW(args.requisitionId, auth)
+    const isAdmin = await hasProcurementAuthorityGW(auth)
+    if (
+      !canActOnReview({
+        callerId: auth.userId,
+        callerIsAdmin: isAdmin,
+        organizerId: req.organizer_id,
+      })
+    )
+      throw new Error("Only the requisition's organizer, or an admin, can send it back")
+    if (dest.to === 'market_pricing')
+      await refuseForDirectSupplyGW(
+        args.requisitionId,
+        auth.companyId,
+        'A direct supply requisition has no market pricing step: send it back to draft instead',
+      )
+    if (dest.to === 'inventory_check')
+      await refuseForDirectSupplyGW(
+        args.requisitionId,
+        auth.companyId,
+        'A direct supply requisition has no inventory check: send it back to draft instead',
+      )
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN')
+      await applyLineFlags(
+        client,
+        args.requisitionId,
+        'requisition_id',
+        args.lineFlags,
+        auth.userId,
+        'organizer_review',
+      )
+      // Going back past the inventory check redoes it from scratch, so the stock it reserved is released (as the approver's
+      // send back does); market pricing keeps the reservation.
+      if (dest.to !== 'market_pricing') await releaseRequisitionStockReservations(client, args.requisitionId)
+      await reqTransition(
+        client,
+        args.requisitionId,
+        'organizer_review',
+        dest.to,
+        dest.action,
+        auth,
+        reason,
+        isAdmin ? 'admin' : 'organizer',
+      )
+      await client.query('COMMIT')
+    } catch (e) {
+      await client.query('ROLLBACK')
+      throw e
+    } finally {
+      client.release()
+    }
+    if (dest.to === 'market_pricing')
+      void notifyPositionHoldersForRequisitionGW(args.requisitionId, 'procurement_officer', {
+        type: 'REQ_MARKET_PRICING_REQUIRED',
+        title: 'Requisition sent back to market pricing',
+        body: `The organizer sent it back: ${reason}`,
+      })
+    if (dest.to === 'inventory_check')
+      void notifyPositionHoldersForRequisitionGW(args.requisitionId, 'store_keeper', {
+        type: 'REQ_INVENTORY_CHECK_REQUIRED',
+        title: 'Requisition sent back to inventory check',
+        body: `The organizer sent it back: ${reason}`,
+      })
+    void publishEntityChanged(auth.companyId, 'requisition', args.requisitionId, 'updated')
+    return getRequisitionForReturn(args.requisitionId)
+  },
+
   confirmReview: async (_: unknown, args: { requisitionId: string }, ctx: GQLContext) => {
     if (!ctx.auth) throw new Error('Unauthorized')
     const auth = ctx.auth as GWAuth
@@ -40210,12 +40871,15 @@ const phase5MutationResolvers = {
         `UPDATE requisitions SET stock_review_status=NULL, stock_review_by=NULL, stock_review_at=NULL, stock_review_reason=NULL WHERE id=$1`,
         [args.requisitionId],
       )
+      // For a purchase order Finance returned, the fixes go to the ONE approval (pending_approval); a review left over from before
+      // the change still goes to Re-approval (review_approval).
+      const held = await heldPurchaseOrdersGW((sql, params) => client.query(sql, params), args.requisitionId)
       await reqTransition(
         client,
         args.requisitionId,
         'organizer_review',
-        'review_approval',
-        'submit_review',
+        held.length > 0 ? 'pending_approval' : 'review_approval',
+        held.length > 0 ? 'submit_review_to_approval' : 'submit_review',
         auth,
         note ? `${why}. ${note}` : why,
       )
@@ -40249,7 +40913,7 @@ const phase5MutationResolvers = {
   approveReview: async (_: unknown, args: { requisitionId: string }, ctx: GQLContext) => {
     if (!ctx.auth) throw new Error('Unauthorized')
     const auth = ctx.auth as GWAuth
-    const req = await loadRequisitionInReviewGW(args.requisitionId, auth, 'review_approval')
+    const req = await loadRequisitionInReviewGW(args.requisitionId, auth, 'approval')
     const isAdmin = await hasProcurementAuthorityGW(auth)
     const isPoAdmin = await callerHasPOAdmin(auth.userId, auth.companyId)
     if (
@@ -40277,7 +40941,8 @@ const phase5MutationResolvers = {
       reason: stockState.rows.at(0)?.stock_review_reason,
     })
     if (stockBlock) throw new Error(stockBlock)
-    await forkChildPurchaseOrders(args.requisitionId, auth, 'review_approval', 'approve_review', {
+    // Re-approval (a review left over from before the change) or, for a purchase order Finance returned, the one approval
+    await forkChildPurchaseOrders(args.requisitionId, auth, req.status as 'review_approval' | 'pending_approval', 'approve_review', {
       actorPosition: isAdmin ? 'admin' : 'po_admin',
       beforeFork: async (client) => {
         await client.query(
@@ -40320,7 +40985,7 @@ const phase5MutationResolvers = {
     const auth = ctx.auth as GWAuth
     const reason = args.reason.trim()
     if (!reason) throw new Error('reason is required')
-    const req = await loadRequisitionInReviewGW(args.requisitionId, auth, 'review_approval')
+    const req = await loadRequisitionInReviewGW(args.requisitionId, auth, 'approval')
     const isAdmin = await hasProcurementAuthorityGW(auth)
     const isPoAdmin = await callerHasPOAdmin(auth.userId, auth.companyId)
     if (
@@ -40355,7 +41020,7 @@ const phase5MutationResolvers = {
       await reqTransition(
         client,
         args.requisitionId,
-        'review_approval',
+        req.status as 'review_approval' | 'pending_approval',
         'organizer_review',
         'reject_review',
         auth,
@@ -41681,6 +42346,11 @@ const phase5MutationResolvers = {
             requireId(line.requisition_id, 'Line not found'),
             'procurement_2nd',
           )
+    } else if (!authorized && line.flagged_from_status === 'organizer_review') {
+      // raised by the organizer when he sent a requisition back from his review before the approval (playbook #144)
+      authorized = line.requisition_id
+        ? await userIsOrganizerForRequisitionGW(auth.userId, line.requisition_id, auth.companyId)
+        : false
     } else if (!authorized && line.flagged_from_status === 'review_approval') {
       // raised by a PO Admin in the organizer review: another PO Admin may confirm the fix
       authorized = await callerHasPOAdmin(auth.userId, auth.companyId)
@@ -42082,7 +42752,7 @@ const phase5MutationResolvers = {
         // the first PO of this requisition to come back: the review reopens
       } else if (r.status === 'organizer_review' && alreadyHeld) {
         // another PO of the same requisition was sent back earlier: this one joins the same open review
-      } else if (r.status === 'review_approval' && alreadyHeld) {
+      } else if ((r.status === 'review_approval' || r.status === 'pending_approval') && alreadyHeld) {
         throw new Error(
           `Requisition ${reqNumber} is waiting for a PO Admin's approval of an earlier send-back: wait for that decision, then send this one back`,
         )
@@ -42160,7 +42830,8 @@ const phase5MutationResolvers = {
       await client.query(
         `UPDATE po_line_purchases plp
             SET review_original_qty=NULL, review_original_price=NULL, review_original_currency=NULL,
-                review_edited_by=NULL, review_edited_at=NULL
+                review_edited_by=NULL, review_edited_at=NULL,
+                review_receipt_changed_at=NULL, review_receipt_changed_by=NULL, review_receipt_was=NULL
            FROM po_lines pl WHERE pl.purchase_id = plp.id AND pl.po_id = $1`,
         [po.id],
       )
@@ -44400,6 +45071,48 @@ Object.assign(resolvers, {
     // advance. Nullable list in the schema: a failure here must not null the whole purchase order.
     fundingAdvances: async (parent: { id: string }, _args: unknown, ctx: GQLContext) =>
       ctx.auth ? getPOFundingAdvances(parent.id, ctx.auth.companyId) : [],
+  },
+})
+
+// Assign to department (migration 339, playbook #143). A field resolver on the type, so every builder that returns a
+// requisition (the detail query, the list, the queue and every mutation's reply) shows the same review without each one
+// computing it, and a mutation's reply can never blank what the detail query loaded (playbook #34). Nullable in the schema.
+Object.assign(resolvers, {
+  Requisition: {
+    department_review: async (
+      parent: {
+        company_id?: string
+        dept_review_employee_id?: string | null
+        dept_review_status?: string | null
+        dept_review_assigned_by?: string | null
+        dept_review_assigned_at?: string | null
+        dept_review_decided_at?: string | null
+        dept_review_note?: string | null
+      },
+      _args: unknown,
+      ctx: GQLContext,
+    ) => {
+      const status = readDepartmentReviewStatus(parent.dept_review_employee_id, parent.dept_review_status)
+      if (!status || !parent.dept_review_employee_id || !ctx.auth) return null
+      const names = await query<{ employee_name: string | null; assigned_by_name: string | null }>(
+        `SELECT COALESCE(NULLIF(TRIM(e.first_name || ' ' || e.last_name), ''), e.email) AS employee_name,
+                (SELECT COALESCE(NULLIF(TRIM(u.first_name || ' ' || u.last_name), ''), u.email)
+                   FROM users u WHERE u.id = $2::uuid) AS assigned_by_name
+           FROM employees e WHERE e.id = $1 AND e.company_id = $3`,
+        [parent.dept_review_employee_id, parent.dept_review_assigned_by ?? null, ctx.auth.companyId],
+      )
+      const n = names.rows.at(0)
+      if (!n) return null
+      return {
+        employee_id: parent.dept_review_employee_id,
+        employee_name: n.employee_name,
+        status,
+        assigned_by_name: n.assigned_by_name,
+        assigned_at: parent.dept_review_assigned_at ?? null,
+        decided_at: parent.dept_review_decided_at ?? null,
+        note: parent.dept_review_note ?? null,
+      }
+    },
   },
 })
 

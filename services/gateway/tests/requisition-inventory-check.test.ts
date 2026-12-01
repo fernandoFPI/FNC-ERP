@@ -277,7 +277,7 @@ describe('confirmRequisitionInventoryCheck reservation', () => {
     // 100%-from-stock — nothing left to market-price or verify, so this
     // skips straight to pending_approval, mirroring confirmPOInventoryCheck's
     // own inventory_check -> ready_to_issue shortcut.
-    expect((result as { status: string }).status).toBe('pending_approval')
+    expect((result as { status: string }).status).toBe('organizer_review')
 
     const bal = await getBalance(productId, warehouseId)
     expect(bal.reserved).toBe(5)
@@ -345,7 +345,7 @@ describe('confirmRequisitionInventoryCheck reservation', () => {
       [full.reqId],
     )
     expect(fullRow.rows[0]!.store_keeper_id).toBe(employeeId)
-    expect(fullRow.rows[0]!.status).toBe('pending_approval')
+    expect(fullRow.rows[0]!.status).toBe('organizer_review')
 
     const needsPurchaseProduct = await makeProduct('stamp-partial')
     await receive(needsPurchaseProduct, warehouseId, 3, 7)
@@ -496,7 +496,7 @@ describe('confirmRequisitionInventoryCheck reservation', () => {
       ctx as never,
     )
     // 100%-from-stock — skips straight to pending_approval.
-    expect((result as { status: string }).status).toBe('pending_approval')
+    expect((result as { status: string }).status).toBe('organizer_review')
 
     // Reserved against the NEW product, not the one the line started with.
     expect((await getBalance(wrongProductId, warehouseId)).reserved).toBe(0)

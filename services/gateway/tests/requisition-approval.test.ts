@@ -6,6 +6,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { pool } from '@fnc-erp/db'
 import { resolvers } from '../src/graphql/resolvers.js'
+import { confirmCheck } from './review-helpers.js'
 
 const TEST_COMPANY_ID = 'f0000000-0000-0000-0000-000000000009'
 const TEST_USER_EMAIL = 'g1-requisition-approval-test@fnc-erp.local'
@@ -131,6 +132,7 @@ async function makeReqAtPendingApproval(opts: {
     { id: reqId, lineAdjustments: [{ lineId, verifiedPrice: opts.marketPrice }] },
     ctx as never,
   )
+  await confirmCheck(reqId, ctx as never)
   return { reqId, lineId, productId }
 }
 
@@ -203,6 +205,7 @@ describe('approveRequisition', () => {
     await receive(productId, warehouseId, 10)
     const { reqId, lineId } = await makeReqAtPendingApproval({ qtyOrdered: 10, qtyFromStock: 4, marketPrice: 25, productId })
 
+    await confirmCheck(reqId, ctx)
     const result = await resolvers.Mutation.approveRequisition(null, { id: reqId }, ctx as never)
     expect((result as { status: string }).status).toBe('items_bought')
 
@@ -257,7 +260,7 @@ describe('approveRequisition', () => {
       { id: reqId, lineStockQtys: [{ lineId, qtyFromStock: 5, sourceLocationId: warehouseId }] },
       ctx as never,
     )
-    expect((afterInventoryCheck as { status: string }).status).toBe('pending_approval')
+    expect((afterInventoryCheck as { status: string }).status).toBe('organizer_review')
 
     const line = await pool.query<{ total_price: string; qty_from_stock: string }>(
       `SELECT total_price, qty_from_stock FROM po_lines WHERE id=$1`,
@@ -266,6 +269,7 @@ describe('approveRequisition', () => {
     expect(parseFloat(line.rows[0]!.total_price)).toBe(0) // still zeroed — never touched
     expect(parseFloat(line.rows[0]!.qty_from_stock)).toBe(5)
 
+    await confirmCheck(reqId, ctx)
     const result = await resolvers.Mutation.approveRequisition(null, { id: reqId }, ctx as never)
     expect((result as { status: string }).status).toBe('sourcing')
 
@@ -329,6 +333,7 @@ describe('approveRequisition', () => {
     )
     // Both lines are 100%-from-stock — confirmRequisitionInventoryCheck now
     // skips straight to pending_approval itself, no separate calls needed.
+    await confirmCheck(reqId, ctx)
     await resolvers.Mutation.approveRequisition(null, { id: reqId }, ctx as never)
 
     const issues = await pool.query<{ id: string }>(
@@ -351,6 +356,7 @@ describe('approveRequisition', () => {
   it('snapshots approved_unit_price per line and per-currency totals, immune to later drift', async () => {
     const { reqId, lineId } = await makeReqAtPendingApproval({ qtyOrdered: 5, qtyFromStock: 0, marketPrice: 30, currencyCode: 'USD' })
 
+    await confirmCheck(reqId, ctx)
     await resolvers.Mutation.approveRequisition(null, { id: reqId }, ctx as never)
 
     const line = await pool.query<{ approved_unit_price: string; unit_price: string }>(
@@ -381,6 +387,7 @@ describe('approveRequisition', () => {
 
   it('creates no Store Out when nothing is from-stock', async () => {
     const { reqId } = await makeReqAtPendingApproval({ qtyOrdered: 3, qtyFromStock: 0, marketPrice: 5 })
+    await confirmCheck(reqId, ctx)
     await resolvers.Mutation.approveRequisition(null, { id: reqId }, ctx as never)
     const issue = await pool.query(`SELECT id FROM project_material_issues WHERE requisition_id=$1`, [reqId])
     expect(issue.rows).toHaveLength(0)
@@ -395,6 +402,7 @@ describe('approveRequisition', () => {
 
     await pool.query(`UPDATE requisitions SET assigned_approver_id=$1 WHERE id=$2`, [approverEmployeeId, reqId])
 
+    await confirmCheck(reqId, approverCtx)
     const result = await resolvers.Mutation.approveRequisition(null, { id: reqId }, approverCtx as never)
     // qtyFromStock: 0 in this fixture — still needs purchasing, so
     // items_bought is correct here; the zero-bought-lines -> sourcing

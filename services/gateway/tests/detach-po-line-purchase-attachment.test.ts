@@ -9,6 +9,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { pool } from '@fnc-erp/db'
 import { resolvers } from '../src/graphql/resolvers.js'
+import { confirmCheck } from './review-helpers.js'
 
 const TEST_COMPANY_ID = 'f0000000-0000-0000-0000-000000000009'
 const TEST_USER_EMAIL = 'detach-plp-attachment-test@fnc-erp.local'
@@ -67,6 +68,7 @@ async function makeReqAtItemsBought(): Promise<{ reqId: string; lineId: string }
     { id: reqId, lineAdjustments: [{ lineId, verifiedPrice: 50 }] },
     ctx as never,
   )
+  await confirmCheck(reqId, ctx)
   await resolvers.Mutation.approveRequisition(null, { id: reqId }, ctx as never)
   return { reqId, lineId }
 }

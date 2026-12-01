@@ -1,19 +1,33 @@
 // The Bidding tab has four file areas: Technical Bid, Commercial Bid, Cost Analysis and Clarifications Bid.
 // Cost Analysis is new, and Clarifications stopped being the Technical Queries screen and became a plain file
-// area like the other two (migration 321). Renders the real tab (simple bid mode, as all three companies run)
-// with the upload API mocked, and checks which sub-tabs each viewer gets and where an upload goes.
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+// area like the other two (migration 321). Since playbook #139 the tab is in the shared frame: a header with the
+// open area's Upload and four figures, the areas as tabs with their file counts, one list of files per area
+// (Download on the row, Delete in a menu and only after a confirmation). Renders the real tab (simple bid mode, as
+// all three companies run) with the upload API mocked, and checks which areas each viewer gets and where an upload goes.
+import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest'
+import { render, screen, fireEvent, waitFor, within, cleanup } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
+import i18n from '../../../../i18n'
 import { ThemeProvider, useTheme } from '../../../../theme/ThemeContext'
-import { BiddingTab } from '../ProjectDetail'
 
 const post = vi.hoisted(() => vi.fn())
-vi.mock('../../../../lib/axios', () => ({ api: { post, get: vi.fn() } }))
+const get = vi.hoisted(() => vi.fn())
+vi.mock('../../../../lib/axios', () => ({ api: { post, get } }))
+const view = vi.hoisted(() => ({ phone: false }))
+vi.mock('../../../../hooks/useBreakpoint', () => ({
+  useBreakpoint: () => ({
+    isPhone: view.phone,
+    isTablet: false,
+    isDesktop: !view.phone,
+    width: view.phone ? 390 : 1280,
+  }),
+}))
+
+import { BiddingTab } from '../ProjectDetail'
 
 type Role = 'admin' | 'pm' | 'technical' | 'commercial' | 'both' | 'none'
 
-const file = (id: string, bidType: string, title: string) => ({
+const file = (id: string, bidType: string, title: string, over: Record<string, unknown> = {}) => ({
   id,
   fileId: `f-${id}`,
   bidType,
@@ -24,6 +38,7 @@ const file = (id: string, bidType: string, title: string) => ({
   description: null,
   createdAt: '2026-11-10T10:00:00Z',
   downloadUrl: `https://files.test/${id}`,
+  ...over,
 })
 
 const ALL_FILES = [
@@ -37,6 +52,7 @@ interface Over {
   isEditable?: boolean
   isAdmin?: boolean
   viewerRole?: Role
+  simpleBidMode?: boolean
   packageFiles?: ReturnType<typeof file>[]
 }
 
@@ -57,7 +73,7 @@ function Harness({
       viewerRole={over.viewerRole ?? 'admin'}
       theme={theme}
       teamMembers={[]}
-      simpleBidMode
+      simpleBidMode={over.simpleBidMode ?? true}
       deliverables={[]}
       creatingDeliverable={false}
       onCreateDeliverable={noop}
@@ -102,15 +118,19 @@ function renderTab(over: Over = {}) {
   return { ...utils, spies }
 }
 
+const nav = () => screen.getByRole('navigation', { name: 'Bid file areas' })
+// the tabs' names without the file count the shared tabs add
 const tabNames = () =>
-  screen
+  within(nav())
     .getAllByRole('button')
-    .map((b) => b.textContent.trim())
-    .filter((t) =>
-      ['Technical Bid', 'Commercial Bid', 'Cost Analysis', 'Clarifications Bid'].includes(t),
-    )
-
-const open = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+    .map((b) => b.textContent.replace(/\(\d+\)$/, '').trim())
+const open = (name: string) => {
+  fireEvent.click(within(nav()).getByRole('button', { name: new RegExp(`^${name}`) }))
+}
+const row = (id: string) => screen.getByTestId(`bid-file-${id}`)
+const openMenu = (title: string) => {
+  fireEvent.click(screen.getByRole('button', { name: `More actions for ${title}` }))
+}
 
 // jsdom's File has no arrayBuffer(), which the real upload code calls.
 function makeFile(name: string, type = 'application/pdf'): File {
@@ -126,11 +146,13 @@ function dropFile(f: File) {
 }
 
 beforeEach(() => {
+  view.phone = false
   post.mockReset()
   post.mockResolvedValueOnce({ data: { fileId: 'new-file-1' } }).mockResolvedValue({ data: {} })
+  get.mockReset()
 })
 
-describe('BiddingTab sub-tabs', () => {
+describe('BiddingTab areas', () => {
   it('shows Technical, Commercial, Cost Analysis and Clarifications, in that order, to an administrator', () => {
     renderTab()
     expect(tabNames()).toEqual([
@@ -161,43 +183,51 @@ describe('BiddingTab sub-tabs', () => {
 
   it('opens on Technical Bid', () => {
     renderTab()
-    expect(screen.getByText('Method statement')).toBeInTheDocument()
-    expect(screen.queryByText('Rate analysis')).not.toBeInTheDocument()
+    expect(row('a1')).toHaveTextContent('Method statement')
+    expect(screen.queryByTestId('bid-file-a3')).not.toBeInTheDocument()
+  })
+
+  it('shows how many files each area holds on its tab', () => {
+    renderTab({
+      packageFiles: [
+        ...ALL_FILES,
+        file('b1', 'technical', 'Drawings'),
+        file('b2', 'technical', 'Datasheets'),
+      ],
+    })
+    const names = within(nav())
+      .getAllByRole('button')
+      .map((b) => b.textContent)
+    expect(names[0]).toBe('Technical Bid(3)')
+    expect(names[1]).toBe('Commercial Bid(1)')
+  })
+
+  it('marks the open area as the current tab', () => {
+    renderTab()
+    expect(within(nav()).getByRole('button', { name: /^Technical Bid/ })).toHaveAttribute(
+      'aria-current',
+      'page',
+    )
+    open('Cost Analysis')
+    expect(within(nav()).getByRole('button', { name: /^Cost Analysis/ })).toHaveAttribute(
+      'aria-current',
+      'page',
+    )
   })
 })
 
 describe('the file areas', () => {
   it.each([
-    [
-      'Technical Bid',
-      'Method statement',
-      ['Price schedule', 'Rate analysis', 'Clarification log'],
-      /Technical Bid Package/i,
-    ],
-    [
-      'Commercial Bid',
-      'Price schedule',
-      ['Method statement', 'Rate analysis', 'Clarification log'],
-      /Commercial Bid Package/i,
-    ],
-    [
-      'Cost Analysis',
-      'Rate analysis',
-      ['Method statement', 'Price schedule', 'Clarification log'],
-      /Cost Analysis Package/i,
-    ],
-    [
-      'Clarifications Bid',
-      'Clarification log',
-      ['Method statement', 'Price schedule', 'Rate analysis'],
-      /Clarifications Package/i,
-    ],
-  ] as const)('%s lists only its own files, under its own heading', (tab, own, others, heading) => {
+    ['Technical Bid', 'a1', ['a2', 'a3', 'a4'], /drawings and datasheets/i],
+    ['Commercial Bid', 'a2', ['a1', 'a3', 'a4'], /Priced offer/i],
+    ['Cost Analysis', 'a3', ['a1', 'a2', 'a4'], /Pricing workings/i],
+    ['Clarifications Bid', 'a4', ['a1', 'a2', 'a3'], /Questions to the client/i],
+  ] as const)('%s lists only its own files, under its own hint', (tab, own, others, hint) => {
     renderTab()
     open(tab)
-    expect(screen.getByText(own)).toBeInTheDocument()
-    for (const o of others) expect(screen.queryByText(o)).not.toBeInTheDocument()
-    expect(screen.getByText(heading)).toBeInTheDocument()
+    expect(row(own)).toBeInTheDocument()
+    for (const o of others) expect(screen.queryByTestId(`bid-file-${o}`)).not.toBeInTheDocument()
+    expect(screen.getByText(hint)).toBeInTheDocument()
   })
 
   it('says so, in its own words, when Cost Analysis and Clarifications have no file yet', () => {
@@ -208,13 +238,32 @@ describe('the file areas', () => {
     expect(screen.getByText('No clarifications bid package uploaded yet.')).toBeInTheDocument()
   })
 
-  it('offers a download for a file', () => {
+  it('offers a download on the row of a file', () => {
     renderTab()
     open('Cost Analysis')
-    expect(screen.getByRole('link', { name: 'Download' })).toHaveAttribute(
+    expect(within(row('a3')).getByRole('link', { name: 'Download' })).toHaveAttribute(
       'href',
       'https://files.test/a3',
     )
+  })
+
+  it('shows a file as an icon, its title, its file name, its size and the date it was added', () => {
+    renderTab()
+    const r = row('a1')
+    expect(r).toHaveTextContent('Method statement')
+    expect(r).toHaveTextContent('Method statement.pdf')
+    expect(r).toHaveTextContent('2.0 KB')
+    expect(r).toHaveTextContent('10 Nov 2026')
+  })
+
+  it('shows a dash for a file whose size was never recorded, and its file name when it has no title', () => {
+    renderTab({
+      packageFiles: [
+        file('n1', 'technical', 'x', { sizeBytes: null, title: null, filename: 'plain.dwg' }),
+      ],
+    })
+    expect(row('n1')).toHaveTextContent('plain.dwg')
+    expect(row('n1')).toHaveTextContent('—')
   })
 
   it('no longer shows the Technical Queries screen on Clarifications Bid', () => {
@@ -224,6 +273,139 @@ describe('the file areas', () => {
     expect(screen.queryByText(/Raise TQ/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/Technical quer/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/Under Review/i)).not.toBeInTheDocument()
+  })
+
+  it('tags the two pricing areas as not shown to technical members, and only those', () => {
+    renderTab()
+    expect(screen.queryByTestId('bid-hidden-tag')).not.toBeInTheDocument()
+    open('Commercial Bid')
+    expect(screen.getByTestId('bid-hidden-tag')).toHaveTextContent('Not shown to technical members')
+    open('Cost Analysis')
+    expect(screen.getByTestId('bid-hidden-tag')).toBeInTheDocument()
+    open('Clarifications Bid')
+    expect(screen.queryByTestId('bid-hidden-tag')).not.toBeInTheDocument()
+  })
+})
+
+describe('an archive in a file area', () => {
+  const zip = file('z1', 'technical', 'Package A', {
+    mimeType: 'application/zip',
+    filename: 'package-a.zip',
+  })
+
+  it('can be opened to read its contents, and says so when it cannot be read', async () => {
+    get.mockRejectedValue(new Error('no'))
+    renderTab({ packageFiles: [zip] })
+    const toggle = screen.getByRole('button', { name: /View contents: Package A/ })
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'true')
+    expect(await screen.findByText(/read this archive/i)).toBeInTheDocument()
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('opens from its name as well', () => {
+    get.mockRejectedValue(new Error('no'))
+    renderTab({ packageFiles: [zip] })
+    fireEvent.click(within(row('z1')).getByText('Package A'))
+    expect(screen.getByRole('button', { name: /View contents: Package A/ })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    )
+  })
+
+  it('is the only kind of file that has a contents button', () => {
+    renderTab()
+    expect(screen.queryByRole('button', { name: /View contents/ })).not.toBeInTheDocument()
+  })
+})
+
+describe('the header figures', () => {
+  it('counts the files in every area the viewer may open', () => {
+    renderTab()
+    expect(screen.getByRole('heading', { name: 'Bidding Stage' })).toBeInTheDocument()
+    expect(screen.getByTestId('bid-kpi-files')).toHaveTextContent('4')
+    expect(screen.getByTestId('bid-kpi-files')).toHaveTextContent('in 4 areas')
+    expect(screen.getByTestId('bid-kpi-size')).toHaveTextContent('8.0 KB')
+    expect(screen.getByTestId('bid-kpi-last')).toHaveTextContent('10 Nov')
+    expect(screen.getByTestId('bid-kpi-empty')).toHaveTextContent('Every area has a file')
+  })
+
+  it("counts a technical-only member's own areas and not the pricing files they never see", () => {
+    renderTab({ isAdmin: false, viewerRole: 'technical' })
+    expect(screen.getByTestId('bid-kpi-files')).toHaveTextContent('2')
+    expect(screen.getByTestId('bid-kpi-files')).toHaveTextContent('in 2 areas')
+    expect(screen.getByTestId('bid-kpi-size')).toHaveTextContent('4.0 KB')
+  })
+
+  it('names the areas that are still empty', () => {
+    renderTab({ packageFiles: [file('a1', 'technical', 'Method statement')] })
+    expect(screen.getByTestId('bid-kpi-empty')).toHaveTextContent('3')
+    expect(screen.getByTestId('bid-kpi-empty')).toHaveTextContent(
+      'Commercial Bid, Cost Analysis, Clarifications Bid',
+    )
+  })
+
+  it('keeps the figures two to a row on a phone', () => {
+    view.phone = true
+    renderTab()
+    expect(screen.getByTestId('bid-totals')).toHaveStyle({
+      gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+    })
+  })
+})
+
+describe('the Upload button in the header', () => {
+  let click: MockInstance
+  beforeEach(() => {
+    click = vi
+      .spyOn(HTMLInputElement.prototype, 'click')
+      .mockImplementation(() => undefined) as unknown as MockInstance
+  })
+  afterEach(() => {
+    click.mockRestore()
+  })
+
+  const picker = () => {
+    const input = document.querySelector('input[type="file"]')
+    if (!input) throw new Error('no file input')
+    return input
+  }
+
+  it('belongs to the open area and opens the file picker for it', () => {
+    renderTab()
+    fireEvent.click(screen.getByRole('button', { name: 'Upload to Technical Bid' }))
+    expect(click).toHaveBeenCalledTimes(1)
+    expect(picker().getAttribute('data-pkg-bidtype')).toBe('technical')
+    open('Cost Analysis')
+    fireEvent.click(screen.getByRole('button', { name: 'Upload to Cost Analysis' }))
+    expect(picker().getAttribute('data-pkg-bidtype')).toBe('cost_analysis')
+    expect(click).toHaveBeenCalledTimes(2)
+  })
+
+  it('is not drawn for someone who may not edit', () => {
+    renderTab({ isEditable: false })
+    expect(screen.queryByTestId('bid-header-action')).not.toBeInTheDocument()
+  })
+
+  it('is drawn in the full bid mode only on the two areas that are plain file areas', () => {
+    renderTab({ simpleBidMode: false })
+    expect(screen.queryByTestId('bid-header-action')).not.toBeInTheDocument()
+    open('Cost Analysis')
+    expect(screen.getByRole('button', { name: 'Upload to Cost Analysis' })).toBeInTheDocument()
+    open('Clarifications Bid')
+    expect(screen.getByRole('button', { name: 'Upload to Clarifications Bid' })).toBeInTheDocument()
+  })
+
+  it('opens the picker from the keyboard on the drop zone', () => {
+    renderTab()
+    fireEvent.keyDown(screen.getByTestId('bid-drop-zone'), { key: 'Enter' })
+    expect(click).toHaveBeenCalledTimes(1)
+    fireEvent.keyDown(screen.getByTestId('bid-drop-zone'), { key: ' ' })
+    expect(click).toHaveBeenCalledTimes(2)
+    fireEvent.keyDown(screen.getByTestId('bid-drop-zone'), { key: 'a' })
+    expect(click).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -264,6 +446,13 @@ describe('uploading', () => {
     )
   })
 
+  it('says what the drop zone takes', () => {
+    renderTab()
+    expect(screen.getByTestId('bid-drop-zone')).toHaveTextContent(
+      'Drop a file here or browse. Any file type, up to 50 MB.',
+    )
+  })
+
   it('attaches nothing when the upload itself fails', async () => {
     post.mockReset()
     post.mockRejectedValue(new Error('boom'))
@@ -280,25 +469,118 @@ describe('uploading', () => {
   })
 })
 
-describe('who can change files', () => {
-  it('a file can be deleted by someone who can edit, and the right one is removed', () => {
+describe('who can change files, and the confirmation before a delete', () => {
+  it('asks first, and removes the right file only after it is confirmed', () => {
     const { spies } = renderTab()
     open('Cost Analysis')
-    fireEvent.click(screen.getByTitle('Delete'))
+    openMenu('Rate analysis')
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
+    // nothing is removed yet
+    expect(spies.del).not.toHaveBeenCalled()
+    expect(screen.getByText('Delete this file?')).toBeInTheDocument()
+    expect(
+      screen.getByText('Rate analysis will be removed from the bid. This cannot be undone.'),
+    ).toBeInTheDocument()
+    const dialog = screen.getByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    expect(spies.del).toHaveBeenCalledTimes(1)
     expect(spies.del).toHaveBeenCalledWith('a3')
+    expect(screen.queryByText('Delete this file?')).not.toBeInTheDocument()
+  })
+
+  it('removes nothing when the confirmation is cancelled', () => {
+    const { spies } = renderTab()
+    openMenu('Method statement')
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+    expect(spies.del).not.toHaveBeenCalled()
+    expect(screen.queryByText('Delete this file?')).not.toBeInTheDocument()
+  })
+
+  it('deletes the file of the row whose menu was used, in each area', () => {
+    const { spies } = renderTab()
     open('Clarifications Bid')
-    fireEvent.click(screen.getByTitle('Delete'))
+    openMenu('Clarification log')
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }))
     expect(spies.del).toHaveBeenLastCalledWith('a4')
   })
 
+  it('has Delete as the only menu choice of a file', () => {
+    renderTab()
+    openMenu('Method statement')
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Delete'])
+  })
+
   it.each(['Technical Bid', 'Commercial Bid', 'Cost Analysis', 'Clarifications Bid'])(
-    'someone who cannot edit sees the files on %s but gets no delete button and no drop zone',
+    'someone who cannot edit sees the files on %s but gets no menu, no drop zone and no upload',
     (tab) => {
       renderTab({ isEditable: false })
       open(tab)
-      expect(screen.queryByTitle('Delete')).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /More actions for/ })).not.toBeInTheDocument()
       expect(screen.queryByText('browse')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('bid-drop-zone')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('bid-header-action')).not.toBeInTheDocument()
       expect(screen.getByRole('link', { name: 'Download' })).toBeInTheDocument()
     },
   )
+})
+
+describe('on a phone', () => {
+  beforeEach(() => {
+    view.phone = true
+  })
+
+  it('draws a short card per file: size and date under the name, no table heading', () => {
+    renderTab()
+    expect(row('a1')).toHaveTextContent('Method statement.pdf · 2.0 KB · 10 Nov 2026')
+    expect(screen.queryByText('Size')).not.toBeInTheDocument()
+    expect(screen.queryByText('Added')).not.toBeInTheDocument()
+  })
+
+  it('lays a card out as an icon, the name and the buttons, and a desktop row with its size and date columns', () => {
+    renderTab()
+    expect(row('a1').firstElementChild).toHaveStyle({
+      gridTemplateColumns: '38px minmax(0, 1fr) auto',
+    })
+    cleanup()
+    view.phone = false
+    renderTab()
+    expect(row('a1').firstElementChild).toHaveStyle({
+      gridTemplateColumns: '22px 38px minmax(0, 1fr) 84px 110px auto',
+    })
+  })
+
+  it('keeps Download and the menu on the card', () => {
+    renderTab()
+    expect(within(row('a1')).getByRole('link', { name: 'Download' })).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'More actions for Method statement' }),
+    ).toBeInTheDocument()
+  })
+
+  it('has the table heading on a desktop', () => {
+    view.phone = false
+    renderTab()
+    expect(screen.getByText('Size')).toBeInTheDocument()
+    expect(screen.getByText('Added')).toBeInTheDocument()
+  })
+})
+
+describe('in Arabic', () => {
+  it('has no raw key on screen, in any area', async () => {
+    await i18n.changeLanguage('ar')
+    try {
+      const { container } = renderTab({ packageFiles: [] })
+      expect(container.textContent).not.toMatch(/proj\.detail\./)
+      // the tabs' name is Arabic too, so find the navigation without it
+      for (const b of within(screen.getByRole('navigation')).getAllByRole('button')) {
+        fireEvent.click(b)
+        expect(container.textContent).not.toMatch(/proj\.detail\./)
+        expect(container.textContent).not.toContain('{{')
+      }
+    } finally {
+      await i18n.changeLanguage('en')
+    }
+  })
 })

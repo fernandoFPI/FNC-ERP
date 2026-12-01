@@ -11,7 +11,7 @@ import { pool } from '@fnc-erp/db'
 import { typeDefs } from '../src/graphql/schema.js'
 import { resolvers } from '../src/graphql/resolvers.js'
 import { toPurchaseQty, toPurchaseTotalSql } from '../src/lib/lineToPurchase.js'
-import { passReview } from './review-helpers.js'
+import { passReview, confirmCheck } from './review-helpers.js'
 
 const TEST_COMPANY_ID = 'f0000000-0000-0000-0000-000000000009'
 const TEST_USER_EMAIL = 'partial-stock-total-test@fnc-erp.local'
@@ -231,6 +231,7 @@ describe('a line 8 of 12 from stock: the total is the 4 to buy', () => {
     expect(Number(data.requisition.lines[0]!.total)).toBeCloseTo(44, 4)
     // what the page shows beside it: the stock part at the store price (8 x 12 = 96); the store price came from the product's cost
     expect(Number(data.requisition.lines[0]!.qty_from_stock)).toBe(8)
+    await confirmCheck(reqId, ctx)
     await M.approveRequisition(null, { id: reqId }, ctx)
     const snap = await pool.query<{ subtotal: string }>(
       `SELECT subtotal FROM requisition_approved_totals WHERE requisition_id=$1 AND currency_code='USD'`,
@@ -243,6 +244,7 @@ describe('a line 8 of 12 from stock: the total is the 4 to buy', () => {
     const { reqId, lineId } = await startReq({ fromStock: 8, onHand: 12 })
     await marketPrice(reqId, lineId, 11)
     await verify(reqId, lineId, 11)
+    await confirmCheck(reqId, ctx)
     await M.approveRequisition(null, { id: reqId }, ctx)
     expect(await totalOf(lineId)).toBeCloseTo(44, 4)
     await M.resolveRequisitionLineFromStock(null, { lineId, qty: 2, sourceLocationId: warehouseId }, ctx)
@@ -254,6 +256,7 @@ describe('a line 8 of 12 from stock: the total is the 4 to buy', () => {
     const { reqId, lineId } = await startReq({ fromStock: 8 })
     await marketPrice(reqId, lineId, 11)
     await verify(reqId, lineId, 11)
+    await confirmCheck(reqId, ctx)
     await M.approveRequisition(null, { id: reqId }, ctx)
     await M.recordLinePurchase(
       null,

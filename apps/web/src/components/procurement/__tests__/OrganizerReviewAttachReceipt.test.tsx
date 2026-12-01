@@ -31,11 +31,13 @@ vi.mock('../AddReviewItemModal', () => ({ AddReviewItemModal: () => null }))
 vi.mock('../AttachReceiptModal', () => ({
   AttachReceiptModal: ({
     purchase,
+    replacing,
     others,
     onClose,
     onAttached,
   }: {
     purchase: { id: string; label: string } | null
+    replacing?: boolean
     others: { id: string; caption: string }[]
     onClose: () => void
     onAttached: () => void
@@ -44,6 +46,7 @@ vi.mock('../AttachReceiptModal', () => ({
       <div data-testid="attach-dialog">
         <span data-testid="attach-for">{purchase.id}</span>
         <span data-testid="attach-label">{purchase.label}</span>
+        <span data-testid="attach-mode">{replacing ? 'replace' : 'attach'}</span>
         <span data-testid="attach-others">
           {others.map((o) => `${o.id}=${o.caption}`).join('|')}
         </span>
@@ -265,5 +268,120 @@ describe('in Arabic', () => {
     show()
     expect(document.body.textContent).not.toMatch(/req\.review\./)
     expect(document.body.textContent).toContain('إرفاق إيصال')
+  })
+})
+
+// Puts a purchase into line `i` of the fixture (the lines and their purchases are optional in the type).
+const putPurchase = (r: ReviewRequisition, i: number, p: ReturnType<typeof purchase>) => {
+  const line = r.lines.at(i)
+  if (!line?.purchases) throw new Error(`no line ${i}`)
+  line.purchases = [p]
+}
+
+// A purchase that HAS a receipt can have it replaced (playbook #141): the same people, the same stage, and the screen says what changed.
+describe('changing the receipt of a purchase that has one', () => {
+  it('offers Change receipt on a purchase that has its photo, and not on one that has none (that one gets Attach)', () => {
+    show()
+    const valve = row('Valve')
+    expect(within(valve).getByRole('button', { name: 'Change receipt' })).toBeInTheDocument()
+    expect(within(valve).queryByRole('button', { name: 'Attach receipt' })).toBeNull()
+    const circular = row('Circular Light')
+    expect(within(circular).queryByRole('button', { name: 'Change receipt' })).toBeNull()
+    expect(within(circular).getByRole('button', { name: 'Attach receipt' })).toBeInTheDocument()
+  })
+
+  it('opens the dialog for THAT purchase in its replacing form', () => {
+    show()
+    fireEvent.click(within(row('Valve')).getByRole('button', { name: 'Change receipt' }))
+    expect(screen.getByTestId('attach-for')).toHaveTextContent('p2')
+    expect(screen.getByTestId('attach-label')).toHaveTextContent('Valve: 4 @ 12.5 USD')
+    expect(screen.getByTestId('attach-mode')).toHaveTextContent('replace')
+  })
+
+  it('opens the attaching form for a purchase without a photo (the two are not mixed up)', () => {
+    show()
+    fireEvent.click(within(row('Circular Light')).getByRole('button', { name: 'Attach receipt' }))
+    expect(screen.getByTestId('attach-mode')).toHaveTextContent('attach')
+  })
+
+  it('reads the requisition again once the receipt was changed', () => {
+    show()
+    fireEvent.click(within(row('Valve')).getByRole('button', { name: 'Change receipt' }))
+    fireEvent.click(screen.getByRole('button', { name: 'dialog-attached' }))
+    expect(onChanged).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not offer it to someone who may not act on the review, nor once the review waits for approval', () => {
+    show(requisition({ callerCanEdit: false }))
+    expect(screen.queryByRole('button', { name: 'Change receipt' })).toBeNull()
+    document.body.innerHTML = ''
+    show(requisition({ status: 'review_approval' }))
+    expect(screen.queryByRole('button', { name: 'Change receipt' })).toBeNull()
+  })
+
+  it("in a reopened review offers it only on the returned order's vendor", () => {
+    const r = requisition({ reopenedVendors: ['v-a'] })
+    putPurchase(r, 2, purchase({ id: 'p3', vendor_id: 'v-b', vendor_name: 'Dar Steel' }))
+    show(r)
+    expect(within(row('Valve')).getByRole('button', { name: 'Change receipt' })).toBeInTheDocument()
+    expect(within(row('Elbow')).queryByRole('button', { name: 'Change receipt' })).toBeNull()
+  })
+
+  it('marks a line whose receipt was replaced as Changed, and the details say what the receipt was', () => {
+    const r = requisition()
+    putPurchase(
+      r,
+      1,
+      purchase({
+        id: 'p2',
+        review_receipt_changed_at: '2026-11-29T10:00:00Z',
+        review_receipt_was: 'old-bill.jpg',
+      }),
+    )
+    show(r)
+    expect(within(row('Valve')).getByText('Changed')).toBeInTheDocument()
+    // a line nothing happened to carries no such chip
+    expect(within(row('Circular Light')).queryByText('Changed')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Show details for Valve' }))
+    expect(screen.getByTestId('review-receipt-was')).toHaveTextContent('Receipt: was old-bill.jpg')
+  })
+
+  it('says it when the old file name is not known', () => {
+    const r = requisition()
+    putPurchase(
+      r,
+      1,
+      purchase({
+        id: 'p2',
+        review_receipt_changed_at: '2026-11-29T10:00:00Z',
+        review_receipt_was: null,
+      }),
+    )
+    show(r)
+    fireEvent.click(screen.getByRole('button', { name: 'Show details for Valve' }))
+    expect(screen.getByTestId('review-receipt-was')).toHaveTextContent('Receipt: was —')
+  })
+
+  it('has the button in the sheet of a purchase that has its photo, on a phone', () => {
+    setWidth(390)
+    show()
+    const card = screen
+      .getAllByTestId('review-line-card')
+      .find((c) => c.textContent.includes('Valve'))
+    if (!card) throw new Error('no card')
+    fireEvent.click(card)
+    const sheet = screen.getByTestId('review-purchase-sheet')
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Change receipt' }))
+    expect(screen.getByTestId('attach-for')).toHaveTextContent('p2')
+    expect(screen.getByTestId('attach-mode')).toHaveTextContent('replace')
+  })
+
+  it('reads in Arabic with no raw key', async () => {
+    await act(async () => {
+      await i18n.changeLanguage('ar')
+    })
+    show()
+    expect(document.body.textContent).not.toMatch(/req.review./)
+    expect(document.body.textContent).toContain('تغيير الإيصال')
   })
 })

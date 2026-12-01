@@ -362,6 +362,12 @@ export const poStateMachine = new StateMachine<POStatus, POAction>({
 
 // ── Requisition State Machine (G1) ──────────────────────────────────────────
 //
+// CURRENT ORDER (playbook #144): every road into approval passes the ORGANIZER REVIEW first, so read each "→ pending_approval"
+// below as "→ organizer_review → pending_approval" (confirm_organizer_check), and "items_bought → organizer_review" in the older
+// notes as "items_bought → sourcing". The review after buying is gone; only a requisition Finance returns (reopen_review) and
+// ones already in it still use the purchases mode (organizer_review / review_approval), and a Finance return is approved at
+// pending_approval (submit_review_to_approval, then approve_review or reject_review).
+//
 // draft → inventory_check → store_pricing → market_pricing → price_verification → pending_approval
 //                         ↘ pending_approval  (100%-from-stock shortcut — nothing needs a market
 //                                              price or a verification pass, so confirm_inventory_check
@@ -469,6 +475,8 @@ export type RequisitionAction =
   | 'finish_buying'
   | 'confirm_review'
   | 'submit_review'
+  | 'confirm_organizer_check'
+  | 'submit_review_to_approval'
   | 'approve_review'
   | 'reject_review'
   | 'send_back_to_buying'
@@ -495,18 +503,20 @@ export const reqStateMachine = new StateMachine<RequisitionStatus, RequisitionAc
   initial: 'draft',
   transitions: [
     { from: 'draft', to: 'inventory_check', action: 'submit_to_inventory_check' },
-    // Direct supply: no stock to check and nothing to price (see the header comment).
-    { from: 'draft', to: 'pending_approval', action: 'submit_direct_supply' },
+    // Direct supply: no stock to check and nothing to price (see the header comment). Every road into approval passes the
+    // organizer review first (playbook #144), so this lands there, not at pending_approval.
+    { from: 'draft', to: 'organizer_review', action: 'submit_direct_supply' },
     { from: 'inventory_check', to: 'store_pricing', action: 'confirm_inventory_check' },
     // 100%-from-stock shortcut, mirroring poStateMachine's own
     // inventory_check -> ready_to_issue edge: nothing left to price or
     // verify, so this skips straight to pending_approval instead of
     // forcing a no-op pass through store_pricing/market_pricing/
     // price_verification.
-    { from: 'inventory_check', to: 'pending_approval', action: 'confirm_inventory_check' },
+    { from: 'inventory_check', to: 'organizer_review', action: 'confirm_inventory_check' },
     { from: 'store_pricing', to: 'market_pricing', action: 'submit_to_market_pricing' },
     { from: 'market_pricing', to: 'price_verification', action: 'submit_to_price_verification' },
-    { from: 'price_verification', to: 'pending_approval', action: 'submit_for_approval' },
+    // The action keeps its old name (the log and the performance tab read it); it now lands in the organizer review.
+    { from: 'price_verification', to: 'organizer_review', action: 'submit_for_approval' },
     {
       from: 'price_verification',
       to: 'market_pricing',
@@ -534,8 +544,25 @@ export const reqStateMachine = new StateMachine<RequisitionStatus, RequisitionAc
 
     { from: 'approved', to: 'items_bought', action: 'start_buying' },
     { from: 'approved', to: 'sourcing', action: 'skip_buying' },
-    // Buying is finished: the organizer reviews before any purchase order exists (see the header comment).
+    // Organizer review BEFORE the approval (playbook #144): he confirms the priced requisition (it goes on to the one approval)
+    // or sends it back to an earlier step. Only a requisition that was never approved is in this mode; one in the review after
+    // buying (still finishing from before the change) or reopened by Finance is in the purchases mode below.
+    { from: 'organizer_review', to: 'pending_approval', action: 'confirm_organizer_check' },
+    { from: 'organizer_review', to: 'draft', action: 'reject' },
+    { from: 'organizer_review', to: 'market_pricing', action: 'reject_to_market_pricing' },
+    { from: 'organizer_review', to: 'inventory_check', action: 'reject_to_inventory_check' },
+    // Finance sent a purchase order back and the organizer submits his fixes: the ONE approval (pending_approval) approves them,
+    // which applies them to the held purchase order and returns it to Finance review (approve_review / reject_review).
+    { from: 'organizer_review', to: 'pending_approval', action: 'submit_review_to_approval' },
+    { from: 'pending_approval', to: 'sourcing', action: 'approve_review' },
+    { from: 'pending_approval', to: 'organizer_review', action: 'reject_review' },
+    // Buying is finished: the child purchase orders are made and it goes straight to Sourcing (the review is now before the
+    // approval, so nothing reviews the purchases here; over-tolerance purchases were already signed off at Items Bought).
+    { from: 'items_bought', to: 'sourcing', action: 'finish_buying' },
+    // A review left over from before the change that was sent back to the buyers keeps the changes a PO Admin still has to approve
+    // (an added or removed item, an edited purchase): finishing buying returns it to that review instead of skipping the approval.
     { from: 'items_bought', to: 'organizer_review', action: 'finish_buying' },
+    // Requisitions already in the review after buying when this changed finish it the old way.
     { from: 'organizer_review', to: 'sourcing', action: 'confirm_review' },
     { from: 'organizer_review', to: 'review_approval', action: 'submit_review' },
     { from: 'review_approval', to: 'sourcing', action: 'approve_review' },

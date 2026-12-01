@@ -8,7 +8,7 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
 import { pool } from '@fnc-erp/db'
 import { resolvers } from '../src/graphql/resolvers.js'
-import { passReview } from './review-helpers.js'
+import { passReview, confirmCheck } from './review-helpers.js'
 import { backfillPoOwnership, planOwnership } from '../src/scripts/backfill-po-ownership.js'
 
 const NAME_PREFIX = 'POOWN-TEST-'
@@ -105,6 +105,7 @@ async function forkRequisition(
   await resolvers.Mutation.confirmRequisitionInventoryCheck(null, { id: reqId, lineStockQtys: [{ lineId, qtyFromStock: 0 }] }, octx)
   await resolvers.Mutation.submitRequisitionMarketPricing(null, { id: reqId, linePrices: [{ lineId, marketPrice: 20, currencyCode: 'IQD' }] }, octx)
   await resolvers.Mutation.verifyRequisitionPrices(null, { id: reqId, lineAdjustments: [{ lineId, verifiedPrice: 20 }] }, octx)
+  await confirmCheck(reqId, octx)
   await resolvers.Mutation.approveRequisition(null, { id: reqId }, octx)
   if (opts.organizerNull) await pool.query(`UPDATE requisitions SET organizer_id=NULL WHERE id=$1`, [reqId])
 

@@ -209,6 +209,15 @@
     setRequisitionLineOwner(lineId: ID!, byOwner: Boolean!): POLine!
     verifyRequisitionPrices(id: ID!, verificationNotes: String, lineAdjustments: [RequisitionPriceVerificationAdjustment!]): Requisition!
     approveRequisition(id: ID!): Requisition!
+    # Assign to department (migration 339): a PO Admin / administrator hands a requisition at pending approval to one employee
+    # who approves it first (or rejects it with rejectRequisitionApproval); the administrator's own approve waits for them.
+    assignRequisitionToDepartment(requisitionId: ID!, employeeId: ID!): Requisition!
+    # The organizer review before the approval (playbook #144): confirm it (it goes to Pending approval), or send it back to
+    # draft, market_pricing or inventory_check with flagged lines and a reason.
+    confirmOrganizerCheck(requisitionId: ID!): Requisition!
+    sendBackOrganizerCheck(requisitionId: ID!, destination: String!, reason: String!, lineFlags: [LineFlagInput!]!): Requisition!
+    withdrawRequisitionDepartmentAssignment(requisitionId: ID!): Requisition!
+    approveRequisitionDepartmentReview(requisitionId: ID!, note: String): Requisition!
     rejectRequisitionApproval(id: ID!, reason: String!, lineFlags: [LineFlagInput!]!): Requisition!
     # Mirrors rejectPOVerificationToMarketPricing/rejectPOVerificationToStorePricing —
     # same organizer/admin authorization as verifyRequisitionPrices itself,
@@ -267,6 +276,9 @@
     # Exactly one of fileId (a new file) and reuseAttachmentId (a photo the requisition already has on another of its purchases:
     # one bill often covers several items).
     attachReviewPurchaseReceipt(purchaseId: ID!, fileId: ID, reuseAttachmentId: ID): Requisition!
+    # The receipt of a purchase that already has one is replaced (migration 338): the organizer or an admin, in organizer_review only,
+    # with the same arguments as attachReviewPurchaseReceipt. The old photo leaves this purchase only; the change needs a PO Admin's approval.
+    replaceReviewPurchaseReceipt(purchaseId: ID!, fileId: ID, reuseAttachmentId: ID): Requisition!
     removeReviewLine(requisitionId: ID!, lineId: ID!, reason: String!): Requisition!
     # Migration 332: take the part of a line that was not bought from stock instead (it reserves the stock; the Store Out is
     # made when the purchase orders are), and put it back. A PO Admin approves it with the other changes.
@@ -2765,6 +2777,9 @@
     review_original_qty: String
     review_original_price: String
     review_original_currency: String
+    # Migration 338: the receipt photo was replaced in this review: when, and the file name it had when the review began.
+    review_receipt_changed_at: String
+    review_receipt_was: String
     # When Finance sent the purchase order this purchase went into back to the organizer and flagged its line: why, who and when.
     # Null for every other purchase, and once the round has ended.
     finance_flag_reason: String
@@ -3085,6 +3100,18 @@
     # po_admin position) — gates the pending_approval panel, and (screen 3)
     # the over-tolerance override.
     callerCanApprove: Boolean
+    # Assign to department (migration 339): who the requisition was handed to for a first approval, and what the CALLER may
+    # do about it, decided on the server. All nullable on purpose (playbook #38): the other mutations that return a
+    # requisition fill only some of them, and a non-null field would null the whole requisition.
+    dept_review_employee_id: ID
+    dept_review_status: String
+    department_review: RequisitionDepartmentReview
+    callerCanAssignDepartment: Boolean
+    callerCanDecideDepartmentReview: Boolean
+    # The organizer review BEFORE the approval (playbook #144): non-null only while a never-approved requisition waits in it, and says
+    # whether the CALLER may confirm or send it back. in_organizer_check is the same fact on a list row (My Queue).
+    organizer_check: OrganizerCheck
+    in_organizer_check: Boolean
     # The organizer review (migration 329). Only filled by requisition(id), and only while the requisition is in
     # organizer_review or review_approval; null otherwise. Nullable on purpose: the other mutations that return a
     # requisition do not fill it, and a non-null field would null the whole requisition (playbook #38).
@@ -3117,6 +3144,8 @@
     added_count: Int!
     # lines he took part of from stock instead of buying it in this review (migration 332)
     stocked_count: Int!
+    # purchases whose receipt photo was replaced in this review (migration 338)
+    receipt_changed_count: Int!
     removed_count: Int!
     removed_lines: [RequisitionReviewRemovedLine!]!
     # THE CALLER may edit, confirm, submit or send back (organizer_review), or approve / reject (review_approval)
@@ -3172,6 +3201,22 @@
     by_name: String
     at: String
     reason: String
+  }
+
+  # The employee a requisition was assigned to for a first approval before the administrator's final one. status is
+  # 'pending' (waiting for them) or 'approved' (back with the administrator). Rejecting is the ordinary rejection.
+  type RequisitionDepartmentReview {
+    employee_id: ID!
+    employee_name: String
+    status: String!
+    assigned_by_name: String
+    assigned_at: String
+    decided_at: String
+    note: String
+  }
+
+  type OrganizerCheck {
+    caller_can_act: Boolean!
   }
 
   type RequisitionReviewRejection {

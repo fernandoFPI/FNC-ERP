@@ -2427,12 +2427,14 @@ export type Mutation = {
   approveProject: Project;
   approveRFQ: Project;
   approveRequisition: Requisition;
+  approveRequisitionDepartmentReview: Requisition;
   approveReview: Requisition;
   approveReviewStock: Requisition;
   approveStockIssuance: PurchaseOrder;
   approveTolerancePurchase: PoLinePurchase;
   approveVariationOrder: VariationOrder;
   assignPOPosition: PoPositionAssignment;
+  assignRequisitionToDepartment: Requisition;
   assignResource: ActivityResourceAssignment;
   assignRole: UserRole;
   assignShift?: Maybe<EmployeeShift>;
@@ -2469,6 +2471,7 @@ export type Mutation = {
   completeProject: Project;
   confirmMFA: Scalars['Boolean']['output'];
   confirmMO: ManufacturingOrder;
+  confirmOrganizerCheck: Requisition;
   confirmPOInventoryCheck: PurchaseOrder;
   confirmReceipt: PoReceipt;
   confirmRechargeReceipt: RechargeRequest;
@@ -2699,6 +2702,7 @@ export type Mutation = {
   reopenEngClientComment: EngClientComment;
   reopenPO: PurchaseOrder;
   reopenPunch: PunchItem;
+  replaceReviewPurchaseReceipt: Requisition;
   replaceReviewPurchasesWithStock: Requisition;
   requestUploadUrl: UploadUrlPayload;
   resetRequisitionToDraft: Requisition;
@@ -2725,6 +2729,7 @@ export type Mutation = {
   revokeUserSession: Scalars['Boolean']['output'];
   saveUserPermissions: UserPermissionsResult;
   scheduleMaintenanceItem: MaintenanceSchedule;
+  sendBackOrganizerCheck: Requisition;
   sendBackToBuying: Requisition;
   sendPOToAudit: PurchaseOrder;
   setActiveBaseline: ProjectBaseline;
@@ -2868,6 +2873,7 @@ export type Mutation = {
   verifyHandoverItem: HandoverItem;
   verifyRequisitionPrices: Requisition;
   voidProjectInvoice: ProjectInvoice;
+  withdrawRequisitionDepartmentAssignment: Requisition;
 };
 
 
@@ -3124,6 +3130,12 @@ export type MutationApproveRequisitionArgs = {
 };
 
 
+export type MutationApproveRequisitionDepartmentReviewArgs = {
+  note?: InputMaybe<Scalars['String']['input']>;
+  requisitionId: Scalars['ID']['input'];
+};
+
+
 export type MutationApproveReviewArgs = {
   requisitionId: Scalars['ID']['input'];
 };
@@ -3154,6 +3166,12 @@ export type MutationApproveVariationOrderArgs = {
 
 export type MutationAssignPoPositionArgs = {
   input: PoPositionInput;
+};
+
+
+export type MutationAssignRequisitionToDepartmentArgs = {
+  employeeId: Scalars['ID']['input'];
+  requisitionId: Scalars['ID']['input'];
 };
 
 
@@ -3365,6 +3383,11 @@ export type MutationConfirmMfaArgs = {
 
 export type MutationConfirmMoArgs = {
   id: Scalars['ID']['input'];
+};
+
+
+export type MutationConfirmOrganizerCheckArgs = {
+  requisitionId: Scalars['ID']['input'];
 };
 
 
@@ -4873,6 +4896,13 @@ export type MutationReopenPunchArgs = {
 };
 
 
+export type MutationReplaceReviewPurchaseReceiptArgs = {
+  fileId?: InputMaybe<Scalars['ID']['input']>;
+  purchaseId: Scalars['ID']['input'];
+  reuseAttachmentId?: InputMaybe<Scalars['ID']['input']>;
+};
+
+
 export type MutationReplaceReviewPurchasesWithStockArgs = {
   lineId: Scalars['ID']['input'];
   qty?: InputMaybe<Scalars['Float']['input']>;
@@ -5026,6 +5056,14 @@ export type MutationSaveUserPermissionsArgs = {
 
 export type MutationScheduleMaintenanceItemArgs = {
   input: MaintenanceScheduleInput;
+};
+
+
+export type MutationSendBackOrganizerCheckArgs = {
+  destination: Scalars['String']['input'];
+  lineFlags: Array<LineFlagInput>;
+  reason: Scalars['String']['input'];
+  requisitionId: Scalars['ID']['input'];
 };
 
 
@@ -6169,6 +6207,11 @@ export type MutationVoidProjectInvoiceArgs = {
   reason?: InputMaybe<Scalars['String']['input']>;
 };
 
+
+export type MutationWithdrawRequisitionDepartmentAssignmentArgs = {
+  requisitionId: Scalars['ID']['input'];
+};
+
 export type MyPreferences = {
   dateFormat?: Maybe<Scalars['String']['output']>;
   notificationPreferences?: Maybe<Scalars['JSON']['output']>;
@@ -6214,6 +6257,10 @@ export type Notification = {
   projectId?: Maybe<Scalars['ID']['output']>;
   title: Scalars['String']['output'];
   type: Scalars['String']['output'];
+};
+
+export type OrganizerCheck = {
+  caller_can_act: Scalars['Boolean']['output'];
 };
 
 export type OutboxCounts = {
@@ -6513,6 +6560,8 @@ export type PoLinePurchase = {
   review_original_currency?: Maybe<Scalars['String']['output']>;
   review_original_price?: Maybe<Scalars['String']['output']>;
   review_original_qty?: Maybe<Scalars['String']['output']>;
+  review_receipt_changed_at?: Maybe<Scalars['String']['output']>;
+  review_receipt_was?: Maybe<Scalars['String']['output']>;
   tolerance_approved_by?: Maybe<Scalars['ID']['output']>;
   tolerance_approved_by_name?: Maybe<Scalars['String']['output']>;
   vendor_id: Scalars['ID']['output'];
@@ -9513,6 +9562,8 @@ export type Requisition = {
   branch_id?: Maybe<Scalars['ID']['output']>;
   branch_name?: Maybe<Scalars['String']['output']>;
   callerCanApprove?: Maybe<Scalars['Boolean']['output']>;
+  callerCanAssignDepartment?: Maybe<Scalars['Boolean']['output']>;
+  callerCanDecideDepartmentReview?: Maybe<Scalars['Boolean']['output']>;
   callerHasBuyerPosition?: Maybe<Scalars['Boolean']['output']>;
   callerHasMarketPricingPosition?: Maybe<Scalars['Boolean']['output']>;
   callerHasPriceVerificationPosition?: Maybe<Scalars['Boolean']['output']>;
@@ -9522,15 +9573,20 @@ export type Requisition = {
   created_at: Scalars['String']['output'];
   currencyTotals: Array<RequisitionCurrencyTotal>;
   delivery_destination?: Maybe<Scalars['String']['output']>;
+  department_review?: Maybe<RequisitionDepartmentReview>;
+  dept_review_employee_id?: Maybe<Scalars['ID']['output']>;
+  dept_review_status?: Maybe<Scalars['String']['output']>;
   edit_requests?: Maybe<Array<PoEditRequest>>;
   expected_delivery_date?: Maybe<Scalars['String']['output']>;
   id: Scalars['ID']['output'];
+  in_organizer_check?: Maybe<Scalars['Boolean']['output']>;
   itemSearchText?: Maybe<Scalars['String']['output']>;
   lines?: Maybe<Array<PoLine>>;
   linkedMoNumber?: Maybe<Scalars['String']['output']>;
   linked_mo_id?: Maybe<Scalars['ID']['output']>;
   notes?: Maybe<Scalars['String']['output']>;
   organizerName?: Maybe<Scalars['String']['output']>;
+  organizer_check?: Maybe<OrganizerCheck>;
   organizer_id?: Maybe<Scalars['ID']['output']>;
   owner_pricing_submitted_at?: Maybe<Scalars['String']['output']>;
   priority?: Maybe<Scalars['String']['output']>;
@@ -9562,6 +9618,16 @@ export type RequisitionCurrencyTotal = {
   currency_code: Scalars['String']['output'];
   line_count: Scalars['Int']['output'];
   subtotal: Scalars['String']['output'];
+};
+
+export type RequisitionDepartmentReview = {
+  assigned_at?: Maybe<Scalars['String']['output']>;
+  assigned_by_name?: Maybe<Scalars['String']['output']>;
+  decided_at?: Maybe<Scalars['String']['output']>;
+  employee_id: Scalars['ID']['output'];
+  employee_name?: Maybe<Scalars['String']['output']>;
+  note?: Maybe<Scalars['String']['output']>;
+  status: Scalars['String']['output'];
 };
 
 export type RequisitionInput = {
@@ -9611,6 +9677,7 @@ export type RequisitionReview = {
   last_rejection?: Maybe<RequisitionReviewRejection>;
   needs_approval: Scalars['Boolean']['output'];
   organizer_bought_count: Scalars['Int']['output'];
+  receipt_changed_count: Scalars['Int']['output'];
   removed_count: Scalars['Int']['output'];
   removed_lines: Array<RequisitionReviewRemovedLine>;
   reopened_pos?: Maybe<Array<RequisitionReviewReopenedPo>>;

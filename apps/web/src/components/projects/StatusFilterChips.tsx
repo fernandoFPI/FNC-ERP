@@ -14,9 +14,11 @@ interface Props {
   total: number
   onToggle: (value: string) => void
   onClear: () => void
+  /** Draw no space below the chips (the caller puts them in a row of its own with a search box). */
+  flush?: boolean
 }
 
-export function StatusFilterChips({ options, selected, total, onToggle, onClear }: Props) {
+export function StatusFilterChips({ options, selected, total, onToggle, onClear, flush }: Props) {
   const { t } = useTranslation()
   const { theme } = useTheme()
   // With one status there is nothing to choose between.
@@ -43,7 +45,7 @@ export function StatusFilterChips({ options, selected, total, onToggle, onClear 
     <div
       role="group"
       aria-label={t('proj.detail.filterByStatus')}
-      style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '14px' }}
+      style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: flush ? 0 : '14px' }}
     >
       <ChipButton selected={selected.length === 0} onClick={onClear}>
         {withCount(t('proj.detail.statusFilterAll'), total)}

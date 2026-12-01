@@ -46,3 +46,33 @@ export function discountPercent(quoted: NumberLike, discounted: NumberLike): num
   if (q === null || d === null || !(q > 0) || d >= q) return 0
   return ((q - d) / q) * 100
 }
+
+/**
+ * What is wrong with a typed discount PERCENTAGE, as a key, or null when it is fine (or empty, which means no discount).
+ * A percentage can only lower the price: above 0 and below 100 (100% would make the price 0, which is not a price).
+ */
+export function percentProblem(typed: string): 'range' | null {
+  if (typed.trim() === '') return null
+  const p = parseFloat(typed)
+  return p > 0 && p < 100 ? null : 'range'
+}
+
+/**
+ * The unit price after taking `typed` percent off the quoted price, as the text the price box holds ('' when the percentage is empty
+ * or invalid, or there is no quoted price yet). A percentage off a line's total is the same percentage off its unit price, so this is
+ * all the server ever needs (it stores the price after discount, never the percentage). Rounded to 4 decimals, the precision a price
+ * is stored with.
+ */
+export function discountedPriceFromPercent(quoted: NumberLike, typed: string): string {
+  const q = toNumber(quoted)
+  if (q === null || !(q > 0) || typed.trim() === '' || percentProblem(typed) !== null) return ''
+  const price = Math.round(q * (1 - parseFloat(typed) / 100) * 10000) / 10000
+  return price > 0 ? String(price) : ''
+}
+
+/** The percentage a typed price after discount works out to, as the text the percent box shows (2 decimals at most), or ''. */
+export function percentTextFromDiscountedPrice(quoted: NumberLike, discounted: string): string {
+  if (discounted.trim() === '' || discountProblem(quoted, discounted) !== null) return ''
+  const pct = discountPercent(quoted, discounted)
+  return pct > 0 ? String(Math.round(pct * 100) / 100) : ''
+}

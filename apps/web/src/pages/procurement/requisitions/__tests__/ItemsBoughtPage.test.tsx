@@ -1863,6 +1863,100 @@ describe('ItemsBoughtPage: the record-a-purchase card', () => {
       })
     })
 
+    describe('the Discount % box beside it', () => {
+      const pct = () => screen.getByRole<HTMLInputElement>('spinbutton', { name: 'Discount %' })
+
+      it('is an empty box on the same row as the price after discount', async () => {
+        await open()
+        expect(pct().value).toBe('')
+        // one row: both boxes share the flex row that holds them
+        expect(pct().closest('div[style*="flex"]')).not.toBeNull()
+        expect(discount().parentElement?.parentElement?.parentElement).toBe(
+          pct().closest('div[style*="align-items: flex-end"]'),
+        )
+      })
+
+      it('typing a percentage fills the price after discount from the actual price, and the total follows it', async () => {
+        await recordCash()
+        fireEvent.change(pct(), { target: { value: '10' } })
+        // 10% off 100 is 90, and 10 x 90 = 900
+        expect(discount().value).toBe('90')
+        expect(within(card('line-1')).getByText('900 IQD')).toBeInTheDocument()
+      })
+
+      it('typing the price after discount shows the percentage it works out to', async () => {
+        await open()
+        fireEvent.change(discount(), { target: { value: '75' } })
+        expect(pct().value).toBe('25')
+      })
+
+      it('a typed percentage follows the actual price when that changes', async () => {
+        await recordCash()
+        fireEvent.change(pct(), { target: { value: '10' } })
+        fireEvent.change(price(), { target: { value: '200' } })
+        expect(pct().value).toBe('10')
+        expect(discount().value).toBe('180')
+      })
+
+      it('typing the price after discount directly lets go of the typed percentage', async () => {
+        await recordCash()
+        fireEvent.change(pct(), { target: { value: '10' } })
+        fireEvent.change(discount(), { target: { value: '80' } })
+        expect(pct().value).toBe('20')
+        // and a later change of the actual price no longer re-applies the old 10%
+        fireEvent.change(price(), { target: { value: '200' } })
+        expect(discount().value).toBe('80')
+      })
+
+      it('emptying the percentage takes the discount off', async () => {
+        await recordCash()
+        fireEvent.change(pct(), { target: { value: '10' } })
+        fireEvent.change(pct(), { target: { value: '' } })
+        expect(discount().value).toBe('')
+      })
+
+      it.each(['0', '100', '150', '-5'])(
+        'a percentage of %s is marked, explained and never recorded',
+        async (typed) => {
+          await recordCash()
+          fireEvent.change(pct(), { target: { value: typed } })
+          expect(pct()).toHaveAttribute('aria-invalid', 'true')
+          expect(
+            within(card('line-1')).getByText('Enter a percentage above 0 and below 100'),
+          ).toBeInTheDocument()
+          clickRecord()
+          await act(async () => {
+            await Promise.resolve()
+          })
+          expect(recordCalls).not.toHaveBeenCalled()
+        },
+      )
+
+      it('recording sends the price after discount the percentage gave, and no percentage', async () => {
+        await recordCash()
+        fireEvent.change(pct(), { target: { value: '10' } })
+        clickRecord()
+        await waitFor(() => {
+          expect(recordCalls).toHaveBeenCalledTimes(1)
+        })
+        expect(lastRecord()).toMatchObject({ actualUnitPrice: 100, discountedUnitPrice: 90 })
+        expect(JSON.stringify(lastRecord())).not.toMatch(/percent/i)
+      })
+
+      it('is emptied once the purchase is recorded, so the next one starts without a discount', async () => {
+        await recordCash()
+        fireEvent.change(pct(), { target: { value: '10' } })
+        clickRecord()
+        await waitFor(() => {
+          expect(recordCalls).toHaveBeenCalledTimes(1)
+        })
+        await waitFor(() => {
+          expect(pct().value).toBe('')
+        })
+        expect(discount().value).toBe('')
+      })
+    })
+
     it('a recorded purchase shows the price that counts, with the quoted price beside it only when there was a discount', async () => {
       mockReq([
         baseLine({
