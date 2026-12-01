@@ -835,6 +835,28 @@ describe('PO page: the print dialog', () => {
     expect(screen.queryByRole('dialog', { name: title() })).not.toBeInTheDocument()
   })
 
+  it('the printed PO names the requisition it was forked from', async () => {
+    setWidth(1440)
+    mockPO('payment_pending')
+    await openPO()
+    fireEvent.click(screen.getByRole('button', { name: 'Print PO' }))
+    const dialog = screen.getByRole('dialog', { name: title() })
+    const html = dialog.querySelector('iframe')?.getAttribute('srcdoc') ?? ''
+    expect(html).toContain('>Requisition<')
+    expect(html).toContain('REQ-2026-0045')
+  })
+
+  it('the printed PO has no Requisition line when it was not forked from one', async () => {
+    setWidth(1440)
+    mockPO('payment_pending', { requisition_id: null, requisitionNumber: null })
+    await openPO()
+    fireEvent.click(screen.getByRole('button', { name: 'Print PO' }))
+    const dialog = screen.getByRole('dialog', { name: title() })
+    const html = dialog.querySelector('iframe')?.getAttribute('srcdoc') ?? ''
+    expect(html).toContain('Purchase Order')
+    expect(html).not.toContain('>Requisition<')
+  })
+
   it('a click on the dark area closes it while nothing was changed', async () => {
     setWidth(1440)
     mockPO('payment_pending')

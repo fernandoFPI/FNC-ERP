@@ -94,6 +94,33 @@ describe('buildPurchaseOrderHTML', () => {
     expect(html).toContain('9,276.00 IQD')
   })
 
+  it('prints the requisition the PO was forked from, in the header block', () => {
+    const html = buildPurchaseOrderHTML({
+      ...baseData,
+      requisition_number: 'NY-REQ-2026-0123',
+      lines: [],
+    })
+    expect(html).toContain('Requisition')
+    expect(html).toContain('NY-REQ-2026-0123')
+  })
+
+  it('has no Requisition row for a PO that was not forked from one', () => {
+    for (const requisition_number of [undefined, null, '']) {
+      const html = buildPurchaseOrderHTML({ ...baseData, requisition_number, lines: [] })
+      expect(html).not.toContain('>Requisition<')
+    }
+  })
+
+  it('escapes the requisition number like any other database text', () => {
+    const html = buildPurchaseOrderHTML({
+      ...baseData,
+      requisition_number: '<img src=x onerror=alert(1)>',
+      lines: [],
+    })
+    expect(html).not.toContain('<img src=x')
+    expect(html).toContain('&lt;img src=x')
+  })
+
   it('shows a per-currency total breakdown, never one figure blending both currencies', () => {
     const html = buildPurchaseOrderHTML({
       ...baseData,
