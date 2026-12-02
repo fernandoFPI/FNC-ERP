@@ -5373,3 +5373,51 @@ Don't re-derive, check these first.
     unchanged id passes, reads show the project; 5 mutations killed), `apps/web/src/components/finance/__tests__/ExpenseClaimEditorProject.test.tsx`
     (8: the box, the query, sent only when changed, set / change / clear, a project the list lacks, Arabic; 4 mutations killed). Related to
     #57, #58, #85, #101, #114, #146.
+
+150. **A "reverse it" message that points at a screen which has nothing to reverse: a jobsite delivery has no receipt.** In the
+    organizer review of a purchase order Finance had sent back (NF-PO), lowering "HDMI cable for the TV" from 3 to 2 was refused
+    with "already has 3 received, so its quantity cannot go below that. Reverse the receipt first, or keep at least 3". The PO's
+    Receipts tab said "No receipts yet.", with two delivery photos under it. Cause: the PO is a project PO delivered to the
+    JOBSITE, and `recordDirectDelivery` creates no `po_receipts` row: it adds to `po_lines.qty_received` and books a project cost
+    row (`po_direct_delivery`, additive per line, in the line's currency). `reverseReceipt` works on a receipt, so for this kind of
+    delivery the message advised something the app could not do, and the only way back was a SQL fix. The same blind spot as #45
+    (advice in an error message must be walked through the real screens): grep every refusal that says "reverse/cancel/undo X first"
+    and open the screen where that is done, for each kind of document that can reach it (here: Store In vs jobsite).
+    Built: `undoDirectDelivery(poId, input: { lines: [{ po_line_id, qty }], reason })` (gateway, `lib/undoDirectDelivery.ts`) and an
+    **Undo delivery** card at the top of the PO's Receipts tab (`UndoDeliveryCard`, `lib/undoDelivery.ts`).
+    Rules (all enforced on the server, mirrored on the page for what is drawn): the reason is required (trimmed, 500 characters) and
+    is judged FIRST, before anything is read; the same people as `reverseReceipt` (`system_admin`, `company_admin`, or the
+    `procurement.po.reverse_receipt` key: no new permission was added); only a project PO delivered to the jobsite (the purpose is
+    checked on its own, not only the project link, a test proves it); only in `approved`, `bought`, `goods_received`,
+    `finance_review`, `finance_audit` and `returned_to_organizer` (the held order of a review Finance sent back is exactly the case
+    that needs it), never from `payment_pending` on, where Finance has accepted the order and PO Returns is the road; any quantity
+    above zero up to what was received; a line that ALSO has a draft or confirmed receipt is refused and pointed at that receipt's
+    Store In page (a reversed or cancelled receipt does not count); a line on an AP invoice or covered by a vendor return is refused
+    (same two guards as `reverseReceipt`); all lines or none (one transaction, row locks on the PO and the lines).
+    Effects: the line's received quantity goes down; its project cost row is removed when nothing is left, otherwise it is scaled to
+    the remaining quantity (amount x remaining / received), which keeps the average price of deliveries made at different prices
+    (2 at 10 plus 1 at 15, then 1 back, leaves 23.33, not 25 or 20); a custom item still waiting in the store keeper's catalog queue
+    from this delivery leaves it (or shrinks), one already catalogued is left alone; the PO status is NOT changed (like
+    `reverseReceipt`), so a PO at Goods received with nothing delivered simply shows the "record the delivery" bar again, and one held
+    for the review goes on to its approval; a Log row (`delivery_undone`, naming each item, the quantities and the reason) and an
+    `audit_log` row are written in the same transaction. Delivery photos are left where they are (the person removes them).
+    The review's message now says "Reverse the receipt (or undo the jobsite delivery) on the purchase order first".
+    Traps met. (1) *A passing test can be vacuous.* `Card` forwards `data-tour` (#97a) but not `data-testid`, so my first
+    "the card is not drawn" tests passed for the wrong reason (nothing carried the id, so the element was never found, drawn or not).
+    The tests asking "is it there" failed first and showed it; every "is not there" test is only a test if its twin "is there" passes
+    with the same selector. The id is now on a wrapper `div`. (2) A mutation that survived named a missing case: the purpose check
+    was masked by the missing project link (a stock PO has neither), so a test needs a stock-purpose PO that DOES carry a project and a
+    jobsite destination. (3) Batch-applying mutations to one file and restoring each from its own backup leaves a half-mutated
+    file (#148); a loop that the harness moved to the background kept running, and the file was only safe to touch after it ended.
+    Wait for the whole loop, then diff the sources.
+    Not done: there is no undo for goods delivered into INVENTORY by a confirmed receipt from here (that is `reverseReceipt` on
+    the Store In page, unchanged); a vendor return already covering the line must be reconciled first; no notification is sent;
+    nothing was looked at in a browser or in Arabic on the real page.
+    Tests: `services/gateway/tests/undo-direct-delivery.test.ts` (real Postgres through the real mutations and the real schema, 38:
+    the rules alone, whole and partial undo, the weighted average, currency, several items, the custom-item queue, every refusal
+    leaving nothing changed, all allowed statuses, who may, another company, an older tab with no reason; 20 mutations killed, one
+    survived first), `apps/web/src/lib/__tests__/undoDelivery.test.ts` (statuses pinned to the server file, which lines offer the
+    button, when the card is drawn), `components/procurement/__tests__/UndoDeliveryCard.test.tsx` (the card, the dialog, what it
+    refuses, what it sends, what happens on success and on a refusal, Arabic) and the "undo a jobsite delivery" block in
+    `pages/procurement/__tests__/poGoodsReceivedPage.test.tsx` (the page wiring: permission, purpose, destination, status, a line
+    on a confirmed receipt, the edit lock, the call and the reload). Related to #45, #65, #105, #112, #148.
