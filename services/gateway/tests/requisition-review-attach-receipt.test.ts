@@ -101,7 +101,7 @@ async function reachReview(n = 2): Promise<Bought> {
   const created = (await M.createRequisition(
     null,
     {
-      input: {
+      input: { reason: 'Test purpose',
         purpose: 'direct_supply',
         project_id: projectId,
         lines: Array.from({ length: n }, (_, i) => ({

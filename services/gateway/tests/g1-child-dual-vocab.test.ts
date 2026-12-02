@@ -61,7 +61,7 @@ async function makeReqWithOneChildAtBought(
   const productId = await makeProduct('withchild')
   const created = await resolvers.Mutation.createRequisition(
     null,
-    { input: { purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty, unit_price: 1 }] } },
+    { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty, unit_price: 1 }] } },
     ctx as never,
   )
   const reqId = (created as { id: string }).id
@@ -125,7 +125,7 @@ async function makeReqAtSourcing(qty: number): Promise<{ reqId: string; lineId: 
   )
   const created = await resolvers.Mutation.createRequisition(
     null,
-    { input: { purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty, unit_price: 1 }] } },
+    { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty, unit_price: 1 }] } },
     ctx as never,
   )
   const reqId = (created as { id: string }).id
@@ -515,7 +515,7 @@ describe('myRequisitionApprovalQueue query', () => {
     const productId = await makeProduct('queue')
     const created = await resolvers.Mutation.createRequisition(
       null,
-      { input: { purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: 1, unit_price: 1 }] } },
+      { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: 1, unit_price: 1 }] } },
       ctx as never,
     )
     const reqId = (created as { id: string }).id
@@ -531,7 +531,7 @@ describe('edit-request mutations widened for requisitionId', () => {
     const productId = await makeProduct('editpre')
     const created = await resolvers.Mutation.createRequisition(
       null,
-      { input: { purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: 2, unit_price: 5 }] } },
+      { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: 2, unit_price: 5 }] } },
       ctx as never,
     )
     const reqId = (created as { id: string }).id

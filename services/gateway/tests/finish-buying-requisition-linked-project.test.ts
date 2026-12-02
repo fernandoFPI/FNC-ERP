@@ -125,7 +125,7 @@ describe('finishBuyingRequisition — linked_project_id on the forked child PO',
     const created = await resolvers.Mutation.createRequisition(
       null,
       {
-        input: {
+        input: { reason: 'Test purpose',
           purpose: 'project',
           project_id: projectId,
           delivery_destination: 'jobsite',

@@ -26,7 +26,7 @@ const ctx = () => ({
 const line = { description: 'Pipe', qty: 2, unit_price: 5, uom: 'pc', requested_currency_code: 'USD' }
 
 function create(input: Record<string, unknown>) {
-  return resolvers.Mutation.createRequisition(null, { input: { lines: [line], ...input } } as never, ctx() as never) as Promise<{
+  return resolvers.Mutation.createRequisition(null, { input: { reason: 'Test purpose', lines: [line], ...input } } as never, ctx() as never) as Promise<{
     id: string
   }>
 }

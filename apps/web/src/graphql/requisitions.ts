@@ -115,6 +115,8 @@ export const REQUISITION_QUERY = gql`
       assigned_receiver_id
       assigned_receiver_name
       notes
+      # why the requisition is needed (migration 342)
+      reason
       expected_delivery_date
       created_at
       updated_at

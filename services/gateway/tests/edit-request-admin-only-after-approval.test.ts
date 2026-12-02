@@ -66,7 +66,7 @@ async function makeProduct(): Promise<string> {
 async function makeRequisition(status: string): Promise<{ reqId: string; lineId: string }> {
   const created = (await resolvers.Mutation.createRequisition(
     null,
-    { input: { purpose: 'stock', lines: [{ product_id: await makeProduct(), description: 'Cable', qty: 3, unit_price: 900 }] } },
+    { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ product_id: await makeProduct(), description: 'Cable', qty: 3, unit_price: 900 }] } },
     ctxFor(organizerId, 'system_admin'),
   )) as { id: string }
   await pool.query(`UPDATE requisitions SET status=$1 WHERE id=$2`, [status, created.id])

@@ -515,6 +515,115 @@ describe('the Receipts tab', () => {
   })
 })
 
+// A delivery straight to the jobsite creates no receipt, so the Receipts tab had nothing to reverse (playbook #150).
+describe('the Receipts tab: undo a jobsite delivery', () => {
+  const REVERSE = 'procurement.po.reverse_receipt'
+  const jobsite = (over: Record<string, unknown> = {}) => ({
+    purpose: 'project',
+    delivery_destination: 'jobsite',
+    receipts: [],
+    lines: [line('l1', { description: 'HDMI cable for the TV', qty: 2, qty_received: 3 })],
+    ...over,
+  })
+  const card = () => screen.queryByTestId('undo-delivery-card')
+
+  async function open(status = 'goods_received', over: Record<string, unknown> = {}) {
+    mockPO(status, jobsite(over))
+    await openPO()
+    goTab(/^Receipts/)
+  }
+
+  it('offers it for a project PO delivered to the jobsite, next to the No receipts yet note', async () => {
+    perms = { [REVERSE]: true }
+    await open()
+    expect(card()).toBeInTheDocument()
+    expect(screen.getByText('Delivered: 3 pc')).toBeInTheDocument()
+    expect(screen.getByText('No receipts yet.')).toBeInTheDocument()
+  })
+
+  it('is not there for someone without Reverse Confirmed Receipts', async () => {
+    perms = {}
+    await open()
+    expect(card()).not.toBeInTheDocument()
+  })
+
+  it('is not there for an order that is not a project order delivered to the jobsite', async () => {
+    perms = { [REVERSE]: true }
+    await open('goods_received', { purpose: 'stock' })
+    expect(card()).not.toBeInTheDocument()
+  })
+
+  it('is not there when the goods go into inventory', async () => {
+    perms = { [REVERSE]: true }
+    await open('goods_received', { delivery_destination: 'inventory' })
+    expect(card()).not.toBeInTheDocument()
+  })
+
+  it('is not there once Finance has accepted the order', async () => {
+    perms = { [REVERSE]: true }
+    await open('payment_pending')
+    expect(card()).not.toBeInTheDocument()
+  })
+
+  it('is there for the held order of a review Finance sent back (the case that needs it)', async () => {
+    perms = { [REVERSE]: true }
+    await open('returned_to_organizer')
+    expect(card()).toBeInTheDocument()
+  })
+
+  it('lists nothing for items that were not delivered', async () => {
+    perms = { [REVERSE]: true }
+    await open('goods_received', { lines: [line('l1', { qty_received: 0 })] })
+    expect(card()).not.toBeInTheDocument()
+  })
+
+  it('leaves out an item that is on a confirmed receipt (that one is reversed from its Store In page)', async () => {
+    perms = { [REVERSE]: true }
+    await open('goods_received', {
+      receipts: [{ ...confirmedReceipt, lines: [{ po_line_id: 'l1', description: 'x', qty_received: 3 }] }],
+    })
+    expect(card()).not.toBeInTheDocument()
+  })
+
+  it('has its buttons off while someone else holds the edit lock', async () => {
+    perms = { [REVERSE]: true }
+    lockedByOther = true
+    await open()
+    expect(screen.getByRole('button', { name: 'Undo delivery' })).toBeDisabled()
+  })
+
+  it('sends the undo for the item, with the reason, and reloads the order when it is done', async () => {
+    perms = { [REVERSE]: true }
+    const captured: { onCompleted?: () => void } = {}
+    mockUseMutation.mockImplementation(
+      (doc: { definitions?: { name?: { value?: string } }[] }, options?: { onCompleted?: () => void }) => {
+        const name = doc.definitions?.[0]?.name?.value ?? 'unknown'
+        if (name === 'UndoDirectDelivery' && options) captured.onCompleted = options.onCompleted
+        return [mutation(name), { loading: false }]
+      },
+    )
+    await open()
+    const refetch = results.po.refetch
+    fireEvent.click(screen.getByRole('button', { name: 'Undo delivery' }))
+    fireEvent.change(screen.getByPlaceholderText('Why is this delivery being undone?'), {
+      target: { value: 'Only 2 arrived' },
+    })
+    const dialog = screen.getByRole('dialog')
+    fireEvent.change(within(dialog).getByRole('spinbutton'), { target: { value: '1' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Undo delivery' }))
+    const call = mutation('UndoDirectDelivery')
+    expect(call).toHaveBeenCalledTimes(1)
+    expect(call).toHaveBeenCalledWith({
+      variables: { poId: 'po-1', input: { lines: [{ po_line_id: 'l1', qty: 1 }], reason: 'Only 2 arrived' } },
+    })
+    expect(refetch).not.toHaveBeenCalled()
+    act(() => {
+      captured.onCompleted?.()
+    })
+    expect(refetch).toHaveBeenCalled()
+  })
+})
+
 describe('the Returns tab', () => {
   const aReturn = {
     id: 'ret-1',

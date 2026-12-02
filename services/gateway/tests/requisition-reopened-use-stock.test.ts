@@ -174,7 +174,7 @@ async function reachFinanceReview(opts: { partStock?: boolean; twoPurchases?: bo
   const created = (await M.createRequisition(
     null,
     {
-      input: {
+      input: { reason: 'Test purpose',
         purpose: 'direct_supply',
         project_id: projectId,
         lines: [1, 2, 3].map((n) => ({ description: `Reopen item ${n}`, qty: 5, unit_price: 40, uom: 'pc', requested_currency_code: 'USD' })),

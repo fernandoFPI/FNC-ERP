@@ -40,7 +40,7 @@ async function makeReqAtPendingApproval(): Promise<string> {
   const productId = await makeProduct('pending')
   const created = await resolvers.Mutation.createRequisition(
     null,
-    { input: { purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: 1, unit_price: 5 }] } },
+    { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: 1, unit_price: 5 }] } },
     adminCtx as never,
   )
   const reqId = (created as { id: string }).id

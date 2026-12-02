@@ -108,6 +108,8 @@ import { ColumnsMenu } from '../../../components/ui/ColumnsMenu'
 import { DensityToggle } from '../../../components/ui/DensityToggle'
 import { useTableView } from '../../../hooks/useTableView'
 import { Textarea } from '../../../components/ui/Textarea'
+import { UndoDeliveryCard } from '../../../components/procurement/UndoDeliveryCard'
+import { canUndoDelivery, undoableDeliveryLines } from '../../../lib/undoDelivery'
 import { Select } from '../../../components/ui/Select'
 import { SearchableSelect } from '../../../components/ui/SearchableSelect'
 import { buildPurchaseOrderHTML } from '../../../lib/poHtml'
@@ -1787,6 +1789,13 @@ export default function PurchaseOrderDetail() {
       : []),
   ]
 
+  // A jobsite delivery has no receipt to reverse: the Receipts tab then offers to take it back (playbook #150).
+  const showUndoDelivery = canUndoDelivery({
+    purpose: po.purpose,
+    deliveryDestination: po.delivery_destination,
+    status: po.status,
+    mayReverse: can('procurement.po.reverse_receipt', 'edit'),
+  })
   // A receipt is recorded when one is confirmed, or when goods already count as received: a jobsite delivery never
   // creates a receipt row, it updates the lines directly (so the receipts alone stay empty for that kind of PO).
   const hasAnyReceipt =
@@ -4886,6 +4895,14 @@ export default function PurchaseOrderDetail() {
                 </ActionButton>
               </div>
             </div>
+          )}
+          {showUndoDelivery && (
+            <UndoDeliveryCard
+              poId={po.id}
+              lines={undoableDeliveryLines(po.lines, po.receipts)}
+              disabled={lock.lockedByOther}
+              onDone={() => void refetch()}
+            />
           )}
           {po.receipts.length === 0 && (
             <Card style={{ padding: '32px', textAlign: 'center' }}>

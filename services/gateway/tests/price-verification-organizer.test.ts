@@ -86,7 +86,7 @@ async function makeReqAtPriceVerification(): Promise<{ reqId: string; lineId: st
   const productId = await makeProduct('req')
   const created = await resolvers.Mutation.createRequisition(
     null,
-    { input: { purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: 4, unit_price: 1 }] } },
+    { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: 4, unit_price: 1 }] } },
     adminCtx as never,
   )
   const reqId = (created as { id: string }).id

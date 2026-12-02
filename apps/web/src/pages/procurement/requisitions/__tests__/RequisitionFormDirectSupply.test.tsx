@@ -246,6 +246,9 @@ describe('RequisitionForm: purpose Direct Supply', () => {
     expect(purposeCard(t('req.form.projectSupply'))).toBeChecked()
     typeLine(container, 0, { description: 'Pipe', qty: '1', price: '5' })
     fireEvent.change(destinationSelectFor(container), { target: { value: 'jobsite' } })
+    fireEvent.change(screen.getByPlaceholderText('Why is this needed?'), {
+      target: { value: 'Pipes for block B' },
+    })
     submit()
     await waitFor(() => {
       expect(createRequisition).toHaveBeenCalledTimes(1)

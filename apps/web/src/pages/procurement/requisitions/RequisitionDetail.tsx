@@ -304,6 +304,8 @@ interface Requisition {
   priority?: string | null
   purpose?: string | null
   delivery_destination?: string | null
+  // why the requisition is needed (migration 342); absent on older ones
+  reason?: string | null
   project_id?: string | null
   projectName?: string | null
   projectCode?: string | null
@@ -2392,6 +2394,25 @@ export default function RequisitionDetail() {
             {req.linkedMoNumber && (
               <SummaryField label={t('req.detail.manufacturingOrder')}>
                 {req.linkedMoNumber}
+              </SummaryField>
+            )}
+            {req.reason && (
+              <SummaryField label={t('req.detail.reason')} style={{ gridColumn: '1 / -1' }}>
+                <span
+                  data-testid="req-reason"
+                  style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}
+                >
+                  {req.reason}
+                </span>
+              </SummaryField>
+            )}
+            {req.delivery_destination && (
+              <SummaryField label={t('req.detail.delivery')}>
+                {req.delivery_destination === 'jobsite'
+                  ? t('req.detail.deliveryJobsite')
+                  : req.delivery_destination === 'inventory'
+                    ? t('req.detail.deliveryInventory')
+                    : req.delivery_destination}
               </SummaryField>
             )}
             <SummaryField label={t('req.detail.branch')}>{req.branch_name ?? '—'}</SummaryField>

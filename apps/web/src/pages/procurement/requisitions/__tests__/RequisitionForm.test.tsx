@@ -218,14 +218,18 @@ describe('RequisitionForm', () => {
     const RequisitionForm = (await import('../RequisitionForm')).default
     wrap(<RequisitionForm />)
     fireEvent.change(screen.getByPlaceholderText('Description'), { target: { value: 'Cement bags' } })
+    fireEvent.change(screen.getByPlaceholderText('Why is this needed?'), {
+      target: { value: '  Site stock top-up  ' },
+    })
     fireEvent.click(screen.getByRole('button', { name: /create requisition/i }))
     await vi.waitFor(() => {
       expect(createMock).toHaveBeenCalled()
     })
     const callArgs = (createMock.mock.calls as unknown[][])[0][0] as {
-      variables: { input: { purpose: string; lines: { description: string }[] } }
+      variables: { input: { purpose: string; reason?: string; lines: { description: string }[] } }
     }
     expect(callArgs.variables.input.purpose).toBe('stock')
+    expect(callArgs.variables.input.reason).toBe('Site stock top-up')
     expect(callArgs.variables.input.lines).toHaveLength(1)
     expect(callArgs.variables.input.lines[0].description).toBe('Cement bags')
     await vi.waitFor(() => {

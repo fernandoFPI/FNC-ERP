@@ -107,7 +107,7 @@ async function makeReqAtInventoryCheck(products: (string | null)[]): Promise<Req
   const created = await resolvers.Mutation.createRequisition(
     null,
     {
-      input: {
+      input: { reason: 'Test purpose',
         purpose: 'project',
         project_id: projectId,
         delivery_destination: 'inventory',

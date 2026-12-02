@@ -3049,6 +3049,8 @@
     linkedMoNumber: String
     purpose: String
     delivery_destination: String
+    # Why the requisition is needed, in the creator's words (migration 342); null on older ones and on purposes that are not asked for it
+    reason: String
     priority: String
     expected_delivery_date: String
     organizer_id: ID
@@ -3297,6 +3299,9 @@
     branch_id: ID
     assigned_receiver_id: ID
     notes: String
+    # Why the requisition is needed (migration 342). Required for General Stock and Project Supply, enforced by the server; nullable here so an
+    # older browser tab gets the sentence "Write the purpose of this requisition" instead of a validation error.
+    reason: String
     expected_delivery_date: String
     # G1 Phase 3 — third call-site migration (Manufacturing Order); mirrors
     # PurchaseOrder.linkedMoId, propagated onto the forked child PO by
@@ -3432,6 +3437,18 @@
     status: String!
   }
 
+  # One item of a jobsite delivery to take back, and why (playbook #150). The reason is nullable here so an older tab gets the
+  # sentence "Write the reason for undoing this delivery" and not a validation error; the server requires it.
+  input UndoDeliveryLineInput {
+    po_line_id: ID!
+    qty: Float!
+  }
+
+  input UndoDirectDeliveryInput {
+    lines: [UndoDeliveryLineInput!]!
+    reason: String
+  }
+
   input VendorInput {
     name: String!
     legal_name: String
@@ -3472,6 +3489,7 @@
     reverseReceipt(id: ID!, reason: String!): POReceipt!
     addPOLogNote(poId: ID!, note: String!): POApprovalLogEntry!
     recordDirectDelivery(poId: ID!, input: DirectDeliveryInput!): DirectDeliveryResult!
+    undoDirectDelivery(poId: ID!, input: UndoDirectDeliveryInput!): DirectDeliveryResult!
     attachReceiptPhoto(receiptId: ID!, fileId: ID!, label: String): ReceiptPhoto!
   }
 

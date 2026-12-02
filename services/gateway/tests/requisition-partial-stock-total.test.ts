@@ -100,7 +100,7 @@ async function startReq(opts: { qty?: number; fromStock: number; onHand?: number
   const created = (await M.createRequisition(
     null,
     {
-      input: {
+      input: { reason: 'Test purpose',
         purpose: 'project',
         project_id: projectId,
         delivery_destination: 'inventory',
