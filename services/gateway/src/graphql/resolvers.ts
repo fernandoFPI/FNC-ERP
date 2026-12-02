@@ -13884,18 +13884,21 @@ export const resolvers = {
                OR (req.status='market_pricing' AND ${positionScope('procurement_officer')})
                OR (req.status='price_verification' AND ${positionScope('procurement_2nd')})
                OR (req.status='pending_approval' AND (
-                     -- the approval of a purchase order Finance returned (playbook #144) is the PO Admins' and the admins', not the
-                     -- department head's, the assigned approver's or a department reviewer's
-                     (NOT EXISTS (SELECT 1 FROM purchase_orders hpo WHERE hpo.requisition_id=req.id AND hpo.status='returned_to_organizer') AND (
-                       EXISTS (SELECT 1 FROM departments d WHERE d.manager_id=$3 AND d.id=org_emp.department_id)
-                       OR req.assigned_approver_id=$3
-                       -- assigned to this employee for a department review (migration 339), until they decide
-                       OR (req.dept_review_employee_id=$3 AND req.dept_review_status='pending')))
-                     -- po_admin is unscoped, matching callerHasPOAdmin (approveRequisition).
-                     OR EXISTS (
-                       SELECT 1 FROM po_position_assignments ppa
-                       WHERE ppa.employee_id=$3 AND ppa.position='po_admin'
-                         AND ppa.is_active=true AND ppa.company_id=$1)))
+                     -- assigned to this employee for a department review (migration 339): it is on THEIR list until they
+                     -- decide, and on nobody else's (the approvers' own Approve is blocked meanwhile), so the admin who
+                     -- handed it over no longer sees it here. It returns to the approvers' lists once the employee approves.
+                     (req.dept_review_employee_id=$3 AND req.dept_review_status='pending')
+                     OR (NOT (req.dept_review_employee_id IS NOT NULL AND req.dept_review_status='pending') AND (
+                       -- the approval of a purchase order Finance returned (playbook #144) is the PO Admins' and the admins', not
+                       -- the department head's or the assigned approver's
+                       (NOT EXISTS (SELECT 1 FROM purchase_orders hpo WHERE hpo.requisition_id=req.id AND hpo.status='returned_to_organizer') AND (
+                         EXISTS (SELECT 1 FROM departments d WHERE d.manager_id=$3 AND d.id=org_emp.department_id)
+                         OR req.assigned_approver_id=$3))
+                       -- po_admin is unscoped, matching callerHasPOAdmin (approveRequisition).
+                       OR EXISTS (
+                         SELECT 1 FROM po_position_assignments ppa
+                         WHERE ppa.employee_id=$3 AND ppa.position='po_admin'
+                           AND ppa.is_active=true AND ppa.company_id=$1)))))
                OR (req.status='items_bought' AND ${positionScope('buyer')})
                -- organizer review (migration 329): the organizer reviews what was bought (confirmReview, editReviewPurchase,
                -- submitReviewForApproval, sendBackToBuying). Admins act for him, so they see it below.
@@ -13917,7 +13920,10 @@ export const resolvers = {
                          AND ppa.is_active=true AND ppa.company_id=$1)))
                OR ($4=true AND req.status IN (
                      'inventory_check','store_pricing','market_pricing',
-                     'price_verification','pending_approval','items_bought','organizer_review'))
+                     'price_verification','pending_approval','items_bought','organizer_review')
+                   -- ... except a requisition waiting on the employee it was handed to for a department review
+                   AND NOT (req.status='pending_approval' AND req.dept_review_employee_id IS NOT NULL
+                            AND req.dept_review_status='pending'))
              )
            ORDER BY req.created_at DESC`,
           [auth.companyId, auth.userId, employeeId, isAdmin],

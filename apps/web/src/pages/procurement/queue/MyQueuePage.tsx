@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next'
-import i18n, { enumLabel } from '../../../i18n'
+import i18n, { enumLabel, useIsRtl } from '../../../i18n'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@apollo/client'
@@ -8,6 +8,7 @@ import { MY_REQUISITION_QUEUE_QUERY } from '../../../graphql/requisitions'
 import { useAuthStore } from '../../../store/authStore'
 import { useTheme } from '../../../theme/ThemeContext'
 import { Card } from '../../../components/ui/Card'
+import { ActionButton } from '../../../components/ui/ActionButton'
 import { Badge, type BadgeVariant } from '../../../components/ui/Badge'
 import type { Column } from '../../../components/ui/Table'
 import { Table } from '../../../components/ui/Table'
@@ -20,16 +21,21 @@ import {
 import { useEntityChanged } from '../../../hooks/useEntityChanged'
 import { usePermission } from '../../../hooks/usePermission'
 import { api } from '../../../lib/axios'
+import { denseFormStyles } from '../../../components/ui/fieldStyles'
 import {
+  FilterChips,
+  FilterField,
   Icon,
   IconButton,
   KpiRow,
   KpiTile,
+  MoreFilters,
   PageTitle,
   Pagination,
   PillSelect,
   SearchBox,
   daysSince,
+  type FilterChip,
 } from '../../../components/procurement/ListKit'
 import type {
   MyPoQueueQuery,
@@ -62,6 +68,12 @@ interface QueueItem {
   href: string
   needsApproval: boolean
   priority: string | null
+  // What the Purpose / Organizer / Project filters read. Optional: a kind that has none of them (an advance settlement has
+  // no purpose or project) is simply left out when that filter is set, never guessed.
+  purpose?: string | null
+  organizer?: string | null
+  projectId?: string | null
+  projectLabel?: string | null
 }
 
 interface ExpenseClaimQueueApiRow {
@@ -70,6 +82,7 @@ interface ExpenseClaimQueueApiRow {
   employee_name: string
   status: string
   created_at: string
+  project_id?: string | null
   // Assign to department (migration 339): 'pending' while the claim waits for the employee it was handed to
   dept_review_status?: string | null
 }
@@ -83,6 +96,7 @@ interface AdvanceQueueApiRow {
   status: string
   created_at: string
   approved_at?: string | null
+  project_id?: string | null
 }
 
 interface SettlementQueueApiRow {
@@ -126,6 +140,12 @@ interface SavedQueueFilters {
   search: string
   kindFilter: string
   actionFilter: string
+  // the same four dropdowns the Requisitions list has, and its Priority box in More Filters
+  statusFilter: string
+  purposeFilter: string
+  organizerFilter: string
+  projectFilter: string
+  priorityFilter: string
   quick: string
   page: number
 }
@@ -133,8 +153,24 @@ const NO_QUEUE_FILTERS: SavedQueueFilters = {
   search: '',
   kindFilter: '',
   actionFilter: '',
+  statusFilter: '',
+  purposeFilter: '',
+  organizerFilter: '',
+  projectFilter: '',
+  priorityFilter: '',
   quick: '',
   page: 1,
+}
+
+const QUEUE_PRIORITIES = ['low', 'high', 'emergency']
+
+// "CODE — Name" for a project, or whichever of the two there is.
+function projectOptionLabel(
+  code: string | null | undefined,
+  name: string | null | undefined,
+): string | null {
+  if (code && name) return `${code} — ${name}`
+  return name ?? code ?? null
 }
 
 function loadSavedFilters(): SavedQueueFilters {
@@ -150,6 +186,11 @@ function loadSavedFilters(): SavedQueueFilters {
       search: str(v.search),
       kindFilter: Object.keys(KIND_LABELS).includes(kind) ? kind : '',
       actionFilter: str(v.actionFilter),
+      statusFilter: str(v.statusFilter),
+      purposeFilter: str(v.purposeFilter),
+      organizerFilter: str(v.organizerFilter),
+      projectFilter: str(v.projectFilter),
+      priorityFilter: QUEUE_PRIORITIES.includes(str(v.priorityFilter)) ? str(v.priorityFilter) : '',
       quick: quick === 'approval' || quick === 'overdue' ? quick : '',
       page: typeof v.page === 'number' && Number.isInteger(v.page) && v.page >= 1 ? v.page : 1,
     }
@@ -182,7 +223,7 @@ function roleLabel(
 
 export default function MyQueuePage() {
   const { t } = useTranslation()
-  const { theme } = useTheme()
+  const { theme, themeKey } = useTheme()
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const currentUserId = useAuthStore((s) => s.user?.id)
@@ -196,6 +237,11 @@ export default function MyQueuePage() {
   const [search, setSearch] = useState(saved.search)
   const [kindFilter, setKindFilter] = useState(saved.kindFilter)
   const [actionFilter, setActionFilter] = useState(saved.actionFilter)
+  const [statusFilter, setStatusFilter] = useState(saved.statusFilter)
+  const [purposeFilter, setPurposeFilter] = useState(saved.purposeFilter)
+  const [organizerFilter, setOrganizerFilter] = useState(saved.organizerFilter)
+  const [projectFilter, setProjectFilter] = useState(saved.projectFilter)
+  const [priorityFilter, setPriorityFilter] = useState(saved.priorityFilter)
   // '', 'approval' (needs my approval) or 'overdue' — set by the KPI tiles and by
   // the old Approval Queue's redirect (?filter=approval), which wins over a remembered choice.
   const [quick, setQuick] = useState(params.get('filter') === 'approval' ? 'approval' : saved.quick)
@@ -251,7 +297,12 @@ export default function MyQueuePage() {
         }),
       ])
         .then(([submitted, approved]) => {
-          setExpenseRows([...submitted.data, ...approved.data])
+          // A claim handed to an employee for a department review (migration 339) is on THAT person's list until they
+          // decide, and leaves the approvers' lists meanwhile (their own Approve is blocked). It returns when the employee
+          // approves (the review is then 'approved', not 'pending').
+          const handedOver = (c: ExpenseClaimQueueApiRow) =>
+            c.status === 'submitted' && c.dept_review_status === 'pending'
+          setExpenseRows([...submitted.data, ...approved.data].filter((c) => !handedOver(c)))
         })
         .catch(() => {
           /* handled — the queue just won't include expense claims this refresh */
@@ -331,6 +382,10 @@ export default function MyQueuePage() {
         // a PO Admin's approval of the organizer's changes is an approval too
         needsApproval: r.status === 'pending_approval' || r.status === 'review_approval',
         priority: r.priority ?? null,
+        purpose: r.purpose ?? null,
+        organizer: r.organizerName ?? null,
+        projectId: r.project_id ?? null,
+        projectLabel: projectOptionLabel(r.projectCode, r.projectName),
       })
     }
     for (const p of poData?.myPOQueue ?? []) {
@@ -358,6 +413,11 @@ export default function MyQueuePage() {
         // "Needs My Approval" lists requisitions only.
         needsApproval: false,
         priority: p.priority,
+        // a purchase order carries no purpose of its own here (it follows its requisition), so none is guessed
+        purpose: null,
+        organizer: p.organizerName ?? null,
+        projectId: p.project_id ?? null,
+        projectLabel: projectOptionLabel(p.projectCode, p.projectName),
       })
     }
     for (const c of expenseRows) {
@@ -372,26 +432,22 @@ export default function MyQueuePage() {
         status: c.status,
         statusLabel: funding ? tAct('Awaiting funding decision') : tAct('Pending approval'),
         statusVariant: 'warning',
-        action: funding
-          ? tAct('Decide expense funding source')
-          : c.dept_review_status === 'pending'
-            ? // handed to an employee for a first approval: the final approve waits for them
-              t('deptReview.queueActionWaiting')
-            : tAct('Approve expense claim'),
+        action: funding ? tAct('Decide expense funding source') : tAct('Approve expense claim'),
         role: i18n.t('queue.role.approver', { defaultValue: 'Approver' }),
         updatedAt: c.created_at,
         href: `/finance/expense-claims/${c.id}`,
+        purpose: 'expense',
+        organizer: c.employee_name,
+        projectId: c.project_id ?? null,
         // A claim waiting for approval is a sign-off the person is asked for. The funding decision that follows approval is
         // Finance's own step, not a sign-off, so it stays out of the tile (it is still in the queue and the Overdue count).
         needsApproval: !funding,
         priority: null,
       })
     }
-    // Claims handed to this person for a department review (migration 339). A claim this person can already see above as an
-    // approver is not listed twice: that row opens the claim page, which carries the review buttons too.
-    const listedClaims = new Set(expenseRows.map((c) => c.id))
+    // Claims handed to this person for a department review (migration 339). The approvers' rows above leave out a claim while
+    // its review is pending, so a claim is never listed twice, even for a person who is both the assignee and an approver.
     for (const c of reviewRows) {
-      if (listedClaims.has(c.id)) continue
       out.push({
         key: `expr-${c.id}`,
         kind: 'expense',
@@ -408,6 +464,9 @@ export default function MyQueuePage() {
         updatedAt: c.created_at,
         // their own page, outside /finance (which needs finance.accounts.view)
         href: `/expense-review/${c.id}`,
+        purpose: 'expense',
+        organizer: c.employee_name,
+        projectId: c.project_id ?? null,
         // the sign-off asked of them
         needsApproval: true,
         priority: null,
@@ -416,6 +475,9 @@ export default function MyQueuePage() {
     for (const a of advancePending) {
       out.push({
         key: `adv-${a.id}`,
+        purpose: 'advance',
+        organizer: a.employee_name,
+        projectId: a.project_id ?? null,
         kind: 'advance',
         id: a.id,
         number: a.advance_number,
@@ -436,6 +498,9 @@ export default function MyQueuePage() {
     for (const a of advanceIssue) {
       out.push({
         key: `advi-${a.id}`,
+        purpose: 'advance',
+        organizer: a.employee_name,
+        projectId: a.project_id ?? null,
         kind: 'advance',
         id: a.id,
         number: a.advance_number,
@@ -457,6 +522,7 @@ export default function MyQueuePage() {
     for (const s of settlementRows) {
       out.push({
         key: `set-${s.id}`,
+        organizer: s.employee_name,
         kind: 'settlement',
         id: s.id,
         number: s.settlement_number,
@@ -498,9 +564,47 @@ export default function MyQueuePage() {
     [items],
   )
 
+  // The same four dropdowns as the Requisitions list. Each offers only what is in the queue right now; an item that has no
+  // value for a filter (an advance settlement has no purpose or project) drops out while that filter is set.
+  const statusOptions = useMemo(() => {
+    const byStatus = new Map<string, string>()
+    for (const i of items) if (!byStatus.has(i.status)) byStatus.set(i.status, i.statusLabel)
+    return [...byStatus]
+      .map(([value, label]) => ({ value, label }))
+      .sort((a, b) => a.label.localeCompare(b.label))
+  }, [items])
+  const purposeOptions = useMemo(
+    () =>
+      [...new Set(items.map((i) => i.purpose).filter((p): p is string => !!p))]
+        .map((p) => ({ value: p, label: t(`req.purpose.${p}`, { defaultValue: titleCase(p) }) }))
+        .sort((a, b) => a.label.localeCompare(b.label)),
+    [items, t],
+  )
+  const organizerOptions = useMemo(
+    () =>
+      [...new Set(items.map((i) => i.organizer).filter((o): o is string => !!o))]
+        .sort((a, b) => a.localeCompare(b))
+        .map((o) => ({ value: o, label: o })),
+    [items],
+  )
+  const projectOptions = useMemo(() => {
+    const byProject = new Map<string, string>()
+    for (const i of items)
+      if (i.projectId && i.projectLabel && !byProject.has(i.projectId))
+        byProject.set(i.projectId, i.projectLabel)
+    return [...byProject]
+      .map(([value, label]) => ({ value, label }))
+      .sort((a, b) => a.label.localeCompare(b.label))
+  }, [items])
+
   const filtered = items.filter((i) => {
     if (kindFilter && i.kind !== kindFilter) return false
     if (actionFilter && i.action !== actionFilter) return false
+    if (statusFilter && i.status !== statusFilter) return false
+    if (purposeFilter && i.purpose !== purposeFilter) return false
+    if (organizerFilter && i.organizer !== organizerFilter) return false
+    if (projectFilter && i.projectId !== projectFilter) return false
+    if (priorityFilter && i.priority !== priorityFilter) return false
     if (quick === 'approval' && !i.needsApproval) return false
     if (quick === 'overdue' && daysSince(i.updatedAt) < OVERDUE_DAYS) return false
     if (search) {
@@ -517,33 +621,185 @@ export default function MyQueuePage() {
   })
 
   // A changed filter goes back to page 1; the first run must not, or a remembered page would be lost on return.
-  const filtersSeen = useRef({ search, kindFilter, actionFilter, quick })
+  const filterState = {
+    search,
+    kindFilter,
+    actionFilter,
+    statusFilter,
+    purposeFilter,
+    organizerFilter,
+    projectFilter,
+    priorityFilter,
+    quick,
+  }
+  const filtersSeen = useRef(filterState)
   useEffect(() => {
     const prev = filtersSeen.current
     if (
-      prev.search === search &&
-      prev.kindFilter === kindFilter &&
-      prev.actionFilter === actionFilter &&
-      prev.quick === quick
+      (Object.keys(filterState) as (keyof typeof filterState)[]).every(
+        (k) => prev[k] === filterState[k],
+      )
     )
       return
-    filtersSeen.current = { search, kindFilter, actionFilter, quick }
+    filtersSeen.current = filterState
     setPage(1)
-  }, [search, kindFilter, actionFilter, quick])
+  }, [
+    search,
+    kindFilter,
+    actionFilter,
+    statusFilter,
+    purposeFilter,
+    organizerFilter,
+    projectFilter,
+    priorityFilter,
+    quick,
+  ])
   useEffect(() => {
     try {
-      sessionStorage.setItem(
-        FILTERS_STORAGE_KEY,
-        JSON.stringify({ search, kindFilter, actionFilter, quick, page }),
-      )
+      sessionStorage.setItem(FILTERS_STORAGE_KEY, JSON.stringify({ ...filterState, page }))
     } catch {
       // storage blocked: the filters just are not remembered
     }
-  }, [search, kindFilter, actionFilter, quick, page])
+  }, [
+    search,
+    kindFilter,
+    actionFilter,
+    statusFilter,
+    purposeFilter,
+    organizerFilter,
+    projectFilter,
+    priorityFilter,
+    quick,
+    page,
+  ])
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const safePage = Math.min(page, pageCount)
   const pageRows = filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
-  const anyFilter = !!(search || kindFilter || actionFilter || quick)
+  const moreFilterCount = (priorityFilter ? 1 : 0) + (quick ? 1 : 0)
+  const anyFilter =
+    !!(
+      search ||
+      kindFilter ||
+      actionFilter ||
+      statusFilter ||
+      purposeFilter ||
+      organizerFilter ||
+      projectFilter
+    ) || moreFilterCount > 0
+  const clearAllFilters = () => {
+    setSearch('')
+    setKindFilter('')
+    setActionFilter('')
+    setStatusFilter('')
+    setPurposeFilter('')
+    setOrganizerFilter('')
+    setProjectFilter('')
+    setPriorityFilter('')
+    setQuick('')
+  }
+  const rtl = useIsRtl()
+  const filterBoxes = denseFormStyles(theme, { rtl, dark: themeKey === 'black' })
+  const optionLabel = (options: { value: string; label: string }[], value: string) =>
+    options.find((o) => o.value === value)?.label ?? value
+  // The applied filters as chips: each can be taken off with one click, and a filter no visible box shows (a tile's quick
+  // filter, Priority inside More Filters) is named too, so a short list is never a mystery.
+  const filterChips: FilterChip[] = [
+    ...(kindFilter
+      ? [
+          {
+            key: 'kind',
+            label: t('queue.type'),
+            value: t(`queue.kind.${kindFilter}`, { defaultValue: kindFilter }),
+            onRemove: () => {
+              setKindFilter('')
+            },
+          },
+        ]
+      : []),
+    ...(statusFilter
+      ? [
+          {
+            key: 'status',
+            label: t('req.list.status'),
+            value: optionLabel(statusOptions, statusFilter),
+            onRemove: () => {
+              setStatusFilter('')
+            },
+          },
+        ]
+      : []),
+    ...(purposeFilter
+      ? [
+          {
+            key: 'purpose',
+            label: t('req.list.purpose'),
+            value: optionLabel(purposeOptions, purposeFilter),
+            onRemove: () => {
+              setPurposeFilter('')
+            },
+          },
+        ]
+      : []),
+    ...(organizerFilter
+      ? [
+          {
+            key: 'organizer',
+            label: t('req.list.organizer'),
+            value: organizerFilter,
+            onRemove: () => {
+              setOrganizerFilter('')
+            },
+          },
+        ]
+      : []),
+    ...(projectFilter
+      ? [
+          {
+            key: 'project',
+            label: t('req.list.project'),
+            value: optionLabel(projectOptions, projectFilter),
+            onRemove: () => {
+              setProjectFilter('')
+            },
+          },
+        ]
+      : []),
+    ...(actionFilter
+      ? [
+          {
+            key: 'action',
+            label: t('queue.action'),
+            value: actionFilter,
+            onRemove: () => {
+              setActionFilter('')
+            },
+          },
+        ]
+      : []),
+    ...(priorityFilter
+      ? [
+          {
+            key: 'priority',
+            label: t('req.list.priority'),
+            value: t(`req.priority.${priorityFilter}`, { defaultValue: titleCase(priorityFilter) }),
+            onRemove: () => {
+              setPriorityFilter('')
+            },
+          },
+        ]
+      : []),
+    ...(quick
+      ? [
+          {
+            key: 'quick',
+            label: quick === 'approval' ? t('queue.needsMyApproval') : t('queue.overdue'),
+            onRemove: () => {
+              setQuick('')
+            },
+          },
+        ]
+      : []),
+  ]
 
   const columns: Column<QueueItem>[] = [
     {
@@ -660,12 +916,7 @@ export default function MyQueuePage() {
           sub={t('queue.actionsRequired')}
           loading={loading}
           active={!anyFilter}
-          onClick={() => {
-            setSearch('')
-            setKindFilter('')
-            setActionFilter('')
-            setQuick('')
-          }}
+          onClick={clearAllFilters}
         />
         <KpiTile
           tone="info"
@@ -734,11 +985,58 @@ export default function MyQueuePage() {
             onChange={setKindFilter}
           />
           <PillSelect
+            label={t('req.list.status')}
+            value={statusFilter}
+            options={statusOptions}
+            onChange={setStatusFilter}
+          />
+          <PillSelect
+            label={t('req.list.purpose')}
+            value={purposeFilter}
+            options={purposeOptions}
+            onChange={setPurposeFilter}
+          />
+          <PillSelect
+            label={t('req.list.organizer')}
+            value={organizerFilter}
+            options={organizerOptions}
+            onChange={setOrganizerFilter}
+          />
+          <PillSelect
+            label={t('req.list.project')}
+            value={projectFilter}
+            options={projectOptions}
+            onChange={setProjectFilter}
+          />
+          <PillSelect
             label={t('queue.action')}
             value={actionFilter}
             options={actionOptions}
             onChange={setActionFilter}
           />
+          <MoreFilters activeCount={moreFilterCount}>
+            <FilterField label={t('req.list.priority')}>
+              <select
+                value={priorityFilter}
+                onChange={(e) => {
+                  setPriorityFilter(e.target.value)
+                }}
+                style={filterBoxes.selectStyle}
+              >
+                <option value="">{t('req.list.all')}</option>
+                {QUEUE_PRIORITIES.map((p) => (
+                  <option key={p} value={p}>
+                    {t(`req.priority.${p}`, { defaultValue: titleCase(p) })}
+                  </option>
+                ))}
+              </select>
+            </FilterField>
+            {anyFilter && (
+              <ActionButton size="sm" variant="ghost" onClick={clearAllFilters}>
+                {t('req.list.clearAllFilters')}
+              </ActionButton>
+            )}
+          </MoreFilters>
           <IconButton
             title={t('queue.refresh')}
             onClick={() => {
@@ -750,6 +1048,12 @@ export default function MyQueuePage() {
             <Icon name="refresh" size={16} />
           </IconButton>
         </div>
+
+        <FilterChips
+          chips={filterChips}
+          onClearAll={clearAllFilters}
+          clearAllLabel={t('common.clearAll')}
+        />
 
         <div style={{ marginTop: '14px' }}>
           {!loading && filtered.length === 0 ? (
@@ -765,12 +1069,7 @@ export default function MyQueuePage() {
               {anyFilter && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setSearch('')
-                    setKindFilter('')
-                    setActionFilter('')
-                    setQuick('')
-                  }}
+                  onClick={clearAllFilters}
                   style={{
                     marginTop: '10px',
                     border: 'none',

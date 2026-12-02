@@ -11064,11 +11064,10 @@
     "approvedToast": "Approved. It is back with the approvers",
     "rejectedToast": "Rejected",
     "actionFailed": "The action could not be completed",
-    "queueActionWaiting": "Waiting for department review",
     "queueStatus": "Department review",
     "queueActionClaim": "Review expense claim (assigned to you)",
     "queueRole": "Reviewer",
-    "queueActionRequisition": "Department review pending",
+    "queueActionRequisition": "Review requisition (assigned to you)",
     "claim": {
       "loading": "Loading…",
       "title": "Review expense claim",

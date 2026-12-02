@@ -713,10 +713,39 @@ describe('the assignee\'s worklist', () => {
     expect(ids).not.toContain(b)
   })
 
-  it('keeps it on the administrator\'s list while it waits (the approval is still theirs)', async () => {
+  it('takes it off the approvers\' lists while it waits, the PO Admin and a system admin included, and shows it to the assignee instead', async () => {
     const reqId = await pendingRequisition()
-    await assign(reqId, empIds.assignee)
     expect(await queueIds(ctxFor('poadmin'))).toContain(reqId)
+    expect(await queueIds(adminCtx())).toContain(reqId)
+    await assign(reqId, empIds.assignee)
+    expect(await queueIds(ctxFor('poadmin'))).not.toContain(reqId)
+    expect(await queueIds(adminCtx())).not.toContain(reqId)
+    expect(await queueIds(ctxFor('assignee'))).toContain(reqId)
+  })
+
+  it('brings it back to the approvers\' lists once the assignee has approved, and again when the assignment is withdrawn', async () => {
+    const a = await pendingRequisition()
+    const b = await pendingRequisition()
+    await assign(a, empIds.assignee)
+    await assign(b, empIds.assignee)
+    expect(await queueIds(ctxFor('poadmin'))).not.toContain(a)
+    expect(await queueIds(ctxFor('poadmin'))).not.toContain(b)
+    await approveReview(a)
+    await withdraw(b)
+    const ids = await queueIds(ctxFor('poadmin'))
+    expect(ids).toContain(a)
+    expect(ids).toContain(b)
+    expect(await queueIds(adminCtx())).toContain(a)
+    expect(await queueIds(adminCtx())).toContain(b)
+  })
+
+  it('leaves another requisition that is not handed over on the approvers\' lists', async () => {
+    const handed = await pendingRequisition()
+    const other = await pendingRequisition()
+    await assign(handed, empIds.assignee)
+    const ids = await queueIds(ctxFor('poadmin'))
+    expect(ids).toContain(other)
+    expect(ids).not.toContain(handed)
   })
 })
 

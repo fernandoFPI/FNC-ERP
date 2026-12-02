@@ -109,7 +109,7 @@ beforeEach(() => {
 describe('My Queue keeps its filters when an item is opened and the person comes back', () => {
   it('keeps "Needs My Approval"', async () => {
     await renderApp()
-    fireEvent.click(screen.getByRole('button', { name: /needs my approval/i }))
+    fireEvent.click(screen.getByRole('button', { name: /^needs my approval/i }))
     expect(shown('REQ-B')).toBe(false)
     openAndComeBack()
     expect(shown('REQ-A')).toBe(true)
@@ -117,7 +117,7 @@ describe('My Queue keeps its filters when an item is opened and the person comes
     expect(shown('PO-A')).toBe(false)
     expect(shown('REQ-B')).toBe(false)
     expect(shown('PO-B')).toBe(false)
-    expect(screen.getByRole('button', { name: /needs my approval/i })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: /^needs my approval/i })).toHaveAttribute(
       'aria-pressed',
       'true',
     )
@@ -154,8 +154,8 @@ describe('My Queue keeps its filters when an item is opened and the person comes
 
   it('does not keep a filter that was cleared', async () => {
     await renderApp()
-    fireEvent.click(screen.getByRole('button', { name: /needs my approval/i }))
-    fireEvent.click(screen.getByRole('button', { name: /needs my approval/i })) // off again
+    fireEvent.click(screen.getByRole('button', { name: /^needs my approval/i }))
+    fireEvent.click(screen.getByRole('button', { name: /^needs my approval/i })) // off again
     expect(shown('REQ-B')).toBe(true)
     openAndComeBack()
     expect(shown('REQ-B')).toBe(true)
@@ -171,7 +171,7 @@ describe('My Queue keeps its filters when an item is opened and the person comes
 
   it('writes what the person chose under one key', async () => {
     await renderApp()
-    fireEvent.click(screen.getByRole('button', { name: /needs my approval/i }))
+    fireEvent.click(screen.getByRole('button', { name: /^needs my approval/i }))
     fireEvent.change(screen.getByPlaceholderText(/search/i), { target: { value: 'acme' } })
     const saved = JSON.parse(sessionStorage.getItem(KEY) ?? '{}') as Record<string, unknown>
     expect(saved).toMatchObject({ quick: 'approval', search: 'acme', kindFilter: '' })

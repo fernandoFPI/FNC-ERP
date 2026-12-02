@@ -11331,11 +11331,10 @@
     "approvedToast": "تمت الموافقة. عاد إلى المعتمدين",
     "rejectedToast": "تم الرفض",
     "actionFailed": "تعذّر تنفيذ الإجراء",
-    "queueActionWaiting": "بانتظار مراجعة القسم",
     "queueStatus": "مراجعة القسم",
     "queueActionClaim": "مراجعة مطالبة المصروفات (أُحيلت إليك)",
     "queueRole": "مراجع",
-    "queueActionRequisition": "مراجعة القسم قيد الانتظار",
+    "queueActionRequisition": "مراجعة طلب الشراء (أُحيلت إليك)",
     "claim": {
       "loading": "جارٍ التحميل…",
       "title": "مراجعة مطالبة مصروفات",

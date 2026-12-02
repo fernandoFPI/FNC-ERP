@@ -136,7 +136,7 @@ describe('My Queue and the organizer review', () => {
 })
 
 // "Assign to department" (migration 339, playbook #143): a requisition handed to an employee for a first approval. The server puts it in
-// that employee's queue (and keeps it in the approvers'); the row says it is waiting on the department review, so nobody presses Approve
+// that employee's queue and takes it off the approvers'; the row is worded as that employee's review, so nobody presses Approve
 // on a requisition whose final approval is held.
 describe('a requisition assigned for a department review', () => {
   const assigned = {
@@ -163,17 +163,17 @@ describe('a requisition assigned for a department review', () => {
     )
   }
 
-  it('words the row "Department review pending" while the employee has not decided', async () => {
+  it('words the row as a review for the assignee while they have not decided', async () => {
     await openWith([assigned])
     const r = within(rowOf('REQ-DEPT'))
-    expect(r.getByText('Department review pending')).toBeInTheDocument()
+    expect(r.getByText('Review requisition (assigned to you)')).toBeInTheDocument()
     expect(r.queryByText('Approve or reject')).toBeNull()
   })
 
   it('goes back to the usual wording once the employee approved: the final approval is open again', async () => {
     await openWith([reviewed])
     const r = within(rowOf('REQ-DEPT-DONE'))
-    expect(r.queryByText('Department review pending')).toBeNull()
+    expect(r.queryByText('Review requisition (assigned to you)')).toBeNull()
   })
 
   it('still counts it under "Needs my approval": it is a pending approval either way', async () => {
@@ -187,6 +187,6 @@ describe('a requisition assigned for a department review', () => {
     })
     await openWith([assigned])
     expect(document.body.textContent).not.toMatch(/deptReview\./)
-    expect(screen.getAllByText('مراجعة القسم قيد الانتظار').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('مراجعة طلب الشراء (أُحيلت إليك)').length).toBeGreaterThan(0)
   })
 })
