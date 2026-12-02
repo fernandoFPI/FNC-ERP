@@ -361,7 +361,7 @@ describe('Finance sends a purchase order back', () => {
     expect(Number(p.rows[0]!.actual_unit_price)).toBe(41)
     expect(p.rows[0]!.discounted_unit_price).toBeNull()
     // so a review that changes nothing else leaves the line at 41 (the earlier edit is not undone)
-    await M.editReviewPurchase(null, { purchaseId: f.purchases[1], actualUnitPrice: 43 }, ctxFor('organizer'))
+    await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: f.purchases[1], actualUnitPrice: 43 }, ctxFor('organizer'))
     await passReview(f.reqId, ctxFor('organizer'))
     expect(Number((await poLines(f.poA)).find((l) => l.id === lineId)!.unit_price)).toBe(41)
   })
@@ -399,8 +399,8 @@ describe('Finance sends a purchase order back', () => {
     await send(f.poA)
     await send(f.poB, 'Wrong quantity')
     expect((await reviewOf(f.reqId)).review?.reopened_pos?.map((p) => p.po_number).sort()).toEqual([f.numberA, f.numberB].sort())
-    await M.editReviewPurchase(null, { purchaseId: f.purchases[2], actualUnitPrice: 41 }, ctxFor('organizer'))
-    await M.editReviewPurchase(null, { purchaseId: f.purchases[0], actualUnitPrice: 42 }, ctxFor('organizer'))
+    await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: f.purchases[2], actualUnitPrice: 41 }, ctxFor('organizer'))
+    await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: f.purchases[0], actualUnitPrice: 42 }, ctxFor('organizer'))
     await passReview(f.reqId, ctxFor('organizer'))
     expect(await reqStatus(f.reqId)).toBe('sourcing')
     expect((await poRow(f.poA)).status).toBe('finance_review')
@@ -412,7 +412,7 @@ describe('Finance sends a purchase order back', () => {
   it('cannot be sent back while the requisition waits for approval of an earlier send-back', async () => {
     const f = await reachFinanceReview()
     await send(f.poA)
-    await M.editReviewPurchase(null, { purchaseId: f.purchases[0], actualUnitPrice: 41 }, ctxFor('organizer'))
+    await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: f.purchases[0], actualUnitPrice: 41 }, ctxFor('organizer'))
     await M.submitReviewForApproval(null, { requisitionId: f.reqId }, ctxFor('organizer'))
     await expect(send(f.poB)).rejects.toThrow(/waiting for a PO Admin's approval/)
     expect((await poRow(f.poB)).status).toBe('finance_review')
@@ -421,7 +421,7 @@ describe('Finance sends a purchase order back', () => {
   it('the organizer fixes wait at the ONE approval (Pending approval); the ordinary approval and its send-backs are refused while an order is held', async () => {
     const f = await reachFinanceReview()
     await send(f.poA)
-    await M.editReviewPurchase(null, { purchaseId: f.purchases[0], actualUnitPrice: 41 }, ctxFor('organizer'))
+    await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: f.purchases[0], actualUnitPrice: 41 }, ctxFor('organizer'))
     await M.submitReviewForApproval(null, { requisitionId: f.reqId }, ctxFor('organizer'))
     expect(await reqStatus(f.reqId)).toBe('pending_approval')
     const admin = ctxFor('admin')
@@ -448,10 +448,10 @@ describe('what the reopened review does not offer', () => {
     const f = await reachFinanceReview()
     await send(f.poA)
     await expect(
-      M.editReviewPurchase(null, { purchaseId: f.purchases[2], actualUnitPrice: 41 }, ctxFor('organizer')),
+      M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: f.purchases[2], actualUnitPrice: 41 }, ctxFor('organizer')),
     ).rejects.toThrow(new RegExp(`not sent back: only ${f.numberA}`))
     await expect(
-      M.editReviewPurchase(null, { purchaseId: f.purchases[0], actualUnitPrice: 41 }, ctxFor('organizer')),
+      M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: f.purchases[0], actualUnitPrice: 41 }, ctxFor('organizer')),
     ).resolves.toBeDefined()
   })
 
@@ -460,7 +460,7 @@ describe('what the reopened review does not offer', () => {
     await send(f.poA)
     const org = ctxFor('organizer')
     await expect(
-      M.takeReviewLineFromStock(null, { requisitionId: f.reqId, lineId: f.lines[0], locationId: userIds.admin, qty: 1 }, org),
+      M.takeReviewLineFromStock(null, { reason: 'Test reason', requisitionId: f.reqId, lineId: f.lines[0], locationId: userIds.admin, qty: 1 }, org),
     ).rejects.toThrow(/is not available while the review is reopened/)
     // Use stock instead IS available in a reopened review since playbook #145: requisition-reopened-use-stock.test.ts
     await expect(
@@ -491,7 +491,7 @@ describe('what the reopened review does not offer', () => {
       M.addReviewLine(
         null,
         {
-          input: {
+          input: { reason: 'Test reason',
             requisitionId: f.reqId,
             description: 'Forgotten item',
             qty: 2,
@@ -515,7 +515,7 @@ describe('approving the reopened review applies the changes to the same purchase
     const f = await reachFinanceReview()
     await pool.query(`UPDATE po_lines SET audit_status='ok' WHERE po_id=$1`, [f.poA])
     await send(f.poA)
-    await M.editReviewPurchase(null, { purchaseId: f.purchases[0], actualUnitPrice: 45 }, ctxFor('organizer'))
+    await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: f.purchases[0], actualUnitPrice: 45 }, ctxFor('organizer'))
     expect((await reviewOf(f.reqId)).review?.edited_count).toBe(1)
     await passReview(f.reqId, ctxFor('organizer'))
 
@@ -556,7 +556,7 @@ describe('approving the reopened review applies the changes to the same purchase
         [projectId, l.id],
       )
     await send(f.poA)
-    await M.editReviewPurchase(null, { purchaseId: f.purchases[0], actualUnitPrice: 45 }, ctxFor('organizer'))
+    await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: f.purchases[0], actualUnitPrice: 45 }, ctxFor('organizer'))
     await passReview(f.reqId, ctxFor('organizer'))
     const cost = async (id: string) =>
       Number((await pool.query(`SELECT amount FROM project_cost_actuals WHERE source_type='po_direct_delivery' AND source_id=$1`, [id])).rows[0]!.amount)
@@ -567,7 +567,7 @@ describe('approving the reopened review applies the changes to the same purchase
   it('a raised quantity sends the PO back to Goods received, because the extra needs a new receipt', async () => {
     const f = await reachFinanceReview()
     await send(f.poA)
-    await M.editReviewPurchase(null, { purchaseId: f.purchases[0], qty: 8 }, ctxFor('organizer'))
+    await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: f.purchases[0], qty: 8 }, ctxFor('organizer'))
     await passReview(f.reqId, ctxFor('organizer'))
     const po = await poRow(f.poA)
     expect(po.status).toBe('goods_received')
@@ -585,7 +585,7 @@ describe('approving the reopened review applies the changes to the same purchase
     const f = await reachFinanceReview()
     await pool.query(`UPDATE po_lines SET qty_received=3 WHERE id=$1`, [(await poLines(f.poA)).find((l) => l.purchase_id === f.purchases[0])!.id])
     await send(f.poA)
-    await M.editReviewPurchase(null, { purchaseId: f.purchases[0], qty: 3 }, ctxFor('organizer'))
+    await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: f.purchases[0], qty: 3 }, ctxFor('organizer'))
     await passReview(f.reqId, ctxFor('organizer'))
     expect((await poRow(f.poA)).status).toBe('finance_review')
     expect(Number((await poLines(f.poA)).find((l) => l.purchase_id === f.purchases[0])!.qty_ordered)).toBe(3)
@@ -595,7 +595,7 @@ describe('approving the reopened review applies the changes to the same purchase
     const f = await reachFinanceReview()
     await send(f.poA)
     await expect(
-      M.editReviewPurchase(null, { purchaseId: f.purchases[0], qty: 3 }, ctxFor('organizer')),
+      M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: f.purchases[0], qty: 3 }, ctxFor('organizer')),
     ).rejects.toThrow(/already has 5 received/)
     // the purchase was not changed
     const p = await pool.query(`SELECT qty FROM po_line_purchases WHERE id=$1`, [f.purchases[0]])
@@ -642,7 +642,7 @@ describe('approving the reopened review applies the changes to the same purchase
   it('the extra quantity is received with a new receipt, and the order then reaches Finance review again through Send to Finance Audit', async () => {
     const f = await reachFinanceReview()
     await send(f.poA)
-    await M.editReviewPurchase(null, { purchaseId: f.purchases[0], qty: 8 }, ctxFor('organizer'))
+    await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: f.purchases[0], qty: 8 }, ctxFor('organizer'))
     await passReview(f.reqId, ctxFor('organizer'))
     expect((await poRow(f.poA)).status).toBe('goods_received')
     const line = (await poLines(f.poA)).find((l) => l.purchase_id === f.purchases[0])!
@@ -683,7 +683,7 @@ describe('approving the reopened review applies the changes to the same purchase
     await M.addReviewLine(
       null,
       {
-        input: {
+        input: { reason: 'Test reason',
           requisitionId: f.reqId,
           description: 'Forgotten gasket',
           qty: 2,
@@ -837,7 +837,7 @@ describe('the lines Finance flags when it sends a purchase order back (playbook 
     expect((await purchasesSeenByOrganizer(f.reqId)).every((p) => p.finance_flag_reason === null)).toBe(true)
     await send(f.poA, 'x', [{ lineId: lines[0]!.id, reason: 'bad' }])
     expect((await purchasesSeenByOrganizer(f.reqId)).some((p) => p.finance_flag_reason === 'bad')).toBe(true)
-    await M.editReviewPurchase(null, { purchaseId: f.purchases[0], actualUnitPrice: 41 }, ctxFor('organizer'))
+    await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: f.purchases[0], actualUnitPrice: 41 }, ctxFor('organizer'))
     await passReview(f.reqId, ctxFor('organizer'))
     expect((await poRow(f.poA)).status).toBe('finance_review')
     expect((await purchasesSeenByOrganizer(f.reqId)).every((p) => p.finance_flag_reason === null)).toBe(true)

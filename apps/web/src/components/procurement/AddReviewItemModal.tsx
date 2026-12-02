@@ -10,6 +10,7 @@ import { MoneyField } from '../ui/MoneyField'
 import { SearchableSelect } from '../ui/SearchableSelect'
 import { ReceiptDropZone } from './ReceiptDropZone'
 import { ADD_REVIEW_LINE } from '../../graphql/requisitions'
+import { ReviewReasonField } from './ReviewReasonField'
 import { PRODUCTS_QUERY } from '../../graphql/inventory'
 import { VENDORS_QUERY } from '../../graphql/procurement'
 import { uploadErrorDetail } from '../../lib/uploadMimeType'
@@ -66,6 +67,8 @@ export function AddReviewItemModal({
   const [discounted, setDiscounted] = useState('')
   const [currency, setCurrency] = useState(defaultCurrency ?? 'IQD')
   const [file, setFile] = useState<File | null>(null)
+  // Why the item is added: required (the approver reads it)
+  const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
 
   // The catalog the requisition form offers: this company's products and the central warehouse's. Only asked for while the
@@ -117,6 +120,7 @@ export function AddReviewItemModal({
     setDiscounted('')
     setCurrency(defaultCurrency ?? 'IQD')
     setFile(null)
+    setReason('')
   }
   const close = () => {
     if (busy) return
@@ -172,6 +176,10 @@ export function AddReviewItemModal({
       fail(t('req.review.addErrReceipt'))
       return
     }
+    if (reason.trim() === '') {
+      fail(t('req.review.changeReasonRequired'))
+      return
+    }
     setBusy(true)
     let receiptFileId: string
     try {
@@ -199,6 +207,7 @@ export function AddReviewItemModal({
             ...(discounted.trim() === '' ? {} : { discountedUnitPrice: parseFloat(discounted) }),
             currencyCode: currency,
             receiptFileId,
+            reason: reason.trim(),
           },
         },
       })
@@ -365,6 +374,7 @@ export function AddReviewItemModal({
             disabled={busy}
           />
         </div>
+        <ReviewReasonField value={reason} onChange={setReason} disabled={busy} />
       </div>
     </Modal>
   )

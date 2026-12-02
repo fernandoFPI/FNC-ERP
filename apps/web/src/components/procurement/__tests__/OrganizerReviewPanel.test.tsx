@@ -280,6 +280,17 @@ describe('what the organizer sees', () => {
   })
 })
 
+// Every change needs a reason (migration 341, playbook #147): Save types one first, so each test reaches the check it is about.
+const REASON = 'The vendor corrected the bill'
+const clickSave = (reason: string | null = REASON) => {
+  const r = row('Pipe 20mm')
+  if (reason !== null)
+    fireEvent.change(within(r).getByLabelText('Reason for changing Pipe 20mm'), {
+      target: { value: reason },
+    })
+  fireEvent.click(within(r).getByRole('button', { name: 'Save' }))
+}
+
 describe('changing a purchase', () => {
   const openEdit = (text: string) => {
     fireEvent.click(within(row(text)).getByRole('button', { name: 'Change' }))
@@ -314,10 +325,10 @@ describe('changing a purchase', () => {
     show()
     openEdit('Pipe 20mm')
     fireEvent.change(priceBox(), { target: { value: '12.9' } })
-    fireEvent.click(within(row('Pipe 20mm')).getByRole('button', { name: 'Save' }))
+    clickSave()
     expect(mutationFns.EditReviewPurchase).toHaveBeenCalledTimes(1)
     expect(mutationFns.EditReviewPurchase).toHaveBeenCalledWith({
-      variables: { purchaseId: 'p1', qty: undefined, actualUnitPrice: 12.9 },
+      variables: { reason: REASON, purchaseId: 'p1', qty: undefined, actualUnitPrice: 12.9 },
     })
   })
 
@@ -328,14 +339,20 @@ describe('changing a purchase', () => {
       screen.getByRole<HTMLSelectElement>('combobox', { name: 'Currency: Pipe 20mm' })
     expect(box().value).toBe('USD')
     // nothing else changed and the currency left alone: closes without asking
-    fireEvent.click(within(row('Pipe 20mm')).getByRole('button', { name: 'Save' }))
+    clickSave()
     expect(mutationFns.EditReviewPurchase).not.toHaveBeenCalled()
     openEdit('Pipe 20mm')
     fireEvent.change(box(), { target: { value: 'IQD' } })
     fireEvent.change(priceBox(), { target: { value: '18000' } })
-    fireEvent.click(within(row('Pipe 20mm')).getByRole('button', { name: 'Save' }))
+    clickSave()
     expect(mutationFns.EditReviewPurchase).toHaveBeenCalledWith({
-      variables: { purchaseId: 'p1', qty: undefined, actualUnitPrice: 18000, currencyCode: 'IQD' },
+      variables: {
+        reason: REASON,
+        purchaseId: 'p1',
+        qty: undefined,
+        actualUnitPrice: 18000,
+        currencyCode: 'IQD',
+      },
     })
   })
 
@@ -345,9 +362,10 @@ describe('changing a purchase', () => {
     fireEvent.change(screen.getByRole('combobox', { name: 'Currency: Pipe 20mm' }), {
       target: { value: 'EUR' },
     })
-    fireEvent.click(within(row('Pipe 20mm')).getByRole('button', { name: 'Save' }))
+    clickSave()
     expect(mutationFns.EditReviewPurchase).toHaveBeenLastCalledWith({
       variables: {
+        reason: REASON,
         purchaseId: 'p1',
         qty: undefined,
         actualUnitPrice: undefined,
@@ -357,9 +375,9 @@ describe('changing a purchase', () => {
     fireEvent.click(within(row('Pipe 20mm')).getByRole('button', { name: 'Cancel' }))
     openEdit('Pipe 20mm')
     fireEvent.change(qtyBox(), { target: { value: '15' } })
-    fireEvent.click(within(row('Pipe 20mm')).getByRole('button', { name: 'Save' }))
+    clickSave()
     expect(mutationFns.EditReviewPurchase.mock.calls.at(-1)?.[0]).toEqual({
-      variables: { purchaseId: 'p1', qty: 15 },
+      variables: { reason: REASON, purchaseId: 'p1', qty: 15 },
     })
     expect(
       (
@@ -445,25 +463,25 @@ describe('changing a purchase', () => {
     show()
     openEdit('Pipe 20mm')
     fireEvent.change(qtyBox(), { target: { value: '8' } })
-    fireEvent.click(within(row('Pipe 20mm')).getByRole('button', { name: 'Save' }))
+    clickSave()
     expect(mutationFns.EditReviewPurchase).toHaveBeenLastCalledWith({
-      variables: { purchaseId: 'p1', qty: 8, actualUnitPrice: undefined },
+      variables: { reason: REASON, purchaseId: 'p1', qty: 8, actualUnitPrice: undefined },
     })
     // the row stays open until the server answers; close it and open it again
     fireEvent.click(within(row('Pipe 20mm')).getByRole('button', { name: 'Cancel' }))
     openEdit('Pipe 20mm')
     fireEvent.change(qtyBox(), { target: { value: '9' } })
     fireEvent.change(priceBox(), { target: { value: '13.25' } })
-    fireEvent.click(within(row('Pipe 20mm')).getByRole('button', { name: 'Save' }))
+    clickSave()
     expect(mutationFns.EditReviewPurchase).toHaveBeenLastCalledWith({
-      variables: { purchaseId: 'p1', qty: 9, actualUnitPrice: 13.25 },
+      variables: { reason: REASON, purchaseId: 'p1', qty: 9, actualUnitPrice: 13.25 },
     })
   })
 
   it('closes without asking the server when nothing was changed', () => {
     show()
     openEdit('Pipe 20mm')
-    fireEvent.click(within(row('Pipe 20mm')).getByRole('button', { name: 'Save' }))
+    clickSave()
     expect(mutationFns.EditReviewPurchase).not.toHaveBeenCalled()
     expect(screen.queryByRole('spinbutton')).toBeNull()
   })
@@ -472,7 +490,7 @@ describe('changing a purchase', () => {
     show()
     openEdit('Pipe 20mm')
     fireEvent.change(qtyBox(), { target: { value: '0' } })
-    fireEvent.click(within(row('Pipe 20mm')).getByRole('button', { name: 'Save' }))
+    clickSave()
     expect(addToast).toHaveBeenCalledWith({
       message: 'The quantity and the price must be above zero',
       type: 'error',
@@ -1214,6 +1232,7 @@ describe('every text the panel asks for exists in both languages', () => {
     'AddReviewItemModal.tsx',
     'AttachReceiptModal.tsx',
     'TakeFromStockModal.tsx',
+    'ReviewReasonField.tsx',
     // the Lines table's own column header for the review
     '../../pages/procurement/requisitions/RequisitionDetail.tsx',
   ]
@@ -1258,7 +1277,7 @@ describe('price after discount', () => {
       name: 'Price after discount: Pipe 20mm',
     })
   const save = () => {
-    fireEvent.click(within(row('Pipe 20mm')).getByRole('button', { name: 'Save' }))
+    clickSave()
   }
   const withDiscount = (discounted: string | null) =>
     requisition({
@@ -1296,7 +1315,7 @@ describe('price after discount', () => {
     fireEvent.change(discountBox(), { target: { value: '11.5' } })
     save()
     expect(mutationFns.EditReviewPurchase).toHaveBeenCalledTimes(1)
-    expect(lastVariables()).toEqual({ purchaseId: 'p1', discountedUnitPrice: 11.5 })
+    expect(lastVariables()).toEqual({ reason: REASON, purchaseId: 'p1', discountedUnitPrice: 11.5 })
   })
 
   it('emptying the box on a discounted purchase sends null, which takes the discount off', () => {
@@ -1304,7 +1323,7 @@ describe('price after discount', () => {
     openEdit('Pipe 20mm')
     fireEvent.change(discountBox(), { target: { value: '' } })
     save()
-    expect(lastVariables()).toEqual({ purchaseId: 'p1', discountedUnitPrice: null })
+    expect(lastVariables()).toEqual({ reason: REASON, purchaseId: 'p1', discountedUnitPrice: null })
   })
 
   it('leaving the discount alone sends no discount key, and nothing at all when nothing changed', () => {

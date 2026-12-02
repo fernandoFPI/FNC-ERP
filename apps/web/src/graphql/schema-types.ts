@@ -130,6 +130,7 @@ export type AddReviewLineInput = {
   discountedUnitPrice?: InputMaybe<Scalars['Float']['input']>;
   productId?: InputMaybe<Scalars['ID']['input']>;
   qty: Scalars['Float']['input'];
+  reason?: InputMaybe<Scalars['String']['input']>;
   receiptFileId: Scalars['ID']['input'];
   requisitionId: Scalars['ID']['input'];
   uom?: InputMaybe<Scalars['String']['input']>;
@@ -4440,6 +4441,7 @@ export type MutationEditReviewPurchaseArgs = {
   discountedUnitPrice?: InputMaybe<Scalars['Float']['input']>;
   purchaseId: Scalars['ID']['input'];
   qty?: InputMaybe<Scalars['Float']['input']>;
+  reason?: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -4899,6 +4901,7 @@ export type MutationReopenPunchArgs = {
 export type MutationReplaceReviewPurchaseReceiptArgs = {
   fileId?: InputMaybe<Scalars['ID']['input']>;
   purchaseId: Scalars['ID']['input'];
+  reason?: InputMaybe<Scalars['String']['input']>;
   reuseAttachmentId?: InputMaybe<Scalars['ID']['input']>;
 };
 
@@ -4906,6 +4909,7 @@ export type MutationReplaceReviewPurchaseReceiptArgs = {
 export type MutationReplaceReviewPurchasesWithStockArgs = {
   lineId: Scalars['ID']['input'];
   qty?: InputMaybe<Scalars['Float']['input']>;
+  reason?: InputMaybe<Scalars['String']['input']>;
   requisitionId: Scalars['ID']['input'];
   sourceLocationId: Scalars['ID']['input'];
 };
@@ -5313,6 +5317,7 @@ export type MutationSyncPoCommitmentsArgs = {
 export type MutationTakeReviewLineFromStockArgs = {
   lineId: Scalars['ID']['input'];
   qty: Scalars['Float']['input'];
+  reason?: InputMaybe<Scalars['String']['input']>;
   requisitionId: Scalars['ID']['input'];
   sourceLocationId: Scalars['ID']['input'];
 };
@@ -9673,6 +9678,7 @@ export type RequisitionReview = {
   caller_can_approve: Scalars['Boolean']['output'];
   caller_can_decide_stock: Scalars['Boolean']['output'];
   caller_can_edit: Scalars['Boolean']['output'];
+  change_reasons?: Maybe<Array<RequisitionReviewChangeReason>>;
   edited_count: Scalars['Int']['output'];
   last_rejection?: Maybe<RequisitionReviewRejection>;
   needs_approval: Scalars['Boolean']['output'];
@@ -9685,6 +9691,15 @@ export type RequisitionReview = {
   stocked_count: Scalars['Int']['output'];
   totals: Array<RequisitionReviewTotal>;
   unsigned_tolerance_count: Scalars['Int']['output'];
+};
+
+export type RequisitionReviewChangeReason = {
+  at?: Maybe<Scalars['String']['output']>;
+  by_name?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  kind: Scalars['String']['output'];
+  reason: Scalars['String']['output'];
+  target_id: Scalars['ID']['output'];
 };
 
 export type RequisitionReviewRejection = {

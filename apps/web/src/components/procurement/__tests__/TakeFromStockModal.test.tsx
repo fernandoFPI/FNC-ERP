@@ -83,7 +83,18 @@ const qtyBox = (): HTMLInputElement => {
   }
   throw new Error('no quantity box')
 }
-const confirmButton = () => screen.getByRole('button', { name: 'Take from stock' })
+// Every change needs a reason (migration 341, playbook #147): the box is filled in first, so each test reaches the check it is about.
+// A test of the reason itself uses the plain buttons below.
+const REASON = 'It is on the shelf'
+const reasonBox = () => screen.getByPlaceholderText('Say why, so the approver understands')
+const typeReason = (value = REASON) => {
+  fireEvent.change(reasonBox(), { target: { value } })
+}
+const plainConfirmButton = () => screen.getByRole('button', { name: 'Take from stock' })
+const confirmButton = () => {
+  typeReason()
+  return plainConfirmButton()
+}
 const sentVariables = (): Record<string, unknown> => {
   const fn = mutationFns.TakeReviewLineFromStock as Fn | undefined
   const call = fn?.mock.calls.at(-1)
@@ -182,6 +193,7 @@ describe('what it sends', () => {
     fireEvent.click(confirmButton())
     expect(sentVariables()).toEqual({
       requisitionId: 'req-1',
+      reason: REASON,
       lineId: 'line-1',
       sourceLocationId: 'loc-c',
       qty: 3,
@@ -394,7 +406,11 @@ describe('where the item is in stock', () => {
 })
 
 describe('Use stock instead (mode replace)', () => {
-  const replaceButton = () => screen.getByRole('button', { name: 'Use stock instead' })
+  const plainReplaceButton = () => screen.getByRole('button', { name: 'Use stock instead' })
+  const replaceButton = () => {
+    typeReason()
+    return plainReplaceButton()
+  }
   const sentReplace = (): Record<string, unknown> => {
     const fn = mutationFns.ReplaceReviewPurchasesWithStock as Fn | undefined
     const call = fn?.mock.calls.at(-1)
@@ -438,6 +454,7 @@ describe('Use stock instead (mode replace)', () => {
     fireEvent.click(replaceButton())
     expect(sentReplace()).toEqual({
       requisitionId: 'req-1',
+      reason: REASON,
       lineId: 'line-1',
       sourceLocationId: 'loc-a',
       qty: 3.5,
@@ -477,6 +494,7 @@ describe('Use stock instead (mode replace)', () => {
     fireEvent.click(replaceButton())
     expect(sentReplace()).toEqual({
       requisitionId: 'req-1',
+      reason: REASON,
       lineId: 'line-1',
       sourceLocationId: 'loc-a',
     })
@@ -521,5 +539,80 @@ describe('Use stock instead (mode replace)', () => {
     expect(document.body.textContent).not.toMatch(/req\.(review|bought)\./)
     expect(document.body.textContent).not.toMatch(/\{\{/)
     await i18n.changeLanguage('en')
+  })
+})
+
+// Why the stock is used (migration 341, playbook #147): required in both modes, trimmed, and nothing is sent without it.
+describe('the reason', () => {
+  const sentReplace = (): Record<string, unknown> => {
+    const fn = mutationFns.ReplaceReviewPurchasesWithStock as Fn | undefined
+    const call = fn?.mock.calls.at(-1)
+    if (!call) throw new Error('nothing was sent')
+    return (call[0] as { variables: Record<string, unknown> }).variables
+  }
+  const sentNothing = (name: string) => {
+    const fn = mutationFns[name] as Fn | undefined
+    expect(fn?.mock.calls.length ?? 0).toBe(0)
+  }
+  const pickShelf = () => {
+    fireEvent.click(screen.getByText('Choose a location'))
+    fireEvent.mouseDown(screen.getByText('Main warehouse'))
+  }
+
+  it.each([
+    ['none', undefined],
+    ['blank', '   '],
+  ])('take from stock with %s reason: says so and sends nothing', (_name, reason) => {
+    show()
+    pickShelf()
+    if (reason !== undefined) typeReason(reason)
+    fireEvent.click(plainConfirmButton())
+    expect(addToast).toHaveBeenCalledWith({
+      message: 'Write the reason for this change',
+      type: 'error',
+    })
+    sentNothing('TakeReviewLineFromStock')
+  })
+
+  it.each([
+    ['none', undefined],
+    ['blank', '   '],
+  ])('use stock instead with %s reason: says so and sends nothing', (_name, reason) => {
+    show({ id: 'line-1', name: 'Hex bolt', shortfall: 10 }, 'replace')
+    pickShelf()
+    if (reason !== undefined) typeReason(reason)
+    fireEvent.click(screen.getByRole('button', { name: 'Use stock instead' }))
+    expect(addToast).toHaveBeenCalledWith({
+      message: 'Write the reason for this change',
+      type: 'error',
+    })
+    sentNothing('ReplaceReviewPurchasesWithStock')
+  })
+
+  it('sends the reason trimmed, in both modes', () => {
+    show()
+    pickShelf()
+    typeReason('  The shelf has it  ')
+    fireEvent.click(plainConfirmButton())
+    expect(sentVariables().reason).toBe('The shelf has it')
+  })
+
+  it('use stock instead sends the reason trimmed too', () => {
+    show({ id: 'line-1', name: 'Hex bolt', shortfall: 10 }, 'replace')
+    pickShelf()
+    typeReason('  Wrong item  ')
+    fireEvent.click(screen.getByRole('button', { name: 'Use stock instead' }))
+    expect(sentReplace().reason).toBe('Wrong item')
+  })
+
+  it('empties the box once the change went through', () => {
+    show()
+    pickShelf()
+    typeReason('Something')
+    fireEvent.click(plainConfirmButton())
+    act(() => {
+      mutationOptions.TakeReviewLineFromStock?.onCompleted?.()
+    })
+    expect((reasonBox() as HTMLTextAreaElement).value).toBe('')
   })
 })

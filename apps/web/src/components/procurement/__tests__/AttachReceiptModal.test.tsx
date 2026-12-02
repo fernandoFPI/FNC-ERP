@@ -594,7 +594,38 @@ describe('using a photo the requisition already has', () => {
 })
 
 // A purchase that already has a receipt gets another one (playbook #141): the same dialog in its replacing form.
+describe('attaching a receipt to a purchase that has none asks for no reason', () => {
+  it('has no reason box and sends no reason', async () => {
+    mutationFns.AttachReviewPurchaseReceipt = vi.fn<unknown[], unknown>().mockResolvedValue({
+      data: { attachReviewPurchaseReceipt: { id: 'req-1', status: 'organizer_review' } },
+    })
+    render(
+      <ThemeProvider>
+        <AttachReceiptModal
+          purchase={PURCHASE}
+          others={[]}
+          onClose={onClose}
+          onAttached={onAttached}
+        />
+      </ThemeProvider>,
+    )
+    expect(screen.queryByPlaceholderText('Say why, so the approver understands')).toBeNull()
+    pick(photo('missing.jpg'))
+    fireEvent.click(screen.getByRole('button', { name: /^attach/i }))
+    await waitFor(() => {
+      expect(onAttached).toHaveBeenCalledTimes(1)
+    })
+    expect('reason' in callArg('AttachReviewPurchaseReceipt').variables).toBe(false)
+  })
+})
+
 describe('replacing the receipt of a purchase that has one', () => {
+  // Every replacement needs a reason (migration 341, playbook #147); the box is a textarea found by its placeholder.
+  const typeReason = (value = 'The first photo was unreadable') => {
+    fireEvent.change(screen.getByPlaceholderText('Say why, so the approver understands'), {
+      target: { value },
+    })
+  }
   function showReplacing(others: Others = []) {
     return render(
       <ThemeProvider>
@@ -628,6 +659,7 @@ describe('replacing the receipt of a purchase that has one', () => {
   it('uploads the file, then REPLACES the receipt (never the attach mutation), and says it changed', async () => {
     showReplacing()
     pick(photo('right-bill.jpg'))
+    typeReason('  The first photo was unreadable  ')
     fireEvent.click(screen.getByRole('button', { name: 'Replace' }))
     await waitFor(() => {
       expect(onAttached).toHaveBeenCalledTimes(1)
@@ -635,14 +667,32 @@ describe('replacing the receipt of a purchase that has one', () => {
     expect(callArg('ReplaceReviewPurchaseReceipt').variables).toEqual({
       purchaseId: 'purchase-5',
       fileId: 'file-9',
+      reason: 'The first photo was unreadable',
     })
     expect(mutationFns.AttachReviewPurchaseReceipt).not.toHaveBeenCalled()
     expect(addToast).toHaveBeenCalledWith({ message: 'Receipt changed.', type: 'success' })
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
+  it.each([
+    ['none', undefined],
+    ['blank', '   '],
+  ])('needs a reason: with %s it says so and uploads and sends nothing', (_name, reason) => {
+    showReplacing()
+    pick(photo('right-bill.jpg'))
+    if (reason !== undefined) typeReason(reason)
+    fireEvent.click(screen.getByRole('button', { name: 'Replace' }))
+    expect(addToast).toHaveBeenCalledWith({
+      message: 'Write the reason for this change',
+      type: 'error',
+    })
+    expect(mutationFns.RequestUploadUrl).not.toHaveBeenCalled()
+    expect(mutationFns.ReplaceReviewPurchaseReceipt).not.toHaveBeenCalled()
+  })
+
   it('asks for the new file first and sends nothing without one', () => {
     showReplacing()
+    typeReason()
     fireEvent.click(screen.getByRole('button', { name: 'Replace' }))
     expect(addToast).toHaveBeenCalledWith({ message: 'Attach the receipt', type: 'error' })
     expect(mutationFns.RequestUploadUrl).not.toHaveBeenCalled()
@@ -667,6 +717,7 @@ describe('replacing the receipt of a purchase that has one', () => {
     showReplacing([{ id: 'purchase-2', caption: 'Spout Light 18W · Cash Purchase' }])
     fireEvent.click(screen.getByRole('button', { name: 'Use a photo already here' }))
     fireEvent.click((await screen.findAllByTestId('existing-photo'))[0])
+    typeReason()
     fireEvent.click(screen.getByRole('button', { name: 'Use this photo' }))
     await waitFor(() => {
       expect(onAttached).toHaveBeenCalledTimes(1)
@@ -674,6 +725,7 @@ describe('replacing the receipt of a purchase that has one', () => {
     expect(callArg('ReplaceReviewPurchaseReceipt').variables).toEqual({
       purchaseId: 'purchase-5',
       reuseAttachmentId: 'att-2a',
+      reason: 'The first photo was unreadable',
     })
     expect(mutationFns.AttachReviewPurchaseReceipt).not.toHaveBeenCalled()
     expect(addToast).toHaveBeenCalledWith({ message: 'Receipt changed.', type: 'success' })
@@ -685,6 +737,7 @@ describe('replacing the receipt of a purchase that has one', () => {
       .mockRejectedValue(new Error("That photo is already this purchase's receipt"))
     showReplacing()
     pick(photo())
+    typeReason()
     fireEvent.click(screen.getByRole('button', { name: 'Replace' }))
     await waitFor(() => {
       expect(addToast).toHaveBeenCalledWith({

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { ReviewReasonField } from './ReviewReasonField'
 import { useMutation } from '@apollo/client'
 import { useTranslation } from 'react-i18next'
 import { useTheme } from '../../theme/ThemeContext'
@@ -51,11 +52,14 @@ export function AttachReceiptModal({
   const [mode, setMode] = useState<Mode>('upload')
   const [file, setFile] = useState<File | null>(null)
   const [picked, setPicked] = useState<string | null>(null)
+  // Why the receipt is changed: required for a replacement (the approver reads it), not asked when a missing one is attached
+  const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
 
   const reset = () => {
     setFile(null)
     setPicked(null)
+    setReason('')
     setMode('upload')
   }
   const close = () => {
@@ -81,6 +85,11 @@ export function AttachReceiptModal({
 
   async function save() {
     if (!purchase) return
+    const why = replacing ? { reason: reason.trim() } : {}
+    if (replacing && reason.trim() === '') {
+      addToast({ message: t('req.review.changeReasonRequired'), type: 'error' })
+      return
+    }
     if (mode === 'reuse') {
       if (!picked) {
         addToast({ message: t('req.review.attachPickPhoto'), type: 'error' })
@@ -88,7 +97,7 @@ export function AttachReceiptModal({
       }
       setBusy(true)
       try {
-        await attach({ variables: { purchaseId: purchase.id, reuseAttachmentId: picked } })
+        await attach({ variables: { purchaseId: purchase.id, reuseAttachmentId: picked, ...why } })
       } catch (e) {
         refused(e)
         return
@@ -115,7 +124,7 @@ export function AttachReceiptModal({
       return
     }
     try {
-      await attach({ variables: { purchaseId: purchase.id, fileId } })
+      await attach({ variables: { purchaseId: purchase.id, fileId, ...why } })
     } catch (e) {
       refused(e)
       return
@@ -211,6 +220,7 @@ export function AttachReceiptModal({
             />
           </div>
         )}
+        {replacing && <ReviewReasonField value={reason} onChange={setReason} disabled={busy} />}
       </div>
     </Modal>
   )

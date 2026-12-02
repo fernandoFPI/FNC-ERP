@@ -237,6 +237,15 @@ export const REQUISITION_QUERY = gql`
         stocked_count
         receipt_changed_count
         removed_count
+        # why the organizer made each change (migration 341)
+        change_reasons {
+          id
+          kind
+          target_id
+          reason
+          by_name
+          at
+        }
         removed_lines {
           id
           line_number
@@ -737,6 +746,7 @@ export const EDIT_REVIEW_PURCHASE = gql`
     $actualUnitPrice: Float
     $discountedUnitPrice: Float
     $currencyCode: String
+    $reason: String
   ) {
     editReviewPurchase(
       purchaseId: $purchaseId
@@ -744,6 +754,7 @@ export const EDIT_REVIEW_PURCHASE = gql`
       actualUnitPrice: $actualUnitPrice
       discountedUnitPrice: $discountedUnitPrice
       currencyCode: $currencyCode
+      reason: $reason
     ) {
       id
       qty
@@ -784,11 +795,17 @@ export const ATTACH_REVIEW_PURCHASE_RECEIPT = gql`
 
 // The receipt of a purchase that already has one is replaced (migration 338, playbook #141): same arguments, and it needs a PO Admin's approval.
 export const REPLACE_REVIEW_PURCHASE_RECEIPT = gql`
-  mutation ReplaceReviewPurchaseReceipt($purchaseId: ID!, $fileId: ID, $reuseAttachmentId: ID) {
+  mutation ReplaceReviewPurchaseReceipt(
+    $purchaseId: ID!
+    $fileId: ID
+    $reuseAttachmentId: ID
+    $reason: String
+  ) {
     replaceReviewPurchaseReceipt(
       purchaseId: $purchaseId
       fileId: $fileId
       reuseAttachmentId: $reuseAttachmentId
+      reason: $reason
     ) {
       id
       status
@@ -808,12 +825,19 @@ export const REMOVE_REVIEW_LINE = gql`
 // Migration 332: cover the part of a line that was not bought from stock instead (it reserves the stock; the Store Out is made when
 // the purchase orders are), and put it back.
 export const TAKE_REVIEW_LINE_FROM_STOCK = gql`
-  mutation TakeReviewLineFromStock($requisitionId: ID!, $lineId: ID!, $sourceLocationId: ID!, $qty: Float!) {
+  mutation TakeReviewLineFromStock(
+    $requisitionId: ID!
+    $lineId: ID!
+    $sourceLocationId: ID!
+    $qty: Float!
+    $reason: String
+  ) {
     takeReviewLineFromStock(
       requisitionId: $requisitionId
       lineId: $lineId
       sourceLocationId: $sourceLocationId
       qty: $qty
+      reason: $reason
     ) {
       id
       status
@@ -829,12 +853,14 @@ export const REPLACE_REVIEW_PURCHASES_WITH_STOCK = gql`
     $lineId: ID!
     $sourceLocationId: ID!
     $qty: Float
+    $reason: String
   ) {
     replaceReviewPurchasesWithStock(
       requisitionId: $requisitionId
       lineId: $lineId
       sourceLocationId: $sourceLocationId
       qty: $qty
+      reason: $reason
     ) {
       id
       status
