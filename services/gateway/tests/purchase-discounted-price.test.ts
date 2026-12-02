@@ -374,7 +374,7 @@ describe('changing a purchase in the review', () => {
     expect(await statusOf(reqId)).toBe('sourcing')
     await toLegacyReview(reqId, lines)
 
-    await M.editReviewPurchase(null, { purchaseId: p.id, discountedUnitPrice: 40 }, ctxFor('organizer'))
+    await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: p.id, discountedUnitPrice: 40 }, ctxFor('organizer'))
     const row = await purchaseRow(p.id)
     expect(Number(row.actual_unit_price)).toBe(42.5)
     expect(Number(row.discounted_unit_price)).toBe(40)
@@ -388,15 +388,15 @@ describe('changing a purchase in the review', () => {
     const p = await record(lines[0]!, { price: 42.5, discounted: 40 })
     await record(lines[1]!, { price: 40, vendorId: vendorB })
     await toLegacyReview(reqId, lines)
-    await M.editReviewPurchase(null, { purchaseId: p.id, qty: 4 }, ctxFor('organizer'))
-    await M.editReviewPurchase(null, { purchaseId: p.id, discountedUnitPrice: null }, ctxFor('organizer'))
+    await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: p.id, qty: 4 }, ctxFor('organizer'))
+    await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: p.id, discountedUnitPrice: null }, ctxFor('organizer'))
     let row = await purchaseRow(p.id)
     expect(row.discounted_unit_price).toBeNull()
     expect(row.over_tolerance).toBe(true) // 42.50 against a 41 ceiling
     // the price that counted when the review began was 40
     expect(Number(row.review_original_price)).toBe(40)
     // back to the start: quantity 5 and the same discount
-    await M.editReviewPurchase(null, { purchaseId: p.id, qty: 5, discountedUnitPrice: 40 }, ctxFor('organizer'))
+    await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: p.id, qty: 5, discountedUnitPrice: 40 }, ctxFor('organizer'))
     row = await purchaseRow(p.id)
     expect(Number(row.discounted_unit_price)).toBe(40)
     expect(row.review_original_price).toBeNull()
@@ -408,7 +408,7 @@ describe('changing a purchase in the review', () => {
     const p = await record(lines[0]!, { price: 42.5, discounted: 40 })
     await record(lines[1]!, { price: 40, vendorId: vendorB })
     await toLegacyReview(reqId, lines)
-    await M.editReviewPurchase(null, { purchaseId: p.id, actualUnitPrice: 43 }, ctxFor('organizer'))
+    await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: p.id, actualUnitPrice: 43 }, ctxFor('organizer'))
     const row = await purchaseRow(p.id)
     expect(Number(row.actual_unit_price)).toBe(43)
     expect(Number(row.discounted_unit_price)).toBe(40)
@@ -423,10 +423,10 @@ describe('changing a purchase in the review', () => {
     await record(lines[1]!, { price: 40, vendorId: vendorB })
     await toLegacyReview(reqId, lines)
     await expect(
-      M.editReviewPurchase(null, { purchaseId: p.id, discountedUnitPrice: 50 }, ctxFor('organizer')),
+      M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: p.id, discountedUnitPrice: 50 }, ctxFor('organizer')),
     ).rejects.toThrow(/cannot be higher than the price the vendor quoted/)
     await expect(
-      M.editReviewPurchase(null, { purchaseId: p.id, actualUnitPrice: 39 }, ctxFor('organizer')),
+      M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: p.id, actualUnitPrice: 39 }, ctxFor('organizer')),
     ).rejects.toThrow(/cannot be higher than the price the vendor quoted/)
     const row = await purchaseRow(p.id)
     expect(Number(row.actual_unit_price)).toBe(42.5)
@@ -439,9 +439,9 @@ describe('changing a purchase in the review', () => {
     await record(lines[1]!, { price: 40, vendorId: vendorB })
     await toLegacyReview(reqId, lines)
     await expect(
-      M.editReviewPurchase(null, { purchaseId: p.id, discountedUnitPrice: 40 }, ctxFor('organizer')),
+      M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: p.id, discountedUnitPrice: 40 }, ctxFor('organizer')),
     ).rejects.toThrow(/nothing to change/)
-    await expect(M.editReviewPurchase(null, { purchaseId: p.id }, ctxFor('organizer'))).rejects.toThrow(
+    await expect(M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: p.id }, ctxFor('organizer'))).rejects.toThrow(
       /price after discount/,
     )
   })
@@ -451,7 +451,7 @@ describe('changing a purchase in the review', () => {
     const p = await record(lines[0]!, { price: 42.5, discounted: 40 })
     await record(lines[1]!, { price: 40, vendorId: vendorB })
     await toLegacyReview(reqId, lines)
-    const mutation = `mutation($id: ID!, $d: Float) { editReviewPurchase(purchaseId: $id, discountedUnitPrice: $d) { id actual_unit_price discounted_unit_price } }`
+    const mutation = `mutation($id: ID!, $d: Float) { editReviewPurchase(purchaseId: $id, discountedUnitPrice: $d, reason: "probe") { id actual_unit_price discounted_unit_price } }`
     const res = await server.executeOperation(
       { query: mutation, variables: { id: p.id, d: null } },
       { contextValue: ctxFor('organizer') },
@@ -473,7 +473,7 @@ describe('an item added in the review', () => {
     await M.addReviewLine(
       null,
       {
-        input: {
+        input: { reason: 'Test reason',
           requisitionId: reqId,
           description: 'Forgotten bolts',
           qty: 4,
@@ -524,7 +524,7 @@ describe('an item added in the review', () => {
       M.addReviewLine(
         null,
         {
-          input: {
+          input: { reason: 'Test reason',
             requisitionId: reqId,
             description: 'Forgotten bolts',
             qty: 4,

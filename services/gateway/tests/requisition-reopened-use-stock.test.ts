@@ -216,8 +216,8 @@ async function reachFinanceReview(opts: { partStock?: boolean; twoPurchases?: bo
     await setStock(50, 0)
     // Finish Buying now forks straight to Sourcing, so the review after buying is rebuilt the way the leftover reviews are (playbook #144)
     await toLegacyReview(created.id, lines)
-    await M.editReviewPurchase(null, { purchaseId: purchases[0], qty: 3 }, ctxFor('organizer'))
-    await M.takeReviewLineFromStock(null, { requisitionId: created.id, lineId: lines[0], sourceLocationId: locationId, qty: 2 }, ctxFor('organizer'))
+    await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: purchases[0], qty: 3 }, ctxFor('organizer'))
+    await M.takeReviewLineFromStock(null, { reason: 'Test reason', requisitionId: created.id, lineId: lines[0], sourceLocationId: locationId, qty: 2 }, ctxFor('organizer'))
     await M.submitReviewForApproval(null, { requisitionId: created.id }, ctxFor('organizer'))
     await M.approveReviewStock(null, { requisitionId: created.id }, ctxFor('admin'))
     await M.approveReview(null, { requisitionId: created.id }, ctxFor('admin'))
@@ -278,7 +278,7 @@ async function reopened(): Promise<Fixture> {
 }
 
 const replace = (f: Fixture, lineId: string, qty?: number, who: Who = 'organizer') =>
-  M.replaceReviewPurchasesWithStock(null, { requisitionId: f.reqId, lineId, sourceLocationId: locationId, ...(qty === undefined ? {} : { qty }) }, ctxFor(who))
+  M.replaceReviewPurchasesWithStock(null, { reason: 'Test reason', requisitionId: f.reqId, lineId, sourceLocationId: locationId, ...(qty === undefined ? {} : { qty }) }, ctxFor(who))
 const undo = (f: Fixture, lineId: string, who: Who = 'organizer') => M.undoReviewStockInstead(null, { requisitionId: f.reqId, lineId }, ctxFor(who))
 const submit = (f: Fixture) => M.submitReviewForApproval(null, { requisitionId: f.reqId }, ctxFor('organizer'))
 const approve = async (f: Fixture) => {
@@ -529,7 +529,7 @@ describe('what it refuses, with nothing changed', () => {
   it('stock is still not offered for the other stock actions', async () => {
     const f = await reopened()
     await expect(
-      M.takeReviewLineFromStock(null, { requisitionId: f.reqId, lineId: f.lines[0], sourceLocationId: locationId, qty: 1 }, ctxFor('organizer')),
+      M.takeReviewLineFromStock(null, { reason: 'Test reason', requisitionId: f.reqId, lineId: f.lines[0], sourceLocationId: locationId, qty: 1 }, ctxFor('organizer')),
     ).rejects.toThrow(/is not available while the review is reopened/)
   })
 

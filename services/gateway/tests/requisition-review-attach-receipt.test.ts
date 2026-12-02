@@ -351,7 +351,7 @@ describe('only in Organizer Review', () => {
     // a change makes the PO Admin's approval necessary, and the submit is blocked until the photo is there: put it back through the
     // review's own way first, then change a price and submit; the requisition is then waiting for approval
     await attach(b.purchases[0]!, await makeFile())
-    await M.editReviewPurchase(null, { purchaseId: b.purchases[1], actualUnitPrice: 41 }, ctxFor('organizer'))
+    await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: b.purchases[1], actualUnitPrice: 41 }, ctxFor('organizer'))
     await M.submitReviewForApproval(null, { requisitionId: b.reqId }, ctxFor('organizer'))
     expect(await statusOf(b.reqId)).toBe('review_approval')
     await losePhoto(b.purchases[1]!)
@@ -597,9 +597,9 @@ describe('a review reopened for a purchase order Finance sent back', () => {
 describe('replacing the receipt of a purchase that has one', () => {
   const Q = resolvers.Query as unknown as Mut
   const replace = (purchaseId: string, fileId: string, who: Who = 'organizer') =>
-    M.replaceReviewPurchaseReceipt(null, { purchaseId, fileId }, ctxFor(who))
+    M.replaceReviewPurchaseReceipt(null, { reason: 'Test reason', purchaseId, fileId }, ctxFor(who))
   const replaceReuse = (purchaseId: string, attachmentId: string, who: Who = 'organizer') =>
-    M.replaceReviewPurchaseReceipt(null, { purchaseId, reuseAttachmentId: attachmentId }, ctxFor(who))
+    M.replaceReviewPurchaseReceipt(null, { reason: 'Test reason', purchaseId, reuseAttachmentId: attachmentId }, ctxFor(who))
   const attachmentsOf = async (purchaseId: string) =>
     (
       await pool.query<{ id: string; file_id: string; name: string }>(
@@ -648,10 +648,54 @@ describe('replacing the receipt of a purchase that has one', () => {
     expect(m.by).toBe(userIds.organizer)
     expect(m.was).toBe('receipt.jpg')
     expect(await noteOf(b.reqId, 'review_receipt_replaced')).toBe(
-      'Replaced the receipt of Item 1: receipt.jpg → new-bill.jpg',
+      'Replaced the receipt of Item 1: receipt.jpg → new-bill.jpg. Reason: Test reason',
     )
     // the other purchase is untouched
     expect(await marks(b.purchases[1]!)).toEqual({ at: null, by: null, was: null })
+  })
+
+  // Why the receipt is changed (migration 341, playbook #147): a replacement is a change the approver reads about, attaching a missing
+  // receipt is not one.
+  const receiptReasons = async (reqId: string) =>
+    (
+      await pool.query<{ kind: string; target_id: string; reason: string }>(
+        `SELECT kind, target_id, reason FROM requisition_review_change_reasons WHERE requisition_id=$1 ORDER BY created_at, id`,
+        [reqId],
+      )
+    ).rows
+
+  it.each([
+    ['no reason', {}],
+    ['an empty reason', { reason: '' }],
+    ['a blank reason', { reason: '   ' }],
+  ])('refuses a replacement with %s: the old photo stays, nothing is marked', async (_name, extra) => {
+    const b = await reachReview()
+    const before = await attachmentsOf(b.purchases[0]!)
+    const file = await makeFile({ name: 'unexplained.jpg' })
+    await expect(
+      M.replaceReviewPurchaseReceipt(null, { purchaseId: b.purchases[0], fileId: file, ...extra }, ctxFor('organizer')),
+    ).rejects.toThrow(/Write the reason for this change/)
+    expect((await attachmentsOf(b.purchases[0]!)).map((a) => a.id)).toEqual(before.map((a) => a.id))
+    expect(await fileStatus(file)).toBe('uploaded')
+    expect(await marks(b.purchases[0]!)).toEqual({ at: null, by: null, was: null })
+    expect(await receiptReasons(b.reqId)).toEqual([])
+  })
+
+  it('keeps the reason of a replacement with the purchase, trimmed, for the approver', async () => {
+    const b = await reachReview()
+    const file = await makeFile({ name: 'clearer.jpg' })
+    await M.replaceReviewPurchaseReceipt(null, { purchaseId: b.purchases[0], fileId: file, reason: '  The first photo was unreadable  ' }, ctxFor('organizer'))
+    const rows = await receiptReasons(b.reqId)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ kind: 'receipt', target_id: b.purchases[0], reason: 'The first photo was unreadable' })
+  })
+
+  it('attaching a receipt to a purchase that has none needs no reason and leaves none', async () => {
+    const b = await reachReview()
+    await losePhoto(b.purchases[0]!)
+    const file = await makeFile({ name: 'missing-one.jpg' })
+    await M.attachReviewPurchaseReceipt(null, { purchaseId: b.purchases[0], fileId: file }, ctxFor('organizer'))
+    expect(await receiptReasons(b.reqId)).toEqual([])
   })
 
   it('can take a photo the requisition already has, and says which purchase it came from', async () => {
@@ -666,7 +710,7 @@ describe('replacing the receipt of a purchase that has one', () => {
     expect(await attachmentsOf(b.purchases[0]!)).toHaveLength(1)
     expect(await fileStatus(old.file_id)).toBe('uploaded')
     expect(await noteOf(b.reqId, 'review_receipt_replaced')).toBe(
-      'Replaced the receipt of Item 2: receipt.jpg → receipt.jpg (the photo of #1 Item 1)',
+      'Replaced the receipt of Item 2: receipt.jpg → receipt.jpg (the photo of #1 Item 1). Reason: Test reason',
     )
   })
 
@@ -776,13 +820,13 @@ describe('replacing the receipt of a purchase that has one', () => {
     it('exactly one of a new file and a photo to reuse', async () => {
       const b = await reachReview()
       const source = (await attachmentsOf(b.purchases[1]!))[0]!
-      await expect(M.replaceReviewPurchaseReceipt(null, { purchaseId: b.purchases[0] }, ctxFor('organizer'))).rejects.toThrow(
+      await expect(M.replaceReviewPurchaseReceipt(null, { reason: 'Test reason', purchaseId: b.purchases[0] }, ctxFor('organizer'))).rejects.toThrow(
         /either a new receipt file or a photo/,
       )
       await expect(
         M.replaceReviewPurchaseReceipt(
           null,
-          { purchaseId: b.purchases[0], fileId: await makeFile(), reuseAttachmentId: source.id },
+          { reason: 'Test reason', purchaseId: b.purchases[0], fileId: await makeFile(), reuseAttachmentId: source.id },
           ctxFor('organizer'),
         ),
       ).rejects.toThrow(/either a new receipt file or a photo/)
@@ -802,7 +846,7 @@ describe('replacing the receipt of a purchase that has one', () => {
       const b = await reachReview()
       const file = await makeFile()
       await expect(
-        M.replaceReviewPurchaseReceipt(null, { purchaseId: b.purchases[0], fileId: file }, foreign()),
+        M.replaceReviewPurchaseReceipt(null, { reason: 'Test reason', purchaseId: b.purchases[0], fileId: file }, foreign()),
       ).rejects.toThrow(/Purchase entry not found/)
       await unchanged(b, file)
     })

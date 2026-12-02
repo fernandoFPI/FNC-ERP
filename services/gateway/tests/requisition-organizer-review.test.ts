@@ -195,7 +195,7 @@ const approveR = (reqId: string, who: Who = 'poadmin') => M.approveReview(null, 
 const rejectR = (reqId: string, reason: string, who: Who = 'poadmin') =>
   M.rejectReview(null, { requisitionId: reqId, reason }, ctxFor(who))
 const edit = (purchaseId: string, qty?: number, price?: number, who: Who = 'organizer') =>
-  M.editReviewPurchase(null, { purchaseId, qty, actualUnitPrice: price }, ctxFor(who))
+  M.editReviewPurchase(null, { reason: 'Test reason', purchaseId, qty, actualUnitPrice: price }, ctxFor(who))
 const sendBack = (reqId: string, reason: string, purchaseIds?: string[], who: Who = 'organizer') =>
   M.sendBackToBuying(null, { requisitionId: reqId, reason, purchaseIds }, ctxFor(who))
 
@@ -445,7 +445,7 @@ describe('changing a purchase', () => {
       `SELECT notes FROM requisition_approval_log WHERE requisition_id=$1 AND action='review_purchase_edited'`,
       [b.reqId],
     )
-    expect(log.rows[0]!.notes).toBe('Item 1: price 12.5 → 12.9 USD')
+    expect(log.rows[0]!.notes).toBe('Item 1: price 12.5 → 12.9 USD. Reason: Test reason')
   })
 
   it('a second edit keeps the first "was"; editing back to the original clears it, so the review needs nobody again', async () => {
@@ -499,14 +499,14 @@ describe('changing a purchase', () => {
     await expect(edit(b.purchases[0]!, 0)).rejects.toThrow(/greater than 0/)
     await expect(edit(b.purchases[0]!, undefined, -1)).rejects.toThrow(/greater than 0/)
     await expect(edit(b.purchases[0]!, 10, 12.5)).rejects.toThrow(/nothing to change/)
-    await expect(M.editReviewPurchase(null, { purchaseId: b.purchases[0] }, asAdmin('organizer'))).rejects.toThrow(/new quantity, a new price, a price after discount or a new currency/)
+    await expect(M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: b.purchases[0] }, asAdmin('organizer'))).rejects.toThrow(/new quantity, a new price, a price after discount or a new currency/)
   })
 
   it('only the organizer or an admin may change it, and only in the review', async () => {
     const b = await reachReview()
     await expect(edit(b.purchases[0]!, 9, undefined, 'stranger')).rejects.toThrow(/organizer, or an admin/)
     await expect(edit(b.purchases[0]!, 9, undefined, 'buyer')).rejects.toThrow(/organizer, or an admin/)
-    await expect(M.editReviewPurchase(null, { purchaseId: b.purchases[0], qty: 9 }, foreign())).rejects.toThrow('Purchase entry not found')
+    await expect(M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: b.purchases[0], qty: 9 }, foreign())).rejects.toThrow('Purchase entry not found')
     await edit(b.purchases[0]!, undefined, 12.6, 'admin2')
     await submit(b.reqId)
     await expect(edit(b.purchases[0]!, undefined, 12.7)).rejects.toThrow(/only while the requisition is in Organizer Review/)
@@ -855,7 +855,7 @@ describe('what the page reads', () => {
     const res = await server.executeOperation(
       {
         query: `mutation($id: ID!, $p: ID!) {
-          editReviewPurchase(purchaseId: $p, qty: 9) { id qty }
+          editReviewPurchase(purchaseId: $p, qty: 9, reason: "probe") { id qty }
           confirmReviewProbe: sendBackToBuying(requisitionId: $id, reason: "probe", purchaseIds: []) { id status }
         }`,
         variables: { id: b.reqId, p: b.purchases[0] },
@@ -1074,7 +1074,7 @@ describe('cancelling', () => {
 // over or under what was ordered, the PO Admin approves it, and the purchase orders and the requisition's lines follow what
 // was really bought.
 const editCurrency = (purchaseId: string, currencyCode: string, price?: number, who: Who = 'organizer') =>
-  M.editReviewPurchase(null, { purchaseId, currencyCode, actualUnitPrice: price }, ctxFor(who))
+  M.editReviewPurchase(null, { reason: 'Test reason', purchaseId, currencyCode, actualUnitPrice: price }, ctxFor(who))
 
 async function childLines(reqId: string) {
   return (

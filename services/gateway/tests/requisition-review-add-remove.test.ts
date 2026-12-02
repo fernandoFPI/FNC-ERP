@@ -193,6 +193,7 @@ const addInput = (reqId: string, over: Record<string, unknown> = {}) => ({
   vendorId: vendorA,
   actualUnitPrice: 7.25,
   currencyCode: 'USD',
+  reason: 'Test reason',
   receiptFileId: undefined as unknown as string,
   ...over,
 })
@@ -232,6 +233,7 @@ async function reviewOf(reqId: string, who: Who = 'organizer') {
         review { needs_approval approval_reason added_count removed_count edited_count organizer_bought_count
                  removed_lines { id line_number description qty_ordered uom currency_code unit_price reason removed_by_name removed_at
                                  purchases { vendor qty price currency had_receipt bought_by } }
+                 change_reasons { id kind target_id reason by_name at }
                  totals { currency_code was now purchases } }
         lines { id description review_added_at purchases { id } }
       } }`,
@@ -251,6 +253,7 @@ async function reviewOf(reqId: string, who: Who = 'organizer') {
           approval_reason: string | null
           added_count: number
           removed_count: number
+          change_reasons: { id: string; kind: string; target_id: string; reason: string; by_name: string | null; at: string | null }[] | null
           removed_lines: {
             id: string
             description: string
@@ -485,7 +488,7 @@ describe('adding an item that was bought and forgotten', () => {
     const b = await reachReview()
     await pool.query(`UPDATE requisition_approved_totals SET subtotal = 999 WHERE requisition_id=$1`, [b.reqId])
     // an edit is a change, but not an added or removed line: the snapshot is left as it was
-    await M.editReviewPurchase(null, { purchaseId: b.purchases[0], actualUnitPrice: 12.9 }, ctxFor('organizer'))
+    await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: b.purchases[0], actualUnitPrice: 12.9 }, ctxFor('organizer'))
     await submit(b.reqId)
     await approveR(b.reqId)
     expect(Number((await approvedTotals(b.reqId))[0]!.subtotal)).toBe(999)
@@ -921,6 +924,7 @@ describe('the real schema', () => {
             actualUnitPrice: 3,
             currencyCode: 'USD',
             receiptFileId: receipt,
+            reason: 'Via GraphQL',
           },
           id: b.reqId,
           line: b.lines[1],
@@ -988,9 +992,9 @@ describe('taking part of a line from stock in the review', () => {
       }>(`SELECT qty_from_stock, review_stock_qty, source_location_id, qty_ordered, in_stock, total_price FROM po_lines WHERE id=$1`, [lineId])
     ).rows[0]!
   const editQty = (purchaseId: string, qty: number, who: Who = 'organizer') =>
-    M.editReviewPurchase(null, { purchaseId, qty }, ctxFor(who))
+    M.editReviewPurchase(null, { reason: 'Test reason', purchaseId, qty }, ctxFor(who))
   const take = (reqId: string, lineId: string, qty: number, location = locationId, who: Who = 'organizer') =>
-    M.takeReviewLineFromStock(null, { requisitionId: reqId, lineId, sourceLocationId: location, qty }, ctxFor(who))
+    M.takeReviewLineFromStock(null, { reason: 'Test reason', requisitionId: reqId, lineId, sourceLocationId: location, qty }, ctxFor(who))
   const putBack = (reqId: string, lineId: string, who: Who = 'organizer') =>
     M.putBackReviewStock(null, { requisitionId: reqId, lineId }, ctxFor(who))
   const storeOutLines = async (reqId: string) =>
@@ -1012,6 +1016,30 @@ describe('taking part of a line from stock in the review', () => {
     await setStock(50, 0)
     return b
   }
+
+  // Why the stock is taken (migration 341, playbook #147): required, and the approver reads it.
+  it('refuses to take stock without a reason, and reserves and marks nothing', async () => {
+    const b = await reviewWithShortfall()
+    for (const reason of [undefined, '', '   ']) {
+      await expect(
+        M.takeReviewLineFromStock(null, { requisitionId: b.reqId, lineId: b.lines[0]!, sourceLocationId: locationId, qty: 4, ...(reason === undefined ? {} : { reason }) }, ctxFor('organizer')),
+      ).rejects.toThrow(/Write the reason for this change/)
+    }
+    expect((await lineRow(b.lines[0]!)).review_stock_qty).toBeNull()
+    expect(await reservedAt()).toBe(0)
+    // (the set-up lowered the purchase with a reason of its own: only a stock reason would be a failure here)
+    expect((await reviewOf(b.reqId)).review!.change_reasons!.filter((r) => r.kind === 'stock')).toEqual([])
+  })
+
+  it('keeps the reason of taking stock on the line, for the approver', async () => {
+    const b = await reviewWithShortfall()
+    await M.takeReviewLineFromStock(null, { requisitionId: b.reqId, lineId: b.lines[0]!, sourceLocationId: locationId, qty: 4, reason: '  The shelf has it  ' }, ctxFor('organizer'))
+    const seen = (await reviewOf(b.reqId, 'poadmin')).review!.change_reasons!.filter((r) => r.kind === 'stock')
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toMatchObject({ kind: 'stock', target_id: b.lines[0], reason: 'The shelf has it' })
+    expect(seen[0]!.by_name).toBeTruthy()
+    expect((await logNotesOf(b.reqId, 'review_taken_from_stock'))[0]).toMatch(/taken from stock instead of buying it\. Reason: The shelf has it$/)
+  })
 
   // The store keeper's sign-off on items taken from stock (migration 335, playbook #123): the store keeper first, then the
   // administrator. The store keeper cannot send the review back; the administrator has the final say.
@@ -1316,7 +1344,7 @@ describe('taking part of a line from stock in the review', () => {
     const b = await reviewWithShortfall()
     await expect(take(b.reqId, b.lines[0]!, 1, locationId, 'stranger')).rejects.toThrow(/organizer, or an admin/)
     await expect(take(b.reqId, b.lines[0]!, 1, locationId, 'buyer')).rejects.toThrow(/organizer, or an admin/)
-    await expect(M.takeReviewLineFromStock(null, { requisitionId: b.reqId, lineId: b.lines[0], sourceLocationId: locationId, qty: 1 }, foreign())).rejects.toThrow()
+    await expect(M.takeReviewLineFromStock(null, { reason: 'Test reason', requisitionId: b.reqId, lineId: b.lines[0], sourceLocationId: locationId, qty: 1 }, foreign())).rejects.toThrow()
     await sendBack(b.reqId, 'Check again')
     await expect(take(b.reqId, b.lines[0]!, 1)).rejects.toThrow(/Organizer Review/)
     expect(await reservedAt()).toBe(0)
@@ -1401,7 +1429,7 @@ describe('taking part of a line from stock in the review', () => {
   // "Use stock instead" (migration 333, playbook #118): a line that should come from stock rather than from what was bought.
   describe('use stock instead of the purchases', () => {
     const replace = (reqId: string, lineId: string, location = locationId, who: Who = 'organizer') =>
-      M.replaceReviewPurchasesWithStock(null, { requisitionId: reqId, lineId, sourceLocationId: location }, ctxFor(who))
+      M.replaceReviewPurchasesWithStock(null, { reason: 'Test reason', requisitionId: reqId, lineId, sourceLocationId: location }, ctxFor(who))
     const purchaseCount = async (lineId: string) =>
       Number((await pool.query<{ c: string }>(`SELECT COUNT(*) AS c FROM po_line_purchases WHERE po_line_id=$1`, [lineId])).rows[0]!.c)
     const replacedOf = async (lineId: string) =>
@@ -1415,6 +1443,19 @@ describe('taking part of a line from stock in the review', () => {
       await setStock(50, 0)
       return b
     }
+
+    it('needs a reason, keeps it for the approver, and refuses without one leaving the purchases alone', async () => {
+      const b = await reviewBought()
+      await expect(
+        M.replaceReviewPurchasesWithStock(null, { requisitionId: b.reqId, lineId: b.lines[0]!, sourceLocationId: locationId }, ctxFor('organizer')),
+      ).rejects.toThrow(/Write the reason for this change/)
+      expect(await purchaseCount(b.lines[0]!)).toBe(1)
+      expect(await reservedAt()).toBe(0)
+      await M.replaceReviewPurchasesWithStock(null, { requisitionId: b.reqId, lineId: b.lines[0]!, sourceLocationId: locationId, reason: 'Wrong item was bought' }, ctxFor('organizer'))
+      const seen = (await reviewOf(b.reqId, 'poadmin')).review!.change_reasons!
+      expect(seen).toHaveLength(1)
+      expect(seen[0]).toMatchObject({ kind: 'stock', target_id: b.lines[0], reason: 'Wrong item was bought' })
+    })
 
     it('removes the purchase and its receipt, reserves the whole quantity, and keeps what was bought for the approver', async () => {
       const b = await reviewBought()
@@ -1461,7 +1502,7 @@ describe('taking part of a line from stock in the review', () => {
 
     it('an edited purchase is kept as it was when the review began, not as he changed it', async () => {
       const b = await reviewBought()
-      await M.editReviewPurchase(null, { purchaseId: b.purchases[0], qty: 8, actualUnitPrice: 13, currencyCode: 'EUR' }, ctxFor('organizer'))
+      await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: b.purchases[0], qty: 8, actualUnitPrice: 13, currencyCode: 'EUR' }, ctxFor('organizer'))
       await replace(b.reqId, b.lines[0]!)
       const kept = await replacedOf(b.lines[0]!)
       expect(Number(kept![0]!.qty)).toBe(10)
@@ -1591,7 +1632,7 @@ describe('taking part of a line from stock in the review', () => {
   // Playbook #120 (migration 334): "Use stock instead" for only PART of a line, and Undo.
   describe('part of a line from stock, and undo', () => {
     const replacePart = (reqId: string, lineId: string, qty: number | null, location = locationId, who: Who = 'organizer') =>
-      M.replaceReviewPurchasesWithStock(null, { requisitionId: reqId, lineId, sourceLocationId: location, qty }, ctxFor(who))
+      M.replaceReviewPurchasesWithStock(null, { reason: 'Test reason', requisitionId: reqId, lineId, sourceLocationId: location, qty }, ctxFor(who))
     const undo = (reqId: string, lineId: string, who: Who = 'organizer') =>
       M.undoReviewStockInstead(null, { requisitionId: reqId, lineId }, ctxFor(who))
     const purchasesOf = async (lineId: string) =>
@@ -1896,3 +1937,122 @@ describe('taking part of a line from stock in the review', () => {
     })
   })
 })
+
+// Why each change was made (migration 341, playbook #147): every change the organizer makes in the review needs a reason, and the
+// approver reads it next to the change.
+describe('why each change was made', () => {
+  const reasonRows = async (reqId: string) =>
+    (
+      await pool.query<{ kind: string; target_id: string; reason: string; closed_at: string | null }>(
+        `SELECT kind, target_id, reason, closed_at FROM requisition_review_change_reasons WHERE requisition_id=$1 ORDER BY created_at, id`,
+        [reqId],
+      )
+    ).rows
+  const edit = (purchaseId: string, extra: Record<string, unknown>, who: Who = 'organizer') =>
+    M.editReviewPurchase(null, { purchaseId, ...extra }, ctxFor(who))
+  const qtyOf = async (purchaseId: string) =>
+    Number((await pool.query<{ qty: string }>(`SELECT qty FROM po_line_purchases WHERE id=$1`, [purchaseId])).rows[0]!.qty)
+
+  it.each([
+    ['no reason', {}],
+    ['an empty reason', { reason: '' }],
+    ['a blank reason', { reason: '    ' }],
+  ])('refuses a purchase change with %s and changes nothing', async (_name, extra) => {
+    const b = await reachReview()
+    await expect(edit(b.purchases[0]!, { qty: 7, ...extra })).rejects.toThrow(/Write the reason for this change/)
+    expect(await qtyOf(b.purchases[0]!)).toBe(10)
+    expect(await reasonRows(b.reqId)).toEqual([])
+    expect(await logActionsOf(b.reqId)).not.toContain('review_purchase_edited')
+  })
+
+  it('refuses a reason longer than 500 characters, and accepts exactly 500', async () => {
+    const b = await reachReview()
+    await expect(edit(b.purchases[0]!, { qty: 7, reason: 'x'.repeat(501) })).rejects.toThrow(/too long/)
+    expect(await qtyOf(b.purchases[0]!)).toBe(10)
+    await edit(b.purchases[0]!, { qty: 7, reason: 'x'.repeat(500) })
+    expect(await qtyOf(b.purchases[0]!)).toBe(7)
+  })
+
+  it('keeps the reason with the purchase, trimmed, with who wrote it, in the log, and the approver reads it', async () => {
+    const b = await reachReview()
+    await edit(b.purchases[0]!, { actualUnitPrice: 11, reason: '  The vendor corrected the bill  ' })
+    const rows = await reasonRows(b.reqId)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ kind: 'purchase_edit', target_id: b.purchases[0], reason: 'The vendor corrected the bill', closed_at: null })
+    expect((await logNotesOf(b.reqId, 'review_purchase_edited'))[0]).toMatch(/Reason: The vendor corrected the bill$/)
+    await submit(b.reqId)
+    const seen = (await reviewOf(b.reqId, 'poadmin')).review!.change_reasons!
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toMatchObject({ kind: 'purchase_edit', target_id: b.purchases[0], reason: 'The vendor corrected the bill' })
+    expect(seen[0]!.by_name).toBeTruthy()
+  })
+
+  it('keeps one reason per change: two edits of one purchase give two, oldest first', async () => {
+    const b = await reachReview()
+    await edit(b.purchases[0]!, { qty: 8, reason: 'First reason' })
+    await edit(b.purchases[0]!, { qty: 9, reason: 'Second reason' })
+    expect((await reasonRows(b.reqId)).map((r) => r.reason)).toEqual(['First reason', 'Second reason'])
+    expect((await reviewOf(b.reqId)).review!.change_reasons!.map((r) => r.reason)).toEqual(['First reason', 'Second reason'])
+  })
+
+  it('a refused change (nothing to change) leaves no reason behind', async () => {
+    const b = await reachReview()
+    await expect(edit(b.purchases[0]!, { qty: 10, reason: 'No change at all' })).rejects.toThrow(/nothing to change/)
+    expect(await reasonRows(b.reqId)).toEqual([])
+  })
+
+  it('an added item needs a reason, and keeps it with the new line', async () => {
+    const b = await reachReview()
+    const before = (await lineIds(b.reqId)).length
+    await expect(add(b.reqId, 'organizer', { reason: undefined })).rejects.toThrow(/Write the reason for this change/)
+    await expect(add(b.reqId, 'organizer', { reason: '  ' })).rejects.toThrow(/Write the reason for this change/)
+    expect((await lineIds(b.reqId)).length).toBe(before)
+    expect(await reasonRows(b.reqId)).toEqual([])
+    await add(b.reqId, 'organizer', { reason: 'It was bought and forgotten' })
+    const lines = await lineIds(b.reqId)
+    expect(lines.length).toBe(before + 1)
+    const rows = await reasonRows(b.reqId)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ kind: 'line_added', reason: 'It was bought and forgotten' })
+    expect(lines).toContain(rows[0]!.target_id)
+    expect((await logNotesOf(b.reqId, 'review_line_added'))[0]).toMatch(/Reason: It was bought and forgotten$/)
+  })
+
+  it('removing an item keeps its own reason and adds no change reason', async () => {
+    const b = await reachReview()
+    await remove(b.reqId, b.lines[1]!, 'Not needed any more')
+    expect((await removedRows(b.reqId)).map((r) => r.reason)).toEqual(['Not needed any more'])
+    expect(await reasonRows(b.reqId)).toEqual([])
+  })
+
+  it('the reasons survive a rejection, and stop counting once the purchase orders exist', async () => {
+    const b = await reachReview()
+    await edit(b.purchases[0]!, { qty: 8, reason: 'Needs approval' })
+    await submit(b.reqId)
+    await rejectR(b.reqId, 'Please check the quantity')
+    expect((await reasonRows(b.reqId)).map((r) => r.closed_at)).toEqual([null])
+    expect((await reviewOf(b.reqId)).review!.change_reasons).toHaveLength(1)
+    await submit(b.reqId)
+    await approveR(b.reqId)
+    const rows = await reasonRows(b.reqId)
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.closed_at).not.toBeNull()
+  })
+
+  it("does not show another requisition's reasons", async () => {
+    const a = await reachReview()
+    const c = await reachReview()
+    await edit(a.purchases[0]!, { qty: 8, reason: 'Only on the first' })
+    expect((await reviewOf(c.reqId)).review!.change_reasons).toEqual([])
+    expect((await reviewOf(a.reqId)).review!.change_reasons).toHaveLength(1)
+  })
+})
+
+async function logNotesOf(reqId: string, action: string): Promise<string[]> {
+  const r = await pool.query<{ notes: string }>(
+    `SELECT notes FROM requisition_approval_log WHERE requisition_id=$1 AND action=$2 ORDER BY created_at, id`,
+    [reqId, action],
+  )
+  return r.rows.map((x) => x.notes)
+}
+const logActionsOf = (reqId: string) => logActions(reqId)

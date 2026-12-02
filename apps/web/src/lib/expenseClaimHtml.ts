@@ -26,6 +26,8 @@ export interface ExpenseClaimPrintData {
   paidByName?: string | null
   requestedByName?: string | null
   companyName?: string | null
+  // The claim's city (a company branch, migration 340); printed under the employee only when one was chosen.
+  cityName?: string | null
   lines: ExpenseClaimPrintLine[]
 }
 
@@ -110,6 +112,7 @@ export function buildExpenseClaimHTML(ec: ExpenseClaimPrintData): string {
           ? `<div style="font-size:12px;color:#888;margin-top:4px">Requested by: ${esc(ec.requestedByName)}</div>`
           : ''
       }
+      ${ec.cityName ? `<div style="font-size:12px;color:#888;margin-top:4px">City: ${esc(ec.cityName)}</div>` : ''}
     </div>
     <div style="text-align:right">
       <table style="width:100%;border-collapse:collapse">

@@ -254,7 +254,7 @@
     # record any purchase himself; otherwise submitReviewForApproval asks a PO Admin, who approveReview's (creating the
     # purchase orders) or rejectReview's (back to the organizer, with a reason). sendBackToBuying returns the requisition
     # to the buyers, optionally removing purchases so they are recorded again.
-    editReviewPurchase(purchaseId: ID!, qty: Float, actualUnitPrice: Float, discountedUnitPrice: Float, currencyCode: String): POLinePurchase!
+    editReviewPurchase(purchaseId: ID!, qty: Float, actualUnitPrice: Float, discountedUnitPrice: Float, currencyCode: String, reason: String): POLinePurchase!
     confirmReview(requisitionId: ID!): Requisition!
     submitReviewForApproval(requisitionId: ID!, notes: String): Requisition!
     approveReview(requisitionId: ID!): Requisition!
@@ -278,17 +278,17 @@
     attachReviewPurchaseReceipt(purchaseId: ID!, fileId: ID, reuseAttachmentId: ID): Requisition!
     # The receipt of a purchase that already has one is replaced (migration 338): the organizer or an admin, in organizer_review only,
     # with the same arguments as attachReviewPurchaseReceipt. The old photo leaves this purchase only; the change needs a PO Admin's approval.
-    replaceReviewPurchaseReceipt(purchaseId: ID!, fileId: ID, reuseAttachmentId: ID): Requisition!
+    replaceReviewPurchaseReceipt(purchaseId: ID!, fileId: ID, reuseAttachmentId: ID, reason: String): Requisition!
     removeReviewLine(requisitionId: ID!, lineId: ID!, reason: String!): Requisition!
     # Migration 332: take the part of a line that was not bought from stock instead (it reserves the stock; the Store Out is
     # made when the purchase orders are), and put it back. A PO Admin approves it with the other changes.
-    takeReviewLineFromStock(requisitionId: ID!, lineId: ID!, sourceLocationId: ID!, qty: Float!): Requisition!
+    takeReviewLineFromStock(requisitionId: ID!, lineId: ID!, sourceLocationId: ID!, qty: Float!, reason: String): Requisition!
     putBackReviewStock(requisitionId: ID!, lineId: ID!): Requisition!
     # Migration 333: the line should come from stock instead of from what was bought: its purchases and receipts are removed (kept on
     # the line for the approver) and its whole remaining quantity is reserved from the shelf. A PO Admin approves it.
     # Migration 334: qty is optional. Left out it is the whole remaining quantity; less covers only that much from stock and takes it
     # off the purchases (newest first), so the rest stays bought.
-    replaceReviewPurchasesWithStock(requisitionId: ID!, lineId: ID!, sourceLocationId: ID!, qty: Float): Requisition!
+    replaceReviewPurchasesWithStock(requisitionId: ID!, lineId: ID!, sourceLocationId: ID!, qty: Float, reason: String): Requisition!
     # Reverses the last replaceReviewPurchasesWithStock on the line: the stock is put back and the purchases restored whole.
     undoReviewStockInstead(requisitionId: ID!, lineId: ID!): Requisition!
 
@@ -3131,6 +3131,9 @@
     discountedUnitPrice: Float
     currencyCode: String!
     receiptFileId: ID!
+    # Why the item is added. Required by the server (migration 341); nullable in the schema so an older browser tab gets the
+    # sentence "Write the reason for this change" instead of a validation error.
+    reason: String
   }
 
   type RequisitionReview {
@@ -3148,6 +3151,8 @@
     receipt_changed_count: Int!
     removed_count: Int!
     removed_lines: [RequisitionReviewRemovedLine!]!
+    # Why the organizer made each change of this review (migration 341), oldest first. Nullable so a failure cannot null the review.
+    change_reasons: [RequisitionReviewChangeReason!]
     # THE CALLER may edit, confirm, submit or send back (organizer_review), or approve / reject (review_approval)
     caller_can_edit: Boolean!
     caller_can_approve: Boolean!
@@ -3160,6 +3165,16 @@
     # Migration 337: the purchase orders Finance sent back, when this review was reopened for them. Only their purchases can be
     # changed in it; empty for an ordinary review. Nullable so a failure cannot null the whole review.
     reopened_pos: [RequisitionReviewReopenedPO!]
+  }
+
+  # kind is purchase_edit or receipt (target_id is the purchase) or line_added or stock (target_id is the line)
+  type RequisitionReviewChangeReason {
+    id: ID!
+    kind: String!
+    target_id: ID!
+    reason: String!
+    by_name: String
+    at: String
   }
 
   type RequisitionReviewReopenedPO {

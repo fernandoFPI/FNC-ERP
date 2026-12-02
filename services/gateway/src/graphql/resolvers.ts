@@ -70,11 +70,13 @@ import {
   nextReviewOriginals,
   settleLineQuantity,
   reviewApprovalReason,
+  reviewChangeReason,
   reviewNeedsApproval,
   reviewNeedsStoreKeeper,
   stockGateReason,
   stockReviewStatus,
   type ReviewCounts,
+  type ReviewReasonKind,
 } from '../lib/requisitionReview.js'
 import {
   planPurchaseReduction,
@@ -3624,6 +3626,10 @@ async function reapplyHeldPurchaseOrdersGW(
     `UPDATE requisition_review_removed_lines SET closed_at=NOW() WHERE requisition_id=$1 AND closed_at IS NULL`,
     [reqId],
   )
+  await client.query(
+    `UPDATE requisition_review_change_reasons SET closed_at=NOW() WHERE requisition_id=$1 AND closed_at IS NULL`,
+    [reqId],
+  )
 }
 
 // What the review has to account for (lib/requisitionReview.ts decides what it means). Passing the transaction's own client
@@ -4058,6 +4064,12 @@ async function forkChildPurchaseOrders(
             SET review_receipt_changed_at=NULL, review_receipt_changed_by=NULL, review_receipt_was=NULL
            FROM po_lines pl WHERE pl.id = plp.po_line_id AND pl.requisition_id=$1
             AND plp.review_receipt_changed_at IS NOT NULL`,
+        [reqId],
+      )
+    // ... and the reasons given for this review's changes stop counting with it
+    if (heldPOs.length === 0)
+      await client.query(
+        `UPDATE requisition_review_change_reasons SET closed_at=NOW() WHERE requisition_id=$1 AND closed_at IS NULL`,
         [reqId],
       )
     if (heldPOs.length > 0) {
@@ -13627,6 +13639,24 @@ export const resolvers = {
         ])
         // No log row is possible (a status set outside the workflow), so this may be undefined.
         const last = lastDecision.rows.at(0)
+        // Why the organizer made each change of this review (migration 341), oldest first, for the approver to read beside it
+        const changeReasons = await query<{
+          id: string
+          kind: string
+          target_id: string
+          reason: string
+          by_name: string | null
+          at: string
+        }>(
+          `SELECT cr.id, cr.kind, cr.target_id, cr.reason, cr.created_at AS at,
+                  COALESCE(NULLIF(TRIM(u.first_name || ' ' || u.last_name), ''), u.email) AS by_name
+             FROM requisition_review_change_reasons cr
+             JOIN requisitions rq ON rq.id = cr.requisition_id
+             LEFT JOIN users u ON u.id = cr.created_by
+            WHERE cr.requisition_id = $1 AND rq.company_id = $2 AND cr.closed_at IS NULL
+            ORDER BY cr.created_at, cr.id`,
+          [args.id, ctx.auth.companyId],
+        )
         // The store keeper's sign-off on the items taken from stock (migration 335)
         const stockRow = await query<{
           stock_review_status: string | null
@@ -13669,6 +13699,7 @@ export const resolvers = {
           receipt_changed_count: counts.receiptChanged,
           removed_count: counts.removed,
           removed_lines: removedLines.rows,
+          change_reasons: changeReasons.rows,
           caller_can_edit:
             reqStatus === 'organizer_review' &&
             canActOnReview({
@@ -13884,18 +13915,21 @@ export const resolvers = {
                OR (req.status='market_pricing' AND ${positionScope('procurement_officer')})
                OR (req.status='price_verification' AND ${positionScope('procurement_2nd')})
                OR (req.status='pending_approval' AND (
-                     -- the approval of a purchase order Finance returned (playbook #144) is the PO Admins' and the admins', not the
-                     -- department head's, the assigned approver's or a department reviewer's
-                     (NOT EXISTS (SELECT 1 FROM purchase_orders hpo WHERE hpo.requisition_id=req.id AND hpo.status='returned_to_organizer') AND (
-                       EXISTS (SELECT 1 FROM departments d WHERE d.manager_id=$3 AND d.id=org_emp.department_id)
-                       OR req.assigned_approver_id=$3
-                       -- assigned to this employee for a department review (migration 339), until they decide
-                       OR (req.dept_review_employee_id=$3 AND req.dept_review_status='pending')))
-                     -- po_admin is unscoped, matching callerHasPOAdmin (approveRequisition).
-                     OR EXISTS (
-                       SELECT 1 FROM po_position_assignments ppa
-                       WHERE ppa.employee_id=$3 AND ppa.position='po_admin'
-                         AND ppa.is_active=true AND ppa.company_id=$1)))
+                     -- assigned to this employee for a department review (migration 339): it is on THEIR list until they
+                     -- decide, and on nobody else's (the approvers' own Approve is blocked meanwhile), so the admin who
+                     -- handed it over no longer sees it here. It returns to the approvers' lists once the employee approves.
+                     (req.dept_review_employee_id=$3 AND req.dept_review_status='pending')
+                     OR (NOT (req.dept_review_employee_id IS NOT NULL AND req.dept_review_status='pending') AND (
+                       -- the approval of a purchase order Finance returned (playbook #144) is the PO Admins' and the admins', not
+                       -- the department head's or the assigned approver's
+                       (NOT EXISTS (SELECT 1 FROM purchase_orders hpo WHERE hpo.requisition_id=req.id AND hpo.status='returned_to_organizer') AND (
+                         EXISTS (SELECT 1 FROM departments d WHERE d.manager_id=$3 AND d.id=org_emp.department_id)
+                         OR req.assigned_approver_id=$3))
+                       -- po_admin is unscoped, matching callerHasPOAdmin (approveRequisition).
+                       OR EXISTS (
+                         SELECT 1 FROM po_position_assignments ppa
+                         WHERE ppa.employee_id=$3 AND ppa.position='po_admin'
+                           AND ppa.is_active=true AND ppa.company_id=$1)))))
                OR (req.status='items_bought' AND ${positionScope('buyer')})
                -- organizer review (migration 329): the organizer reviews what was bought (confirmReview, editReviewPurchase,
                -- submitReviewForApproval, sendBackToBuying). Admins act for him, so they see it below.
@@ -13917,7 +13951,10 @@ export const resolvers = {
                          AND ppa.is_active=true AND ppa.company_id=$1)))
                OR ($4=true AND req.status IN (
                      'inventory_check','store_pricing','market_pricing',
-                     'price_verification','pending_approval','items_bought','organizer_review'))
+                     'price_verification','pending_approval','items_bought','organizer_review')
+                   -- ... except a requisition waiting on the employee it was handed to for a department review
+                   AND NOT (req.status='pending_approval' AND req.dept_review_employee_id IS NOT NULL
+                            AND req.dept_review_status='pending'))
              )
            ORDER BY req.created_at DESC`,
           [auth.companyId, auth.userId, employeeId, isAdmin],
@@ -36521,6 +36558,24 @@ interface ReviewReceiptArgsGW {
   purchaseId: string
   fileId?: string | null
   reuseAttachmentId?: string | null
+  // why the receipt is changed (required for a replacement, ignored when a missing receipt is attached)
+  reason?: string | null
+}
+
+// One reason per change the organizer makes in the review (migration 341): written inside the change's own transaction, read back
+// next to the change by the approver. 'target' is the purchase for an edit or a receipt, the line for an addition or stock.
+async function recordReviewReasonGW(
+  client: { query: (sql: string, params: unknown[]) => Promise<unknown> },
+  requisitionId: string,
+  kind: ReviewReasonKind,
+  targetId: string,
+  reason: string,
+  userId: string,
+): Promise<void> {
+  await client.query(
+    `INSERT INTO requisition_review_change_reasons (requisition_id, kind, target_id, reason, created_by) VALUES ($1,$2,$3,$4,$5)`,
+    [requisitionId, kind, targetId, reason, userId],
+  )
 }
 
 // Attach (a purchase with no receipt) and replace (a purchase that has one) share everything but the middle: who, the stage, the held
@@ -36533,6 +36588,8 @@ async function changeReviewReceiptGW(
   if (!ctx.auth) throw new Error('Unauthorized')
   const auth = ctx.auth as GWAuth
   const verb = mode === 'attach' ? 'attached' : 'changed'
+  // A replacement is a change the approver reads about, so it needs its reason (attaching a missing receipt is not one)
+  const reason = mode === 'replace' ? reviewChangeReason(args.reason) : null
   if (!args.fileId === !args.reuseAttachmentId)
     throw new Error('Give either a new receipt file or a photo this requisition already has, not both and not neither')
   const found = await query<{ requisition_id: string }>(
@@ -36648,6 +36705,8 @@ async function changeReviewReceiptGW(
         [args.purchaseId, auth.userId, p.old_filename ?? ''],
       )
     }
+    if (reason !== null)
+      await recordReviewReasonGW(client, reqId, 'receipt', args.purchaseId, reason, auth.userId)
     await client.query(
       `INSERT INTO requisition_approval_log (requisition_id, from_status, to_status, action, actor_id, notes)
        VALUES ($1,'organizer_review','organizer_review',$2,$3,$4)`,
@@ -36657,7 +36716,7 @@ async function changeReviewReceiptGW(
         auth.userId,
         mode === 'attach'
           ? `Attached a receipt to ${p.description}: ${parseFloat(p.qty)} × ${parseFloat(p.actual_unit_price)} ${p.currency_code}${reusedFrom}`
-          : `Replaced the receipt of ${p.description}: ${p.old_filename ?? 'the old photo'} → ${newFilename}${reusedFrom}`,
+          : `Replaced the receipt of ${p.description}: ${p.old_filename ?? 'the old photo'} → ${newFilename}${reusedFrom}. Reason: ${reason ?? ''}`,
       ],
     )
     await client.query(`UPDATE requisitions SET updated_at=NOW() WHERE id=$1`, [reqId])
@@ -39619,11 +39678,14 @@ const phase5MutationResolvers = {
       // leaving it out keeps what the purchase has.
       discountedUnitPrice?: number | null
       currencyCode?: string | null
+      // why the purchase is changed: required (migration 341), the approver reads it
+      reason?: string | null
     },
     ctx: GQLContext,
   ) => {
     if (!ctx.auth) throw new Error('Unauthorized')
     const auth = ctx.auth as GWAuth
+    const reason = reviewChangeReason(args.reason)
     const newCurrency = args.currencyCode?.trim().toUpperCase() || null
     const discountGiven = 'discountedUnitPrice' in args
     if (args.qty == null && args.actualUnitPrice == null && newCurrency == null && !discountGiven)
@@ -39791,18 +39853,19 @@ const phase5MutationResolvers = {
           nextDiscounted,
         ],
       )
+      await recordReviewReasonGW(client, reqId, 'purchase_edit', p.id, reason, auth.userId)
       await client.query(
         `INSERT INTO requisition_approval_log (requisition_id, from_status, to_status, action, actor_id, notes)
          VALUES ($1,'organizer_review','organizer_review','review_purchase_edited',$2,$3)`,
         [
           reqId,
           auth.userId,
-          describeReviewEdit({
+          `${describeReviewEdit({
             description: p.description,
             currency: p.currency_code,
             before: current,
             after: next,
-          }),
+          })}. Reason: ${reason}`,
         ],
       )
       await client.query('COMMIT')
@@ -39835,6 +39898,8 @@ const phase5MutationResolvers = {
         discountedUnitPrice?: number | null
         currencyCode: string
         receiptFileId: string
+        // why the item is added: required (migration 341), the approver reads it
+        reason?: string | null
       }
     },
     ctx: GQLContext,
@@ -39842,6 +39907,7 @@ const phase5MutationResolvers = {
     if (!ctx.auth) throw new Error('Unauthorized')
     const auth = ctx.auth as GWAuth
     const i = args.input
+    const reason = reviewChangeReason(i.reason)
     if (!(i.qty > 0)) throw new Error('qty must be greater than 0')
     if (!(i.actualUnitPrice > 0)) throw new Error('actualUnitPrice must be greater than 0')
     const discounted = i.discountedUnitPrice ?? null
@@ -39937,6 +40003,7 @@ const phase5MutationResolvers = {
       )
       const purchaseId = requireId(purchase.rows.at(0)?.id, 'The purchase could not be recorded')
       await attachPurchaseReceiptGW(client, purchaseId, i.receiptFileId, auth.userId)
+      await recordReviewReasonGW(client, i.requisitionId, 'line_added', lineId, reason, auth.userId)
       await client.query(
         `INSERT INTO requisition_approval_log (requisition_id, from_status, to_status, action, actor_id, notes)
          VALUES ($1,'organizer_review','organizer_review','review_line_added',$2,$3)`,
@@ -39946,7 +40013,8 @@ const phase5MutationResolvers = {
           `Added ${description}: ${i.qty} × ${priceThatCounts} ${currency} from ${vendorName}` +
             (discounted !== null
               ? ` (quoted ${i.actualUnitPrice}, after discount ${discounted})`
-              : ''),
+              : '') +
+            `. Reason: ${reason}`,
         ],
       )
       await client.query(`UPDATE requisitions SET updated_at=NOW() WHERE id=$1`, [i.requisitionId])
@@ -40186,11 +40254,19 @@ const phase5MutationResolvers = {
   // approved it (forkChildPurchaseOrders). "Put back" undoes exactly this part.
   takeReviewLineFromStock: async (
     _: unknown,
-    args: { requisitionId: string; lineId: string; sourceLocationId: string; qty: number },
+    args: {
+      requisitionId: string
+      lineId: string
+      sourceLocationId: string
+      qty: number
+      // why the stock is taken: required (migration 341), the approver reads it
+      reason?: string | null
+    },
     ctx: GQLContext,
   ) => {
     if (!ctx.auth) throw new Error('Unauthorized')
     const auth = ctx.auth as GWAuth
+    const reason = reviewChangeReason(args.reason)
     const qty = Number(args.qty) || 0
     if (!(qty > 0)) throw new Error('qty must be greater than 0')
     const req = await loadRequisitionInReviewGW(args.requisitionId, auth, 'organizer_review')
@@ -40267,10 +40343,22 @@ const phase5MutationResolvers = {
           WHERE id=$1`,
         [args.lineId, newFromStock, args.sourceLocationId, qty, auth.userId],
       )
+      await recordReviewReasonGW(
+        client,
+        args.requisitionId,
+        'stock',
+        args.lineId,
+        reason,
+        auth.userId,
+      )
       await client.query(
         `INSERT INTO requisition_approval_log (requisition_id, from_status, to_status, action, actor_id, notes)
          VALUES ($1,'organizer_review','organizer_review','review_taken_from_stock',$2,$3)`,
-        [args.requisitionId, auth.userId, `${name}: ${qty} taken from stock instead of buying it`],
+        [
+          args.requisitionId,
+          auth.userId,
+          `${name}: ${qty} taken from stock instead of buying it. Reason: ${reason}`,
+        ],
       )
       await client.query(`UPDATE requisitions SET updated_at=NOW() WHERE id=$1`, [
         args.requisitionId,
@@ -40409,11 +40497,19 @@ const phase5MutationResolvers = {
   // undoReviewStockInstead can put them back.
   replaceReviewPurchasesWithStock: async (
     _: unknown,
-    args: { requisitionId: string; lineId: string; sourceLocationId: string; qty?: number | null },
+    args: {
+      requisitionId: string
+      lineId: string
+      sourceLocationId: string
+      qty?: number | null
+      // why stock is used instead of the purchases: required (migration 341), the approver reads it
+      reason?: string | null
+    },
     ctx: GQLContext,
   ) => {
     if (!ctx.auth) throw new Error('Unauthorized')
     const auth = ctx.auth as GWAuth
+    const reason = reviewChangeReason(args.reason)
     const req = await loadRequisitionInReviewGW(args.requisitionId, auth, 'organizer_review')
     // In a review reopened for purchase orders Finance sent back this is available too (playbook #145), under extra checks below.
     const heldAtStart = await heldPurchaseOrdersGW(
@@ -40762,15 +40858,24 @@ const phase5MutationResolvers = {
         ],
       )
       const touched = removedRows.length + reducedRows.length
+      await recordReviewReasonGW(
+        client,
+        args.requisitionId,
+        'stock',
+        args.lineId,
+        reason,
+        auth.userId,
+      )
       await client.query(
         `INSERT INTO requisition_approval_log (requisition_id, from_status, to_status, action, actor_id, notes)
          VALUES ($1,'organizer_review','organizer_review','review_used_stock_instead',$2,$3)`,
         [
           args.requisitionId,
           auth.userId,
-          split.all
+          (split.all
             ? `${itemName}: ${purchases.rows.length === 1 ? 'a purchase' : `${purchases.rows.length} purchases`} replaced by ${split.take} from stock`
-            : `${itemName}: ${split.take} from stock instead of buying it (${touched === 0 ? 'nothing bought was reduced' : `${touched} purchase${touched === 1 ? '' : 's'} reduced`})`,
+            : `${itemName}: ${split.take} from stock instead of buying it (${touched === 0 ? 'nothing bought was reduced' : `${touched} purchase${touched === 1 ? '' : 's'} reduced`})`) +
+            `. Reason: ${reason}`,
         ],
       )
       await client.query(`UPDATE requisitions SET updated_at=NOW() WHERE id=$1`, [

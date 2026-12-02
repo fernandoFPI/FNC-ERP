@@ -1017,10 +1017,19 @@ describe('one row per line: a line with two purchases', () => {
     const r = row('Pipe 20mm')
     fireEvent.click(within(r).getAllByRole('button', { name: 'Change' })[1])
     fireEvent.change(within(r).getByLabelText(/Quantity: Pipe 20mm/i), { target: { value: '5' } })
+    fireEvent.change(within(r).getByLabelText('Reason for changing Pipe 20mm'), {
+      target: { value: 'Only 5 arrived' },
+    })
     fireEvent.click(within(r).getByRole('button', { name: 'Save' }))
     expect(mutationFns.EditReviewPurchase).toHaveBeenCalledTimes(1)
     expect(mutationFns.EditReviewPurchase).toHaveBeenCalledWith({
-      variables: { purchaseId: 'pb', qty: 5, actualUnitPrice: undefined, currencyCode: undefined },
+      variables: {
+        purchaseId: 'pb',
+        qty: 5,
+        actualUnitPrice: undefined,
+        currencyCode: undefined,
+        reason: 'Only 5 arrived',
+      },
     })
   })
 

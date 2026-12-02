@@ -5,6 +5,7 @@ import { Button } from '../ui/Button'
 import { Select } from '../ui/Select'
 import { api } from '../../lib/axios'
 import { lineFlagState, type LineFlagFields } from '../../lib/expenseClaimFlags'
+import { cityOptionLabel } from '../../lib/cityOption'
 
 export interface EditableClaimLine extends LineFlagFields {
   id: string
@@ -24,6 +25,11 @@ export interface EditableClaim {
   description: string | null
   notes: string | null
   currency_code: string
+  // The claim's city (a company branch, migration 340): its id and, so a branch switched off since still reads
+  // as itself in the box, its name. Absent or null on a claim made without one.
+  branch_id?: string | null
+  branch_name?: string | null
+  branch_city?: string | null
   lines: EditableClaimLine[]
 }
 
@@ -43,6 +49,12 @@ interface EditorLine {
 interface CategoryOption {
   id: string
   name: string
+}
+
+interface CityOption {
+  id: string
+  name: string
+  city?: string | null
 }
 
 // One editor for the two states a claim can be fixed in, used on the claim page (people with
@@ -77,6 +89,8 @@ export function ExpenseClaimEditor({
     })),
   )
   const [categories, setCategories] = useState<CategoryOption[] | null>(null)
+  const [branchId, setBranchId] = useState(claim.branch_id ?? '')
+  const [cities, setCities] = useState<CityOption[]>([])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
@@ -91,7 +105,23 @@ export function ExpenseClaimEditor({
       .catch(() => {
         setCategories([])
       })
+    // The company's branches, for the city box. Without them the box is simply not drawn and the stored city is kept.
+    api
+      .get<CityOption[]>('/finance/expense-claims/cities/mine')
+      .then((r) => {
+        setCities(Array.isArray(r.data) ? r.data : [])
+      })
+      .catch(() => {
+        setCities([])
+      })
   }, [])
+
+  // The choices: the active branches, plus the claim's own city when that branch has been switched off since, so the box
+  // still names what is saved.
+  const cityChoices: CityOption[] =
+    claim.branch_id && claim.branch_name && !cities.some((c) => c.id === claim.branch_id)
+      ? [{ id: claim.branch_id, name: claim.branch_name, city: claim.branch_city }, ...cities]
+      : cities
 
   const inputStyle = {
     background: theme.bgSurface,
@@ -148,6 +178,10 @@ export function ExpenseClaimEditor({
         description,
         notes,
         currency_code: currency,
+        // Sent only when the person changed it (null clears it), so saving a line edit never rewrites the stored city.
+        ...(branchId !== (claim.branch_id ?? '')
+          ? { branch_id: branchId === '' ? null : branchId }
+          : {}),
         resubmit,
         lines: lines.map((l) => ({
           id: l.id,
@@ -221,6 +255,21 @@ export function ExpenseClaimEditor({
             }}
           />
         </div>
+        {cityChoices.length > 0 && (
+          <div style={{ flex: '1 1 180px' }}>
+            <label style={labelStyle}>{t('fin.expEditor.city')}</label>
+            <Select
+              value={branchId}
+              onChange={(e) => {
+                setBranchId(e.target.value)
+              }}
+              options={[
+                { value: '', label: t('fin.expEditor.noCity') },
+                ...cityChoices.map((c) => ({ value: c.id, label: cityOptionLabel(c) })),
+              ]}
+            />
+          </div>
+        )}
       </div>
 
       {lines.map((l, i) => (

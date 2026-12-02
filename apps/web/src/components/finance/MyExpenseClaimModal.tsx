@@ -11,6 +11,7 @@ import { ExpenseLineFlag } from './ExpenseLineFlag'
 import { lineFlagState } from '../../lib/expenseClaimFlags'
 import { useCompany } from '../../hooks/useCompany'
 import { buildExpenseClaimHTML } from '../../lib/expenseClaimHtml'
+import { cityOptionLabel } from '../../lib/cityOption'
 import { PrintPreviewModal } from './PrintPreviewModal'
 
 export interface MyExpenseClaim {
@@ -23,6 +24,10 @@ export interface MyExpenseClaim {
   currency_code: string
   project_code: string | null
   project_name: string | null
+  // The claim's city (a company branch, migration 340), from /mine. null on a claim made without one.
+  branch_id?: string | null
+  branch_name?: string | null
+  branch_city?: string | null
   rejection_reason?: string | null
   // From GET /finance/expense-claims/mine: the same rule the server applies on save.
   can_revise?: boolean
@@ -95,6 +100,12 @@ export function MyExpenseClaimModal({
             {claim.project_code && (
               <span style={{ fontSize: '12px', color: theme.textMuted }}>
                 {claim.project_code} — {claim.project_name}
+              </span>
+            )}
+            {claim.branch_name && (
+              <span style={{ fontSize: '12px', color: theme.textMuted }}>
+                {t('fin.expDetail.city')}:{' '}
+                {cityOptionLabel({ name: claim.branch_name, city: claim.branch_city })}
               </span>
             )}
             <span
@@ -297,6 +308,9 @@ export function MyExpenseClaimModal({
             approvedAt: claim.approved_at,
             paidAt: claim.paid_at,
             companyName: activeCompany?.name,
+            cityName: claim.branch_name
+              ? cityOptionLabel({ name: claim.branch_name, city: claim.branch_city })
+              : null,
             lines: lines.map((l) => ({
               lineNumber: l.line_number,
               expenseDate: l.expense_date,

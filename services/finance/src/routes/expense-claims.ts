@@ -18,6 +18,7 @@ import {
   departmentReviewPendingMessage,
   readDepartmentReviewStatus,
 } from '../lib/departmentReview.js'
+import { claimBranchProblem, CLAIM_BRANCH_NOT_FOUND } from '../lib/claimBranch.js'
 
 export const expenseClaimsRouter: Router = Router()
 
@@ -311,6 +312,7 @@ interface ReviseClaimRow {
   description: string | null
   notes: string | null
   currency_code: string
+  branch_id: string | null
 }
 
 // A row from GET /mine is the caller's own claim, so the owner check is already true: it can be
@@ -378,6 +380,20 @@ expenseClaimsRouter.get('/categories/mine', asyncHandler(async (req, res) => {
     sendOk(res, r.rows)
   } catch (err) {
     sendError(res, 500, 'INTERNAL_ERROR', 'Failed to load categories', err)
+  }
+}))
+
+// The cities a claim can name (migration 340): the caller's company's active branches. Login only, like categories/mine,
+// because the people who file claims hold no finance.expenses.* key. Declared before '/:id'.
+expenseClaimsRouter.get('/cities/mine', asyncHandler(async (req, res) => {
+  try {
+    const r = await query(
+      `SELECT id, name, city FROM company_branches WHERE company_id=$1 AND is_active=true ORDER BY name`,
+      [getAuth(req).companyId],
+    )
+    sendOk(res, r.rows)
+  } catch (err) {
+    sendError(res, 500, 'INTERNAL_ERROR', 'Failed to load cities', err)
   }
 }))
 
@@ -527,7 +543,8 @@ expenseClaimsRouter.get('/mine', asyncHandler(async (req, res) => {
       return
     }
     const r = await query(
-      `SELECT ec.*, p.code AS project_code, p.name AS project_name, COALESCE(
+      `SELECT ec.*, p.code AS project_code, p.name AS project_name,
+          cb.name AS branch_name, cb.city AS branch_city, COALESCE(
           json_agg(
             json_build_object(
               'id', ecl.id, 'expense_date', ecl.expense_date, 'category_name', ecl.category_name,
@@ -541,9 +558,10 @@ expenseClaimsRouter.get('/mine', asyncHandler(async (req, res) => {
         ) AS lines
        FROM expense_claims ec
        LEFT JOIN projects p ON p.id = ec.project_id
+       LEFT JOIN company_branches cb ON cb.id = ec.branch_id AND cb.company_id = ec.company_id
        LEFT JOIN expense_claim_lines ecl ON ecl.claim_id = ec.id
        WHERE ec.company_id=$1 AND ec.employee_id=$2
-       GROUP BY ec.id, p.code, p.name
+       GROUP BY ec.id, p.code, p.name, cb.name, cb.city
        ORDER BY ec.created_at DESC`,
       [getAuth(req).companyId, emp.id],
     )
@@ -562,6 +580,7 @@ expenseClaimsRouter.get('/awaiting-my-review', asyncHandler(async (req, res) => 
   try {
     const r = await query(
       `SELECT ec.*, p.code AS project_code, p.name AS project_name,
+              cb.name AS branch_name, cb.city AS branch_city,
               COALESCE(NULLIF(TRIM(dra.first_name || ' ' || dra.last_name), ''), dra.email) AS dept_review_assigned_by_name,
               COALESCE(
                 json_agg(
@@ -576,10 +595,11 @@ expenseClaimsRouter.get('/awaiting-my-review', asyncHandler(async (req, res) => 
          JOIN employees dre ON dre.id = ec.dept_review_employee_id
          LEFT JOIN users dra ON dra.id = ec.dept_review_assigned_by
          LEFT JOIN projects p ON p.id = ec.project_id
+         LEFT JOIN company_branches cb ON cb.id = ec.branch_id AND cb.company_id = ec.company_id
          LEFT JOIN expense_claim_lines ecl ON ecl.claim_id = ec.id
         WHERE ec.company_id=$1 AND dre.user_id=$2
           AND ec.dept_review_status='pending' AND ec.status='submitted'
-        GROUP BY ec.id, p.code, p.name, dra.first_name, dra.last_name, dra.email
+        GROUP BY ec.id, p.code, p.name, cb.name, cb.city, dra.first_name, dra.last_name, dra.email
         ORDER BY ec.dept_review_assigned_at DESC`,
       [getAuth(req).companyId, getAuth(req).userId],
     )
@@ -657,6 +677,7 @@ expenseClaimsRouter.get(
     try {
       const ec = await query(
         `SELECT ec.*, proj.code AS project_code, proj.name AS project_name,
+                cb.name AS branch_name, cb.city AS branch_city,
                 COALESCE(NULLIF(TRIM(dre.first_name || ' ' || dre.last_name), ''), dre.email) AS dept_review_employee_name,
                 COALESCE(NULLIF(TRIM(dra.first_name || ' ' || dra.last_name), ''), dra.email) AS dept_review_assigned_by_name,
                 COALESCE(dre.user_id = $3::uuid, false) AS dept_review_is_assignee,
@@ -676,6 +697,7 @@ expenseClaimsRouter.get(
                 ${OWNER_CHECK_SQL} AS is_owner
          FROM expense_claims ec
          LEFT JOIN projects proj ON proj.id = ec.project_id
+         LEFT JOIN company_branches cb ON cb.id = ec.branch_id AND cb.company_id = ec.company_id
          LEFT JOIN users cu ON cu.id = ec.created_by
          LEFT JOIN users au ON au.id = ec.approved_by
          LEFT JOIN users ru ON ru.id = ec.rejected_by
@@ -852,6 +874,8 @@ const selfClaimSchema = z.object({
   description: z.string().optional(),
   currency_code: z.string().length(3).default('IQD'),
   project_id: z.string().uuid().optional(),
+  // The claim's city: one of the company's branches (migration 340). Optional.
+  branch_id: z.string().uuid().optional(),
   notes: z.string().optional(),
   lines: z.array(selfLineSchema).min(1),
   // True when the organizer hasn't spent the money yet — approve first,
@@ -872,6 +896,11 @@ expenseClaimsRouter.post('/request-self', asyncHandler(async (req, res) => {
         const emp = empRes.rows[0] as Record<string, unknown> | undefined
         if (!emp) return { error: 'NO_EMPLOYEE_LINK' as const }
 
+        // Judged before a claim number is taken: a refused city leaves nothing behind.
+        if (d.branch_id && (await claimBranchProblem(client, getAuth(req).companyId, d.branch_id))) {
+          return { error: 'INVALID_BRANCH' as const }
+        }
+
         // No reimbursement_account_id resolved here any more — Finance picks
         // how this gets funded (reimburse / advance / petty cash) later, at
         // the Post Payment step, after approving the claim's legitimacy. See
@@ -882,8 +911,8 @@ expenseClaimsRouter.post('/request-self', asyncHandler(async (req, res) => {
         const ecRes = await client.query(
           `INSERT INTO expense_claims
              (company_id, claim_number, employee_id, employee_name, description, currency_code,
-              total_amount, project_id, notes, receipt_pending, status, submitted_at, created_by)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'submitted',NOW(),$11) RETURNING *`,
+              total_amount, project_id, notes, receipt_pending, status, submitted_at, created_by, branch_id)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'submitted',NOW(),$11,$12) RETURNING *`,
           [
             getAuth(req).companyId,
             claimNumber,
@@ -896,6 +925,7 @@ expenseClaimsRouter.post('/request-self', asyncHandler(async (req, res) => {
             d.notes ?? null,
             d.receipt_pending,
             getAuth(req).userId,
+            d.branch_id ?? null,
           ],
         )
         const claim = firstRowOrThrow(ecRes)
@@ -929,6 +959,10 @@ expenseClaimsRouter.post('/request-self', asyncHandler(async (req, res) => {
       },
     )
     if ('error' in result) {
+      if (result.error === 'INVALID_BRANCH') {
+        sendError(res, 422, 'VALIDATION', CLAIM_BRANCH_NOT_FOUND)
+        return
+      }
       sendError(res, 403, 'NO_EMPLOYEE_LINK', 'No employee record linked to your account')
       return
     }
@@ -943,6 +977,7 @@ expenseClaimsRouter.post('/request-self', asyncHandler(async (req, res) => {
         claim_number: claim['claim_number'],
         total_amount: claim['total_amount'],
         self_service: true,
+        branch_id: claim['branch_id'] ?? null,
       },
     })
     sendOk(res, claim, 201)
@@ -990,6 +1025,8 @@ const reviseSchema = z.object({
   description: z.string().max(2000).optional(),
   notes: z.string().max(2000).optional(),
   currency_code: z.string().length(3).optional(),
+  // The claim's city: left out keeps the stored one, null clears it, an id sets it (migration 340).
+  branch_id: z.string().uuid().nullable().optional(),
   lines: z.array(reviseLineSchema).min(1).max(500),
   resubmit: z.boolean().default(false),
 })
@@ -1018,6 +1055,16 @@ expenseClaimsRouter.post(
           }
           if (!(await canReviseClaim(auth, claim.status, claim.is_owner))) {
             return { error: 'FORBIDDEN' as const }
+          }
+
+          // Only a CHOICE is judged: the city the claim already holds, sent back unchanged, passes even if that
+          // branch was switched off since.
+          if (
+            d.branch_id &&
+            d.branch_id !== claim.branch_id &&
+            (await claimBranchProblem(client, auth.companyId, d.branch_id))
+          ) {
+            return { error: 'INVALID_BRANCH' as const }
           }
 
           const existingRes = await client.query<{ id: string; category_id: string | null }>(
@@ -1145,9 +1192,10 @@ expenseClaimsRouter.post(
           const description =
             d.description === undefined ? claim.description : textOrNull(d.description)
           const notes = d.notes === undefined ? claim.notes : textOrNull(d.notes)
+          const branchId = d.branch_id === undefined ? claim.branch_id : d.branch_id
           const updated = await client.query<Record<string, unknown>>(
             `UPDATE expense_claims SET
-               description=$3, notes=$4, currency_code=$5::varchar(3),
+               description=$3, notes=$4, currency_code=$5::varchar(3), branch_id=$7::uuid,
                total_amount=(SELECT COALESCE(SUM(amount),0) FROM expense_claim_lines WHERE claim_id=$1),
                reimbursement_account_id = CASE WHEN currency_code <> $5::varchar(3) THEN NULL ELSE reimbursement_account_id END,
                status = CASE WHEN $6::boolean THEN 'submitted' ELSE status END,
@@ -1157,7 +1205,7 @@ expenseClaimsRouter.post(
                ${CLEAR_DEPARTMENT_REVIEW_SQL},
                updated_at=NOW()
              WHERE id=$1 AND company_id=$2 RETURNING *`,
-            [claimId, auth.companyId, description, notes, currency, d.resubmit],
+            [claimId, auth.companyId, description, notes, currency, d.resubmit, branchId],
           )
           const lines = await client.query<Record<string, unknown>>(CLAIM_LINES_SQL, [claimId])
           const revised: Record<string, unknown> = {
@@ -1179,6 +1227,7 @@ expenseClaimsRouter.post(
           FORBIDDEN: [403, 'FORBIDDEN', 'Only the person who filed this claim can edit it'],
           INVALID_STATUS: [409, 'INVALID_STATUS', 'Only draft or rejected claims can be edited'],
           BAD_LINES: [422, 'VALIDATION', 'One of the lines does not belong to this claim'],
+          INVALID_BRANCH: [422, 'VALIDATION', CLAIM_BRANCH_NOT_FOUND],
         } as const
         const [status, code, message] = errors[result.error]
         sendError(res, status, code, message)

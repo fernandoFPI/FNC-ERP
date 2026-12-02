@@ -103,13 +103,20 @@ const box = (label: string): HTMLInputElement => {
 const typeInto = (label: string, value: string) => {
   fireEvent.change(box(label), { target: { value } })
 }
+// The reason box is a textarea (the shared Textarea ties no label to it), so it is found by its placeholder.
+const typeReason = (value: string) => {
+  fireEvent.change(screen.getByPlaceholderText('Say why, so the approver understands'), {
+    target: { value },
+  })
+}
 const save = () => fireEvent.click(screen.getByRole('button', { name: 'Add item' }))
 // The price box is the one with the aria-label, the currency pill the native select beside it.
 const priceBox = () => screen.getByLabelText('Unit price paid')
 
 // Fill the whole form the way a person would; each test then breaks one thing.
-function fillAll(over: { name?: string; price?: string; qty?: string } = {}) {
+function fillAll(over: { name?: string; price?: string; qty?: string; reason?: string } = {}) {
   typeInto('Item name', over.name ?? 'Forgotten bolts')
+  typeReason(over.reason ?? 'It was bought and forgotten')
   typeInto('Quantity', over.qty ?? '4')
   choose('Select vendor...', 'Dar Steel')
   fireEvent.change(priceBox(), { target: { value: over.price ?? '7.25' } })
@@ -251,9 +258,36 @@ describe('what it refuses before anything is sent', () => {
     expect(addToast).toHaveBeenCalledWith({ message: 'Attach the receipt', type: 'error' })
     nothingSent()
   })
+
+  // Why the item is added (migration 341): required, and nothing is uploaded or sent without it.
+  it.each([
+    ['no reason', ''],
+    ['a blank reason', '    '],
+  ])('%s: says so, uploads nothing and adds nothing', (_name, reason) => {
+    show()
+    fillAll({ reason })
+    save()
+    expect(addToast).toHaveBeenCalledWith({
+      message: 'Write the reason for this change',
+      type: 'error',
+    })
+    nothingSent()
+  })
 })
 
 describe('adding the item', () => {
+  it('sends the reason trimmed', async () => {
+    show()
+    fillAll({ reason: '  Forgotten at the shop  ' })
+    save()
+    await waitFor(() => {
+      expect(mutationFns.AddReviewLine).toHaveBeenCalled()
+    })
+    expect((callArg('AddReviewLine').variables.input as Record<string, unknown>).reason).toBe(
+      'Forgotten at the shop',
+    )
+  })
+
   it('uploads the receipt first, then adds the line with exactly what was typed and the file it just uploaded', async () => {
     show()
     fillAll()
@@ -287,6 +321,7 @@ describe('adding the item', () => {
           actualUnitPrice: 7.25,
           currencyCode: 'USD',
           receiptFileId: 'file-1',
+          reason: 'It was bought and forgotten',
         },
       },
     })
@@ -330,6 +365,7 @@ describe('adding the item', () => {
     typeInto('Quantity', '2')
     fireEvent.change(priceBox(), { target: { value: '1.5' } })
     attach(receipt('r.pdf', 'application/pdf'))
+    typeReason('It was bought and forgotten')
     save()
     await waitFor(() => {
       expect(mutationFns.AddReviewLine).toHaveBeenCalled()

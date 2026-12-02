@@ -115,6 +115,22 @@ afterEach(async () => {
     })
 })
 
+describe('the claim city (migration 340)', () => {
+  it('names the city beside the project when the claim has one', async () => {
+    apiGet.mockResolvedValue({ data: claim({ branch_name: 'Main office', branch_city: 'Basra' }) })
+    await open()
+    await screen.findByText('Review EXP-2026-0043')
+    expect(screen.getByText('City')).toBeInTheDocument()
+    expect(screen.getByText('Main office — Basra')).toBeInTheDocument()
+  })
+
+  it('has no city block for a claim without one', async () => {
+    await open()
+    await screen.findByText('Review EXP-2026-0043')
+    expect(screen.queryByText('City')).not.toBeInTheDocument()
+  })
+})
+
 describe('the claim assigned to me', () => {
   it('asks the server for this claim and shows who filed it, the total, the project and every line', async () => {
     await open()

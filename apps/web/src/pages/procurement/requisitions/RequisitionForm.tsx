@@ -7,6 +7,7 @@ import { PRODUCTS_QUERY, MY_COMPANIES_QUERY } from '../../../graphql/inventory'
 import { PROJECTS_QUERY } from '../../../graphql/projects'
 import { MANUFACTURING_ORDERS_QUERY } from '../../../graphql/manufacturing'
 import { COMPANY_BRANCHES_QUERY } from '../../../graphql/admin'
+import { cityOptionLabel } from '../../../lib/cityOption'
 import { EMPLOYEES_QUERY, ATTACH_FILE } from '../../../graphql/hr'
 import { REQUEST_UPLOAD_URL } from '../../../graphql/procurement'
 import { useAuthStore } from '../../../store/authStore'
@@ -312,7 +313,7 @@ export default function RequisitionForm() {
   const projects: { id: string; code: string; name: string }[] = projectsData?.projects.data ?? []
   const mos: { id: string; mo_number: string; product_name?: string | null }[] =
     mosData?.manufacturingOrders ?? []
-  const branches: { id: string; name: string; isActive: boolean }[] = (
+  const branches: { id: string; name: string; city?: string | null; isActive: boolean }[] = (
     branchesData?.companyBranches ?? []
   ).filter((b: { isActive: boolean }) => b.isActive)
   const employees: { id: string; first_name: string; last_name: string; employee_number: string | null }[] =
@@ -694,6 +695,8 @@ export default function RequisitionForm() {
           description: notes || undefined,
           currency_code: cashCurrency,
           project_id: projectId || undefined,
+          // The city is the company's branch picked above; the server judges it against the company.
+          branch_id: branchId || undefined,
           receipt_pending: receiptPending,
           lines: claimLines.map(({ line }) => ({
             expense_date: line.expense_date,
@@ -932,6 +935,23 @@ export default function RequisitionForm() {
                         minDropdownWidth={360}
                       />
                     </div>
+                    {/* The claim's city: one of the company's branches. Optional; only an expense carries it. */}
+                    {purpose === 'expense' && branches.length > 0 && (
+                      <div style={{ minWidth: 0 }}>
+                        <Select
+                          field
+                          label={t('req.form.city')}
+                          value={branchId}
+                          onChange={(e) => {
+                            setBranchId(e.target.value)
+                          }}
+                          options={[
+                            { value: '', label: t('req.form.selectCity') },
+                            ...branches.map((b) => ({ value: b.id, label: cityOptionLabel(b) })),
+                          ]}
+                        />
+                      </div>
+                    )}
                   </div>
                 )}
 

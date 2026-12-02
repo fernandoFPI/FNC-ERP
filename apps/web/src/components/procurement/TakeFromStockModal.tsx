@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { ReviewReasonField } from './ReviewReasonField'
 import { useMutation, useQuery } from '@apollo/client'
 import { useTranslation } from 'react-i18next'
 import { useTheme } from '../../theme/ThemeContext'
@@ -204,10 +205,13 @@ export function TakeFromStockModal({ line, mode = 'take', requisitionId, onClose
     onError: failed,
   })
   const loading = taking || replacing
+  // Why the stock is used: required (the approver reads it)
+  const [reason, setReason] = useState('')
 
   const reset = () => {
     setQty('')
     setLocationId('')
+    setReason('')
   }
   const close = () => {
     if (loading) return
@@ -236,12 +240,17 @@ export function TakeFromStockModal({ line, mode = 'take', requisitionId, onClose
         addToast({ message: t('req.review.stockErrLocation'), type: 'error' })
         return
       }
+      if (reason.trim() === '') {
+        addToast({ message: t('req.review.changeReasonRequired'), type: 'error' })
+        return
+      }
       // The whole remaining quantity is sent as "no quantity" (the full replacement); less covers only that part.
       void replace({
         variables: {
           requisitionId,
           lineId: line.id,
           sourceLocationId: chosenLocation,
+          reason: reason.trim(),
           ...(quantity < line.shortfall - 0.0001 ? { qty: quantity } : {}),
         },
       })
@@ -262,12 +271,17 @@ export function TakeFromStockModal({ line, mode = 'take', requisitionId, onClose
       addToast({ message: t('req.review.stockErrLocation'), type: 'error' })
       return
     }
+    if (reason.trim() === '') {
+      addToast({ message: t('req.review.changeReasonRequired'), type: 'error' })
+      return
+    }
     void take({
       variables: {
         requisitionId,
         lineId: line.id,
         sourceLocationId: chosenLocation,
         qty: quantity,
+        reason: reason.trim(),
       },
     })
   }
@@ -363,6 +377,7 @@ export function TakeFromStockModal({ line, mode = 'take', requisitionId, onClose
                 })}
           </div>
         )}
+        <ReviewReasonField value={reason} onChange={setReason} disabled={loading} />
         <div style={{ fontSize: '13px', color: theme.textSecondary }}>
           {t('req.review.stockNote')}
         </div>

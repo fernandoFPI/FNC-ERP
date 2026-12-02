@@ -176,3 +176,16 @@ export function stockGateReason(opts: {
     return `The store keeper rejected the items taken from stock${opts.reason ? `: ${opts.reason}` : ''}. Send it back to the organizer`
   return 'The store keeper has to approve the items taken from stock first'
 }
+
+// Why the organizer made a change in the review (migration 341, playbook #147). Every change needs one, and the approver reads it
+// next to the change. The server is the authority (the page only asks for it): empty or too long is refused before anything is written.
+export const REVIEW_REASON_MAX = 500
+export type ReviewReasonKind = 'purchase_edit' | 'receipt' | 'line_added' | 'stock'
+
+export function reviewChangeReason(reason: string | null | undefined): string {
+  const r = (reason ?? '').trim()
+  if (r === '') throw new Error('Write the reason for this change')
+  if (r.length > REVIEW_REASON_MAX)
+    throw new Error(`The reason is too long: at most ${REVIEW_REASON_MAX} characters`)
+  return r
+}

@@ -187,13 +187,13 @@ describe('what Finance puts in the queue', () => {
 describe('"Needs My Approval"', () => {
   it('counts the sign-offs: a submitted claim, a pending advance request and a settlement; not the funding decision or the cash issue', async () => {
     await renderPage()
-    const tile = screen.getByRole('button', { name: /needs my approval/i })
+    const tile = screen.getByRole('button', { name: /^needs my approval/i })
     expect(tile).toHaveTextContent('3')
   })
 
   it('shows the sign-offs when the tile is pressed, and leaves out the funding decision and the cash issue', async () => {
     await renderPage()
-    fireEvent.click(screen.getByRole('button', { name: /needs my approval/i }))
+    fireEvent.click(screen.getByRole('button', { name: /^needs my approval/i }))
     for (const n of ['EXP-SUBMITTED', 'ADV-PENDING', 'SET-1']) expect(shown(n)).toBe(true)
     for (const n of ['EXP-FUNDING', 'ADV-CASH']) expect(shown(n)).toBe(false)
   })
@@ -331,38 +331,51 @@ describe('a claim assigned to me for a department review', () => {
     h.allowed = new Set()
     assignedToMe([claim('c9', 'EXP-ASSIGNED', 'submitted')])
     await renderPage()
-    expect(screen.getByRole('button', { name: /needs my approval/i })).toHaveTextContent('1')
+    expect(screen.getByRole('button', { name: /^needs my approval/i })).toHaveTextContent('1')
   })
 
-  it('does not list a claim twice for an approver who is also the assignee: the claim page they can open carries the review', async () => {
-    assignedToMe([claim('c1', 'EXP-SUBMITTED', 'submitted')])
-    await renderPage()
-    expect(screen.getAllByText('EXP-SUBMITTED')).toHaveLength(1)
-    fireEvent.click(screen.getByText('EXP-SUBMITTED'))
-    expect(h.navigate).toHaveBeenCalledWith('/finance/expense-claims/c1')
-  })
-
-  it('tells an approver a claim is waiting for the department review instead of offering to approve it', async () => {
+  // The approvers' list call, with the one submitted claim marked as handed to an employee (or not).
+  function submittedClaimReview(review: 'pending' | 'approved' | null) {
     const base = h.get.getMockImplementation()
     if (!base) throw new Error('the finance mock is not set')
     h.get.mockImplementation((url: string, opts?: { params?: { status?: string } }) =>
       url === '/finance/expense-claims' && opts?.params?.status === 'submitted'
         ? Promise.resolve({
-            data: [{ ...claim('c1', 'EXP-SUBMITTED', 'submitted'), dept_review_status: 'pending' }],
+            data: [{ ...claim('c1', 'EXP-SUBMITTED', 'submitted'), dept_review_status: review }],
           })
         : base(url, opts),
     )
+  }
+
+  it("takes a claim off the approvers' list while it waits on the employee it was handed to", async () => {
+    submittedClaimReview('pending')
     await renderPage()
+    expect(shown('EXP-SUBMITTED')).toBe(false)
+    // the rest of the approver's queue is untouched
+    expect(shown('ADV-PENDING')).toBe(true)
+  })
+
+  it('shows it to that employee instead, worded as their review, even when they are also an approver', async () => {
+    submittedClaimReview('pending')
+    assignedToMe([claim('c1', 'EXP-SUBMITTED', 'submitted')])
+    await renderPage()
+    expect(screen.getAllByText('EXP-SUBMITTED')).toHaveLength(1)
     const row = rowOfClaim('EXP-SUBMITTED')
-    expect(row).toHaveTextContent('Waiting for department review')
+    expect(row).toHaveTextContent('Review expense claim (assigned to you)')
     expect(row).not.toHaveTextContent('Approve expense claim')
+    fireEvent.click(screen.getByText('EXP-SUBMITTED'))
+    expect(h.navigate).toHaveBeenCalledWith('/expense-review/c1')
+  })
+
+  it('brings the claim back to the approvers once the employee approved it', async () => {
+    submittedClaimReview('approved')
+    await renderPage()
+    expect(rowOfClaim('EXP-SUBMITTED')).toHaveTextContent('Approve expense claim')
   })
 
   it('an approver whose claim is not assigned still sees "Approve expense claim"', async () => {
     await renderPage()
-    const row = rowOfClaim('EXP-SUBMITTED')
-    expect(row).toHaveTextContent('Approve expense claim')
-    expect(row).not.toHaveTextContent('Waiting for department review')
+    expect(rowOfClaim('EXP-SUBMITTED')).toHaveTextContent('Approve expense claim')
   })
 
   it('keeps the rest of the queue when the assigned-claims call fails', async () => {

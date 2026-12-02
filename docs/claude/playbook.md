@@ -5213,3 +5213,94 @@ Don't re-derive, check these first.
     (18, real Postgres through the real mutations: whole, part, approval with the store keeper, both shapes, two purchases, Undo, every
     refusal, a new round, the real schema), `OrganizerReviewReopened.test.tsx` (menu rules). Related to #117, #118, #120, #123, #129, #131, #45.
 
+146. **A "city" on an expense claim is the company's branch, and "hand it to someone else" has to take it off the hander's list.**
+    Three requests in one session (2026-12-02), one trap each.
+    (a) *City on a new expense (migration 340).* The user asked for a City dropdown in Requisition Details (Purpose: Expense),
+    "from the company branch". An expense claim had nowhere to keep it: `expense_claims` had no branch column and the form
+    deliberately skips the Branch box for money requests, so adding only the box would have thrown the choice away. Design: a
+    nullable `expense_claims.branch_id` (FK `company_branches`, `ON DELETE SET NULL`), an optional `branch_id` on
+    `POST /finance/expense-claims/request-self` and on `/:id/revise`, one check for both (`claimBranchProblem`,
+    `services/finance/src/lib/claimBranch.ts`: the caller's company, active; the id comes from the browser, #114). On revise only a
+    CHOICE is judged, so a claim whose branch was switched off since can still be saved with the city it holds; the field left out
+    keeps the stored city and `null` clears it. The form's request is judged before a claim number is taken (nothing is burned by a
+    refusal). The reads (`/mine`, `/:id`, `/awaiting-my-review`) return `branch_name` and `branch_city` through a join that
+    repeats the company filter. The editor for a rejected claim gets its list from `GET /finance/expense-claims/cities/mine` (login
+    only, like `categories/mine`, because the people who file claims hold no `finance.expenses.*` key) and sends `branch_id` only
+    when the person changed it (the #58 pattern), so saving a line edit never rewrites the city. The label is the branch name, with the
+    city after it only when they differ (`lib/cityOption.ts`). Optional everywhere; Advance requests were left alone (not asked).
+    Traps: `Select` with an `options` prop is the searchable portal select, not a native `<select>` (open it by clicking what it
+    shows, choose on mouse down; #70), and a key in a `request-self` body that is `undefined` is still "in" the object, so assert
+    `toBeUndefined()` and not `'branch_id' in body`.
+    (b) *Handing a document to someone must take it off the hander's list (migration 339 follow-up).* My Queue used to keep a
+    requisition or claim that was assigned to a department reviewer on every approver's list, worded "Department review pending", so the
+    admin who had just handed it over still saw it and could not do anything with it (their own Approve is blocked meanwhile). The
+    queue now follows the rule "while the review is pending only the assignee sees it": `myRequisitionApprovalQueue` (resolvers.ts) has
+    the assignee branch first, then `NOT (review pending)` around the department-head, assigned-approver and PO Admin branches, and the
+    system-admin clause leaves out a pending review; the web drops a submitted claim with `dept_review_status = 'pending'` from the
+    approvers' list. It returns when the employee approves (the review is then `approved`) or the assignment is withdrawn. The old
+    "Waiting for department review" wording and its locale key were removed with the rows that used it, and the assignee's row reads
+    "Review requisition (assigned to you)" like the claim's. A requisition at pending approval is the "PO" the user meant (a
+    purchase order has no department review). Same family as #24 (a queue that has to mirror the gate).
+    (c) *My Queue gets the Requisitions list's filters.* Status, Purpose, Organizer and Project dropdowns, a More Filters panel
+    (Priority) and a chip for every applied filter, next to the existing Type and Action boxes (kept: they are what the older tests and
+    saved filters use). Every dropdown offers only what is in the queue now. The queue mixes five kinds, so an item that has no value
+    for a filter drops out while it is set: a purchase order has no purpose (it follows its requisition; none is guessed, because the
+    GraphQL `PurchaseOrder` has no `purpose`), an advance settlement has no purpose or project, and an expense or advance has no
+    project NAME in the REST lists (only `project_id`), so such a project is selectable only when a requisition or order of the same
+    project is also in the queue. The choice is remembered with the other queue filters (`my-queue-filters`, validated: wrong types
+    and an unknown priority are dropped). A new chip row broke older tests that looked up the tile by `/needs my approval/i`: the chip's
+    remove button matches too, so they use `/^needs my approval/i`.
+    Tests: `services/finance/tests/expense-claim-city.test.ts` (19, real Postgres through the routes: stored, optional, another
+    company's / unknown / inactive / malformed refused with nothing written and no number burned, the reads, revise keep / change /
+    clear / refuse / unchanged-inactive, the list, `ON DELETE SET NULL`; 11 mutations killed), web `RequisitionFormCity`,
+    `cityOption`, `ExpenseClaimEditorCity`, `MyExpenseClaimModalCity`, the city blocks in `expenseClaimHtml`,
+    `ExpenseClaimDetail` and `ExpenseClaimReviewPage` (13 mutations killed after one test was added for a non-list answer);
+    gateway `requisition-department-review.test.ts` (the queue block rewritten: 3 mutations killed); web `MyQueuePageFinance`
+    (claims) and `MyQueuePageListFilters` (17; 14 mutations killed after one test was added so a purchase order is not guessed
+    to be "stock"). Not verified in a browser or in Arabic on the real pages. Needs migration 340 on dev AND test, then gateway and
+    finance restarted. Related to #24, #114, #143, #145.
+
+147. **Every change the organizer makes in the review needs a reason, and the approver reads it next to the change.** The user (2026-12-02):
+    "in organizer review when they make a change I also want them to write a reason and approver can see that reason". Asked whether it
+    should be once at submit, on every change, or both, the answer was "on every change". Design: one reason per change, in a new table
+    (migration 341, `requisition_review_change_reasons`: requisition, kind, target id, reason, who, when, `closed_at`), not a column on each
+    thing the change touches. Four kinds: `purchase_edit` and `receipt` point at the purchase, `line_added` and `stock` at the line. The
+    changes that carry one: `editReviewPurchase` (quantity, price, currency, discount), `replaceReviewPurchaseReceipt`, `addReviewLine`,
+    `takeReviewLineFromStock` and `replaceReviewPurchasesWithStock`. Not asked for, on purpose: attaching a receipt to a purchase that has
+    none (it is not counted as a change), putting stock back and undoing a use of stock (they reverse a change), and removing an item (it has
+    its own reason, migration 330, shown with the removed items). A table because a purchase edited twice has two reasons, because a column
+    would have to be cleared at every one of the places the review's marks end, and because a reader of the table is one query.
+    Rules kept. (1) The server is the authority: `reviewChangeReason` (`lib/requisitionReview.ts`) trims, refuses empty (`Write the reason
+    for this change`) and over 500 characters, and runs BEFORE anything is read or written, so a refusal leaves no purchase edited, no line
+    added, no stock reserved and no file moved (each is tested). The argument is `reason: String` and NULLABLE in the schema on purpose: an
+    older browser tab gets that sentence, not a validation error. (2) The reason row is written in the change's own transaction, after the
+    change is known to be real: an edit that changes nothing ("nothing to change") leaves no reason behind. (3) The log row of the change
+    ends with `Reason: ...`, so the Log tab tells it too. (4) A reason is OPEN until the purchase orders exist: it survives a rejection and a
+    send-back (the changes it explains do too, #116), and is closed in the two places the review ends (`reapplyHeldPurchaseOrdersGW` for a
+    reopened review, the fork for an ordinary one), next to where `requisition_review_removed_lines` is closed. Closed ones are never shown.
+    (5) The approver gets `review.change_reasons` (nullable list, #38), oldest first, from `requisition(id)`; the page joins them by id
+    (`lib/reviewReasons.ts`): under each purchase in the Bought cell and the phone sheet ("Reason: ...", without opening anything) and, when a
+    line is opened, a "Why it was changed" block that names what each reason was for (Change, Receipt, Added item, From stock) and who wrote
+    it. Web: one shared box, `ReviewReasonField`, in the add-item, stock (both modes) and change-receipt dialogs, and an input in the Change
+    form's row; each refuses an empty reason with a toast before it uploads or sends anything. A Change form with nothing changed still closes
+    without asking for a reason (there is no change to explain).
+    Traps met. (a) *Required arguments break every caller:* about 50 gateway test call sites and several web tests called these mutations
+    without a reason; a regex put `reason` into the literal call sites and the rest (a helper's default input, GraphQL strings in schema tests,
+    log texts that now end in "Reason: ...") were found by running the files, not by guessing. A rule that adds a required input is a fixture
+    change in every suite that calls it (#112). (b) *A test helper that finds a box by walking up to the nearest `input` finds the wrong one
+    for a textarea* (it found the file input): the reason box is a `Textarea`, so tests find it by its placeholder. (c) A set-up step that
+    itself makes a change (lowering a purchase before taking stock) now writes a reason, so a test that counts reasons must filter by kind.
+    (d) A file I had appended to with a shell heredoc became the only file in the change with mixed line endings (13 LF lines in 178 CRLF);
+    the mutation script's pattern, written with the file's own ending, matched 0 times: check `git diff` for a file you appended to, and
+    normalise it. (e) A key stored as a nested object and read through a template string (`reasonKind.${kind}`) is invisible to the test that
+    fails for a locale key nobody uses; keep it flat and name each key in a map (`REASON_KIND_KEYS`).
+    Not done: a reason when the organizer confirms with no change (nothing to explain); the pre-approval organizer check (#144) has no edits,
+    only a send-back with its own reason; a reason is not asked when an administrator files an edit request (a separate path with its own
+    notes). Not verified in a browser or in Arabic on the real page.
+    Tests: gateway `requisition-review-add-remove.test.ts` (a "why each change was made" block, 12 tests, and one in each stock block),
+    `requisition-review-attach-receipt.test.ts` (replacement refused without a reason and kept with one, attaching needs none, 5 tests),
+    web `OrganizerReviewReasons.test.tsx` (17: the form, the approver's reads on desktop and phone, Arabic), `AddReviewItemModal`,
+    `TakeFromStockModal`, `AttachReceiptModal` and `OrganizerReviewPanel` (the reason on every save and in every sent payload). 27
+    mutations (13 server, 14 web), all killed after one phone test was added; left untested on purpose: the company filter of the reasons
+    query (the requisition itself is already company-checked) and the closed-reason filter on the read (the review is null once the purchase
+    orders exist). Needs migration 341 on dev AND test, then gateway restarted. Related to #36, #112, #115, #116, #117, #118, #141, #144.

@@ -14,6 +14,11 @@ import { StageActionBar } from './StageActionBar'
 import { LinePriceInput } from './LinePriceInput'
 import { EntityAttachments } from '../inventory/EntityAttachments'
 import { AddReviewItemModal } from './AddReviewItemModal'
+import {
+  reasonsForLine,
+  reasonsForPurchase,
+  type ReviewChangeReason,
+} from '../../lib/reviewReasons'
 import { AttachReceiptModal } from './AttachReceiptModal'
 import { TakeFromStockModal } from './TakeFromStockModal'
 import { RowMenu } from './ListKit'
@@ -139,6 +144,8 @@ export interface ReviewStockSignoff {
 }
 
 export interface ReviewData {
+  /** Why the organizer made each change of this review (migration 341). */
+  change_reasons?: ReviewChangeReason[] | null
   /** The store keeper's sign-off on items taken from stock (null when none was): approved before the administrator can approve. */
   stock_review?: ReviewStockSignoff | null
   /** The caller may sign off or reject the items taken from stock (a store keeper of this requisition, or an admin). */
@@ -215,6 +222,39 @@ function QuotedNote({ purchase }: { purchase: ReviewPurchaseRow }) {
     </span>
   )
 }
+/** What each kind of reason was given for, as a heading. */
+const REASON_KIND_KEYS: Record<string, string> = {
+  purchase_edit: 'req.review.reasonKindChange',
+  receipt: 'req.review.reasonKindReceipt',
+  line_added: 'req.review.reasonKindAdded',
+  stock: 'req.review.reasonKindStock',
+}
+
+/**
+ * Why the organizer changed this purchase (migration 341): each reason as one short line under the purchase, so the approver reads it
+ * without opening the line. Nothing for a purchase that has none.
+ */
+function PurchaseReasonNote({ reasons }: { reasons: ReviewChangeReason[] }) {
+  const { t } = useTranslation()
+  const { theme } = useTheme()
+  if (reasons.length === 0) return null
+  return (
+    <div
+      data-testid="review-purchase-reason"
+      style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}
+    >
+      {reasons.map((r) => (
+        <div
+          key={r.id}
+          style={{ fontSize: '12px', color: theme.textSecondary, overflowWrap: 'anywhere' }}
+        >
+          {t('req.review.changeReasonLine', { reason: r.reason })}
+        </div>
+      ))}
+    </div>
+  )
+}
+
 /** Why Finance flagged this purchase's line: red edge, who flagged it, the reason in plain sight. Nothing for an unflagged purchase. */
 function FinanceFlagNote({ purchase }: { purchase: ReviewPurchaseRow }) {
   const { t } = useTranslation()
@@ -320,6 +360,8 @@ export function useOrganizerReview(
     /** The price after the vendor's discount; empty means no discount. */
     discounted: string
     currency: string
+    /** Why the purchase is changed: required (the approver reads it). */
+    reason: string
   } | null>(null)
   const [receiptsFor, setReceiptsFor] = useState<string | null>(null)
   // The purchase that is being given a receipt photo (playbook #140), with the words that name it in the dialog.
@@ -465,6 +507,7 @@ export function useOrganizerReview(
       price: String(num(p.actual_unit_price)),
       discounted: hasDiscount(p) ? String(num(p.discounted_unit_price)) : '',
       currency: p.currency_code,
+      reason: '',
     })
   }
   const saveEdit = (p: ReviewPurchaseRow) => {
@@ -500,9 +543,14 @@ export function useOrganizerReview(
       setEditing(null)
       return
     }
+    if (editing.reason.trim() === '') {
+      addToast({ message: t('req.review.changeReasonRequired'), type: 'error' })
+      return
+    }
     void editPurchase({
       variables: {
         purchaseId: p.id,
+        reason: editing.reason.trim(),
         qty: qtyChanged ? qty : undefined,
         actualUnitPrice: priceChanged ? price : undefined,
         // Sent only when it changed; null takes the discount off.
@@ -557,6 +605,7 @@ export function useOrganizerReview(
     editing,
     setEditing,
     editSaving,
+    changeReasons: review?.change_reasons ?? [],
     startEdit,
     saveEdit,
     receiptsFor,
@@ -718,6 +767,26 @@ export function ReviewPurchasesCell({
                     </option>
                   ))}
                 </select>
+                <input
+                  aria-label={t('req.review.changeReasonOf', { item: f.lineName })}
+                  placeholder={t('req.review.changeReasonPlaceholder')}
+                  value={editing.reason}
+                  maxLength={500}
+                  onChange={(e) => {
+                    ctl.setEditing({ ...editing, reason: e.target.value })
+                  }}
+                  style={{
+                    flex: '1 1 100%',
+                    height: '36px',
+                    borderRadius: '8px',
+                    border: `1px solid ${editing.reason.trim() === '' ? theme.danger : theme.borderField}`,
+                    background: theme.bgSurface,
+                    color: theme.textPrimary,
+                    padding: '0 10px',
+                    fontSize: '13px',
+                    boxSizing: 'border-box',
+                  }}
+                />
                 <ActionButton
                   variant="solid"
                   size="sm"
@@ -751,6 +820,7 @@ export function ReviewPurchasesCell({
                   <div style={{ fontSize: '13px', color: theme.textSecondary }}>
                     {p.vendor_name ?? '—'} · {t('req.review.boughtBy')}: {p.bought_by_name ?? '—'}
                   </div>
+                  <PurchaseReasonNote reasons={reasonsForPurchase(ctl.changeReasons, p.id)} />
                   {p.over_tolerance && (
                     <div style={{ marginTop: '4px' }}>
                       <Badge variant={p.tolerance_approved_by ? 'success' : 'danger'}>
@@ -857,6 +927,7 @@ export function ReviewPurchasesCell({
                   <div style={{ fontSize: '12px', color: theme.textSecondary }}>
                     {p.vendor_name ?? '—'} · {t('req.review.boughtBy')}: {p.bought_by_name ?? '—'}
                   </div>
+                  <PurchaseReasonNote reasons={reasonsForPurchase(ctl.changeReasons, p.id)} />
                   {ctl.canChangeReceipt(p) && (
                     <div>
                       <ActionButton
@@ -969,6 +1040,12 @@ export function ReviewLineDetails({
   )
   const small = { fontSize: '13px', color: theme.textSecondary } as const
   const changedOnes = f.purchases.filter(changedPurchase)
+  // Why the organizer made each change on this line (migration 341): the line's own, then its purchases'
+  const lineReasons = reasonsForLine(
+    ctl.changeReasons,
+    line.id,
+    f.purchases.map((p) => p.id),
+  )
 
   return (
     <div
@@ -1119,6 +1196,25 @@ export function ReviewLineDetails({
           {f.purchases.length > 0 && f.shortfall > 0.0001 && (
             <div style={small}>{t('req.review.notBought', { n: fmt(f.shortfall) })}</div>
           )}
+        </div>
+      )}
+      {lineReasons.length > 0 && (
+        <div data-testid="review-reasons" style={{ gridColumn: '1 / -1' }}>
+          {heading(t('req.review.detailWhy'))}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            {lineReasons.map((r) => (
+              <div
+                key={r.id}
+                style={{ fontSize: '13px', color: theme.textPrimary, overflowWrap: 'anywhere' }}
+              >
+                <span style={{ fontWeight: 600 }}>
+                  {t(REASON_KIND_KEYS[r.kind] ?? 'req.review.reasonKindChange')}:{' '}
+                </span>
+                {r.reason}
+                {r.by_name && <span style={{ color: theme.textSecondary }}> — {r.by_name}</span>}
+              </div>
+            ))}
+          </div>
         </div>
       )}
       {f.added && (
