@@ -80,6 +80,12 @@ import {
 } from '../lib/requisitionReview.js'
 import { requisitionReason } from '../lib/requisitionReason.js'
 import {
+  UNDO_DELIVERY_PO_STATUSES,
+  planDeliveryUndo,
+  reduceDirectDeliveryCost,
+  undoDeliveryReason,
+} from '../lib/undoDirectDelivery.js'
+import {
   planPurchaseReduction,
   splitStockQuantity,
   undoBlockedReason,
@@ -3076,7 +3082,7 @@ async function assertQtyNotBelowReceivedGW(
   const received = parseFloat(String(row.qty_received ?? '0'))
   if (received - nextQty > 0.00005)
     throw new Error(
-      `"${String(row.description ?? 'The item')}" already has ${received} received, so its quantity cannot go below that. Reverse the receipt first, or keep at least ${received}`,
+      `"${String(row.description ?? 'The item')}" already has ${received} received, so its quantity cannot go below that. Reverse the receipt (or undo the jobsite delivery) on the purchase order first, or keep at least ${received}`,
     )
 }
 
@@ -17681,6 +17687,140 @@ export const resolvers = {
           return { poId: args.poId, status: statusNow }
         },
       )
+    },
+
+    // Undo (part of) a delivery that went straight to the jobsite (playbook #150). recordDirectDelivery creates no receipt row, so
+    // reverseReceipt cannot reach it: this takes the quantity back off the line, lowers the project cost it booked, and writes the
+    // reason to the PO's Log and the audit trail. Same people as reverseReceipt.
+    undoDirectDelivery: async (
+      _: unknown,
+      args: {
+        poId: string
+        input: { lines: { po_line_id: string; qty: number }[]; reason?: string | null }
+      },
+      ctx: GQLContext,
+    ) => {
+      if (!ctx.auth) throw new Error('Unauthorized')
+      const auth = ctx.auth as GWAuth
+      // Judged first: a refused reason leaves nothing read or written.
+      const reasonCheck = undoDeliveryReason(args.input.reason)
+      if (reasonCheck.problem) throw new Error(reasonCheck.problem)
+      if (auth.role !== 'system_admin' && auth.role !== 'company_admin') {
+        const perms = await loadPermissions(auth.userId, auth.companyId)
+        if (!meetsLevel(perms['procurement.po.reverse_receipt'], 'edit'))
+          throw new Error("Requires 'edit' access to 'procurement.po.reverse_receipt'")
+      }
+      const wanted = args.input.lines
+      if (!Array.isArray(wanted) || wanted.length === 0)
+        throw new Error('Choose at least one item to undo')
+      if (new Set(wanted.map((l) => l.po_line_id)).size !== wanted.length)
+        throw new Error('An item is listed twice')
+
+      const result = await withTransaction(
+        { companyId: auth.companyId, userId: auth.userId, role: auth.role },
+        async (client) => {
+          const po = await client.query<Record<string, unknown>>(
+            'SELECT * FROM purchase_orders WHERE id=$1 AND company_id=$2 FOR UPDATE',
+            [args.poId, auth.companyId],
+          )
+          const poRow = po.rows.at(0)
+          if (!poRow) throw new Error('PO not found')
+          const poStatus = poRow.status as string
+          if (!UNDO_DELIVERY_PO_STATUSES.includes(poStatus))
+            throw new Error(
+              `A delivery cannot be undone on a PO with status '${poStatus}'. Once Finance has accepted the order, use PO Returns to send goods back.`,
+            )
+          if (
+            poRow.purpose !== 'project' ||
+            !poRow.linked_project_id ||
+            poRow.delivery_destination !== 'jobsite'
+          )
+            throw new Error(
+              'Only a delivery straight to the jobsite is undone here: this PO is not a project PO delivered to the jobsite (a receipt is reversed from its Store In page)',
+            )
+
+          const summary: string[] = []
+          for (const l of wanted) {
+            const lineRes = await client.query<{
+              id: string
+              description: string | null
+              qty_received: string | null
+            }>(
+              `SELECT id, description, qty_received FROM po_lines WHERE id=$1 AND po_id=$2 FOR UPDATE`,
+              [l.po_line_id, args.poId],
+            )
+            const line = lineRes.rows.at(0)
+            if (!line) throw new Error('One of the items is not a line of this purchase order')
+            const name = line.description ?? 'The item'
+            const received = parseFloat(String(line.qty_received ?? '0'))
+            const plan = planDeliveryUndo(received, Number(l.qty))
+            if (plan.problem) throw new Error(`"${name}": ${plan.problem}`)
+
+            // A line that ALSO arrived through a receipt is reversed from that receipt, never from here: this would
+            // take quantity that belongs to the receipt's own stock movements.
+            const viaReceipt = await client.query(
+              `SELECT 1 FROM po_receipt_lines prl JOIN po_receipts pr ON pr.id = prl.receipt_id
+               WHERE prl.po_line_id=$1 AND pr.status IN ('draft','confirmed') LIMIT 1`,
+              [line.id],
+            )
+            if (viaReceipt.rows[0])
+              throw new Error(
+                `"${name}" also has a receipt: reverse that receipt from its Store In page instead`,
+              )
+            await assertNoVendorInvoiceLineConflict(client, [line.id])
+            const returned = await client.query<{ return_number: string }>(
+              `SELECT pr.return_number FROM po_return_items pri JOIN po_returns pr ON pr.id = pri.return_id
+               WHERE pri.po_line_id=$1 LIMIT 1`,
+              [line.id],
+            )
+            if (returned.rows[0])
+              throw new Error(
+                `"${name}" is already covered by vendor return ${returned.rows[0].return_number}: reconcile that first`,
+              )
+
+            await client.query(`UPDATE po_lines SET qty_received=$2 WHERE id=$1`, [
+              line.id,
+              plan.remaining,
+            ])
+            await reduceDirectDeliveryCost(client, line.id, received, plan.remaining)
+            // A custom item that was queued for the store keeper's catalog worklist by this delivery: gone when nothing
+            // is delivered any more, smaller otherwise; one that was already resolved stays as it is.
+            if (plan.remaining <= 0)
+              await client.query(
+                `DELETE FROM pending_product_catalog_items WHERE po_line_id=$1 AND status='pending' AND source='direct_delivery'`,
+                [line.id],
+              )
+            else
+              await client.query(
+                `UPDATE pending_product_catalog_items SET qty=$2 WHERE po_line_id=$1 AND status='pending' AND source='direct_delivery'`,
+                [line.id, plan.remaining],
+              )
+            summary.push(`${name} -${Number(l.qty)} (${received} to ${plan.remaining})`)
+          }
+
+          await client.query(
+            `INSERT INTO po_approval_log (po_id, from_status, to_status, actor_id, action, notes) VALUES ($1,$2,$2,$3,'delivery_undone',$4)`,
+            [
+              args.poId,
+              poStatus,
+              auth.userId,
+              `Jobsite delivery undone: ${summary.join('; ')}. Reason: ${reasonCheck.value}`,
+            ],
+          )
+          await logAudit({
+            userId: auth.userId,
+            companyId: auth.companyId,
+            action: 'delivery_undone',
+            tableName: 'purchase_orders',
+            recordId: args.poId,
+            newValues: { lines: wanted, reason: reasonCheck.value },
+            client,
+          })
+          return { poId: args.poId, status: poStatus }
+        },
+      )
+      void publishEntityChanged(auth.companyId, 'purchase_order', args.poId, 'updated')
+      return result
     },
 
     attachReceiptPhoto: async (

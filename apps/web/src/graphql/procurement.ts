@@ -395,6 +395,16 @@ export const RECORD_DIRECT_DELIVERY = gql`
   }
 `
 
+// Take back (part of) a delivery that went straight to the jobsite: it has no receipt to reverse (playbook #150).
+export const UNDO_DIRECT_DELIVERY = gql`
+  mutation UndoDirectDelivery($poId: ID!, $input: UndoDirectDeliveryInput!) {
+    undoDirectDelivery(poId: $poId, input: $input) {
+      poId
+      status
+    }
+  }
+`
+
 // ── Store In (PO receipts, company-wide) ──────────────────────────────────────
 
 const PO_RECEIPT_FIELDS = gql`

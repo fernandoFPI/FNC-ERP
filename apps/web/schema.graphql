@@ -3437,6 +3437,18 @@
     status: String!
   }
 
+  # One item of a jobsite delivery to take back, and why (playbook #150). The reason is nullable here so an older tab gets the
+  # sentence "Write the reason for undoing this delivery" and not a validation error; the server requires it.
+  input UndoDeliveryLineInput {
+    po_line_id: ID!
+    qty: Float!
+  }
+
+  input UndoDirectDeliveryInput {
+    lines: [UndoDeliveryLineInput!]!
+    reason: String
+  }
+
   input VendorInput {
     name: String!
     legal_name: String
@@ -3477,6 +3489,7 @@
     reverseReceipt(id: ID!, reason: String!): POReceipt!
     addPOLogNote(poId: ID!, note: String!): POApprovalLogEntry!
     recordDirectDelivery(poId: ID!, input: DirectDeliveryInput!): DirectDeliveryResult!
+    undoDirectDelivery(poId: ID!, input: UndoDirectDeliveryInput!): DirectDeliveryResult!
     attachReceiptPhoto(receiptId: ID!, fileId: ID!, label: String): ReceiptPhoto!
   }
 

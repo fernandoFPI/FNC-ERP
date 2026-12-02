@@ -2776,6 +2776,7 @@ export type Mutation = {
   toggleRole: UserRole;
   triggerFXSync: Scalars['Boolean']['output'];
   unassignShift?: Maybe<Scalars['Boolean']['output']>;
+  undoDirectDelivery: DirectDeliveryResult;
   undoReviewStockInstead: Requisition;
   unlockUser: UserDetail;
   updateAccount: Account;
@@ -5338,6 +5339,12 @@ export type MutationToggleRoleArgs = {
 
 export type MutationUnassignShiftArgs = {
   employee_id: Scalars['ID']['input'];
+};
+
+
+export type MutationUndoDirectDeliveryArgs = {
+  input: UndoDirectDeliveryInput;
+  poId: Scalars['ID']['input'];
 };
 
 
@@ -10337,6 +10344,16 @@ export type TrialBalanceLine = {
   name: Scalars['String']['output'];
   total_credit: Scalars['String']['output'];
   total_debit: Scalars['String']['output'];
+};
+
+export type UndoDeliveryLineInput = {
+  po_line_id: Scalars['ID']['input'];
+  qty: Scalars['Float']['input'];
+};
+
+export type UndoDirectDeliveryInput = {
+  lines: Array<UndoDeliveryLineInput>;
+  reason?: InputMaybe<Scalars['String']['input']>;
 };
 
 export type UpdateCompanyInput = {

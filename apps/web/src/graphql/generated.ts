@@ -1893,6 +1893,14 @@ export type RecordDirectDeliveryMutationVariables = Exact<{
 
 export type RecordDirectDeliveryMutation = { recordDirectDelivery: { poId: string, status: string } };
 
+export type UndoDirectDeliveryMutationVariables = Exact<{
+  poId: string | number;
+  input: Types.UndoDirectDeliveryInput;
+}>;
+
+
+export type UndoDirectDeliveryMutation = { undoDirectDelivery: { poId: string, status: string } };
+
 export type PoReceiptFieldsFragment = { id: string, po_id: string | null, po_number: string | null, vendor_name: string | null, received_from_name: string | null, base_currency_code: string | null, receipt_number: string | null, receipt_date: string | null, location_name: string | null, notes: string | null, received_by_email: string | null, received_by_name: string | null, location_notes: string | null, created_at: string | null, is_invoiced: boolean | null, status: string, confirmed_at: string | null, reversed_at: string | null, reversal_reason: string | null, reversed_by_email: string | null, lines: Array<{ po_line_id: string, description: string | null, product_name: string | null, product_name_ar: string | null, sku: string | null, uom: string | null, unit_price: string | null, currency_code: string | null, fx_rate_to_base: string | null, qty_received: string }>, photos: Array<{ id: string, fileId: string, label: string | null, category: string, originalFilename: string, downloadUrl: string | null, createdAt: string }> };
 
 export type ReceivablePurchaseOrdersQueryVariables = Exact<{
