@@ -59,7 +59,7 @@ async function makeStockOnlyReqAtSourcing(qty: number): Promise<{ reqId: string;
   await receive(productId, warehouseId, qty)
   const created = await resolvers.Mutation.createRequisition(
     null,
-    { input: { purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty, unit_price: 1 }] } },
+    { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty, unit_price: 1 }] } },
     ctx as never,
   )
   const reqId = (created as { id: string }).id
@@ -89,7 +89,7 @@ async function makeReqWithOneChildAtSourcing(
   const productId = await makeProduct('withchild')
   const created = await resolvers.Mutation.createRequisition(
     null,
-    { input: { purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty, unit_price: 1 }] } },
+    { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty, unit_price: 1 }] } },
     ctx as never,
   )
   const reqId = (created as { id: string }).id
@@ -246,7 +246,7 @@ describe('completion evaluator — Store Out confirm', () => {
     await receive(productId, warehouseId, 6)
     const created = await resolvers.Mutation.createRequisition(
       null,
-      { input: { purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: 6, unit_price: 1 }] } },
+      { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: 6, unit_price: 1 }] } },
       ctx as never,
     )
     const reqId = (created as { id: string }).id
@@ -327,7 +327,7 @@ describe('closeRequisitionLine', () => {
     const productId = await makeProduct('notyetsourcing')
     const created = await resolvers.Mutation.createRequisition(
       null,
-      { input: { purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: 2, unit_price: 1 }] } },
+      { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: 2, unit_price: 1 }] } },
       ctx as never,
     )
     const reqId = (created as { id: string }).id
@@ -380,7 +380,7 @@ describe('cancelRequisition', () => {
     const created = await resolvers.Mutation.createRequisition(
       null,
       {
-        input: {
+        input: { reason: 'Test purpose',
           purpose: 'stock',
           lines: [
             { product_id: stockProductId, description: 'from stock', qty: 4, unit_price: 1 },

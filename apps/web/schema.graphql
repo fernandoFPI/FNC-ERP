@@ -3049,6 +3049,8 @@
     linkedMoNumber: String
     purpose: String
     delivery_destination: String
+    # Why the requisition is needed, in the creator's words (migration 342); null on older ones and on purposes that are not asked for it
+    reason: String
     priority: String
     expected_delivery_date: String
     organizer_id: ID
@@ -3297,6 +3299,9 @@
     branch_id: ID
     assigned_receiver_id: ID
     notes: String
+    # Why the requisition is needed (migration 342). Required for General Stock and Project Supply, enforced by the server; nullable here so an
+    # older browser tab gets the sentence "Write the purpose of this requisition" instead of a validation error.
+    reason: String
     expected_delivery_date: String
     # G1 Phase 3 — third call-site migration (Manufacturing Order); mirrors
     # PurchaseOrder.linkedMoId, propagated onto the forked child PO by

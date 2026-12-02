@@ -102,7 +102,7 @@ async function makeReqAtPendingApproval(opts: {
   const productId = opts.productId ?? (await makeProduct('approval'))
   const created = await resolvers.Mutation.createRequisition(
     null,
-    { input: { purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: opts.qtyOrdered, unit_price: 1 }] } },
+    { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: opts.qtyOrdered, unit_price: 1 }] } },
     ctx as never,
   )
   const reqId = (created as { id: string }).id
@@ -192,7 +192,7 @@ describe('approveRequisition', () => {
     const productId = await makeProduct('badstatus')
     const created = await resolvers.Mutation.createRequisition(
       null,
-      { input: { purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: 1, unit_price: 1 }] } },
+      { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: 1, unit_price: 1 }] } },
       ctx as never,
     )
     await expect(
@@ -247,7 +247,7 @@ describe('approveRequisition', () => {
     await receive(productId, warehouseId, 10)
     const created = await resolvers.Mutation.createRequisition(
       null,
-      { input: { purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: 5, unit_price: 1 }] } },
+      { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: 5, unit_price: 1 }] } },
       ctx as never,
     )
     const reqId = (created as { id: string }).id
@@ -301,7 +301,7 @@ describe('approveRequisition', () => {
     const created = await resolvers.Mutation.createRequisition(
       null,
       {
-        input: {
+        input: { reason: 'Test purpose',
           purpose: 'stock',
           lines: [
             { product_id: productA, description: 'from wh1', qty: 3, unit_price: 1 },

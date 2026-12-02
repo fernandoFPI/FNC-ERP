@@ -184,7 +184,7 @@ describe('createRequisition', () => {
     const productId = await makeProduct('create')
     const created = await resolvers.Mutation.createRequisition(
       null,
-      { input: { purpose: 'stock', lines: [{ product_id: productId, description: 'test line', qty: 5, unit_price: 10 }] } },
+      { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ product_id: productId, description: 'test line', qty: 5, unit_price: 10 }] } },
       ctx as never,
     )
     expect((created as { status: string }).status).toBe('draft')
@@ -201,7 +201,7 @@ describe('createRequisition', () => {
 
   it('rejects a requisition with no lines', async () => {
     await expect(
-      resolvers.Mutation.createRequisition(null, { input: { purpose: 'stock', lines: [] } }, ctx as never),
+      resolvers.Mutation.createRequisition(null, { input: { reason: 'Test purpose', purpose: 'stock', lines: [] } }, ctx as never),
     ).rejects.toThrow(/at least one line/i)
   })
 })
@@ -211,7 +211,7 @@ describe('submitRequisitionToInventoryCheck', () => {
     const productId = await makeProduct('submit')
     const created = await resolvers.Mutation.createRequisition(
       null,
-      { input: { purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: 1, unit_price: 1 }] } },
+      { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: 1, unit_price: 1 }] } },
       ctx as never,
     )
     const reqId = (created as { id: string }).id
@@ -239,7 +239,7 @@ describe('submitRequisitionToInventoryCheck', () => {
     const productId = await makeProduct('badstatus')
     const created = await resolvers.Mutation.createRequisition(
       null,
-      { input: { purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: 1, unit_price: 1 }] } },
+      { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: 1, unit_price: 1 }] } },
       ctx as never,
     )
     const reqId = (created as { id: string }).id
@@ -255,7 +255,7 @@ describe('confirmRequisitionInventoryCheck reservation', () => {
   async function makeReqAtInventoryCheck(productId: string, qtyOrdered: number) {
     const created = await resolvers.Mutation.createRequisition(
       null,
-      { input: { purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: qtyOrdered, unit_price: 10 }] } },
+      { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: qtyOrdered, unit_price: 10 }] } },
       ctx as never,
     )
     const reqId = (created as { id: string }).id
@@ -566,7 +566,7 @@ describe('requisitionLineProductAvailability (reselect-item preview)', () => {
   async function makeReqAtInventoryCheck(productId: string, qtyOrdered: number) {
     const created = await resolvers.Mutation.createRequisition(
       null,
-      { input: { purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: qtyOrdered, unit_price: 10 }] } },
+      { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: qtyOrdered, unit_price: 10 }] } },
       ctx as never,
     )
     const reqId = (created as { id: string }).id
@@ -656,7 +656,7 @@ describe('applyRequisitionEditChanges releases stock reservations', () => {
   async function makeReqAtMarketPricing(productId: string, qtyOrdered: number, qtyFromStock: number) {
     const created = await resolvers.Mutation.createRequisition(
       null,
-      { input: { purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: qtyOrdered, unit_price: 10 }] } },
+      { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: qtyOrdered, unit_price: 10 }] } },
       ctx as never,
     )
     const reqId = (created as { id: string }).id
@@ -745,7 +745,7 @@ describe('requisitionStockAvailability', () => {
   async function makeReqAtInventoryCheck(productId: string, qtyOrdered: number) {
     const created = await resolvers.Mutation.createRequisition(
       null,
-      { input: { purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: qtyOrdered, unit_price: 10 }] } },
+      { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: qtyOrdered, unit_price: 10 }] } },
       ctx as never,
     )
     const reqId = (created as { id: string }).id

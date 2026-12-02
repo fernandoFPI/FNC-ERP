@@ -9601,6 +9601,7 @@ export type Requisition = {
   projectName?: Maybe<Scalars['String']['output']>;
   project_id?: Maybe<Scalars['ID']['output']>;
   purpose?: Maybe<Scalars['String']['output']>;
+  reason?: Maybe<Scalars['String']['output']>;
   requisition_number: Scalars['String']['output'];
   review?: Maybe<RequisitionReview>;
   status: Scalars['String']['output'];
@@ -9646,6 +9647,7 @@ export type RequisitionInput = {
   priority?: InputMaybe<Scalars['String']['input']>;
   project_id?: InputMaybe<Scalars['ID']['input']>;
   purpose?: InputMaybe<Scalars['String']['input']>;
+  reason?: InputMaybe<Scalars['String']['input']>;
 };
 
 export type RequisitionLineInput = {

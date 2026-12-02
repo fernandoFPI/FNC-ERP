@@ -81,7 +81,7 @@ async function createDirect(
   return (await resolvers.Mutation.createRequisition(
     null,
     {
-      input: {
+      input: { reason: 'Test purpose',
         purpose: 'direct_supply',
         project_id: projectId,
         lines: lines.map(lineInput),
@@ -361,7 +361,7 @@ describe('creating a direct supply requisition', () => {
   it('leaves the other purposes as they were', async () => {
     const stock = (await resolvers.Mutation.createRequisition(
       null,
-      { input: { purpose: 'stock', lines: [{ description: 'x', qty: 1, unit_price: 1 }] } },
+      { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ description: 'x', qty: 1, unit_price: 1 }] } },
       createCtx() as never,
     )) as { id: string; delivery_destination: string | null }
     expect(stock.delivery_destination).toBeNull()
@@ -369,7 +369,7 @@ describe('creating a direct supply requisition', () => {
     const project = (await resolvers.Mutation.createRequisition(
       null,
       {
-        input: {
+        input: { reason: 'Test purpose',
           purpose: 'project',
           project_id: projectId,
           delivery_destination: 'inventory',
@@ -413,7 +413,7 @@ describe('submitting for approval', () => {
   it('is refused for a requisition of another purpose', async () => {
     const stock = (await resolvers.Mutation.createRequisition(
       null,
-      { input: { purpose: 'stock', lines: [{ description: 'x', qty: 1, unit_price: 5 }] } },
+      { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ description: 'x', qty: 1, unit_price: 5 }] } },
       createCtx() as never,
     )) as { id: string }
     await expect(submitDirect(stock.id)).rejects.toThrow('Only a direct supply requisition')
@@ -488,7 +488,7 @@ describe('the stages a direct supply never visits', () => {
   it('still lets every other requisition be submitted to inventory check', async () => {
     const stock = (await resolvers.Mutation.createRequisition(
       null,
-      { input: { purpose: 'stock', lines: [{ description: 'x', qty: 1, unit_price: 5 }] } },
+      { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ description: 'x', qty: 1, unit_price: 5 }] } },
       createCtx() as never,
     )) as { id: string }
     const result = (await resolvers.Mutation.submitRequisitionToInventoryCheck(

@@ -137,7 +137,7 @@ async function reachFinanceReview(): Promise<Fixture> {
   const created = (await M.createRequisition(
     null,
     {
-      input: {
+      input: { reason: 'Test purpose',
         purpose: 'direct_supply',
         project_id: projectId,
         lines: [1, 2, 3].map((n) => ({

@@ -90,7 +90,7 @@ async function makeRequisition(status: string, specs: LineSpec[]): Promise<Req> 
   }
   const created = (await resolvers.Mutation.createRequisition(
     null,
-    { input: { purpose: 'stock', lines } },
+    { input: { reason: 'Test purpose', purpose: 'stock', lines } },
     { auth: { ...(ctxFor('owner') as { auth: object }).auth, role: 'system_admin' } } as never,
   )) as { id: string }
   await pool.query(`UPDATE requisitions SET status=$1 WHERE id=$2`, [status, created.id])

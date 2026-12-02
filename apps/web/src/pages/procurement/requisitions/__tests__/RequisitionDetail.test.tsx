@@ -1889,6 +1889,70 @@ describe('RequisitionDetail progress bar and Summary', () => {
     expect(screen.queryByText('Main Branch')).not.toBeInTheDocument()
   })
 
+  describe('purpose of the request and delivery, under "All details"', () => {
+    afterEach(async () => {
+      if (i18n.language !== 'en') {
+        await act(async () => {
+          await i18n.changeLanguage('en')
+        })
+      }
+    })
+
+    it('shows why the requisition is needed, only once "All details" is opened', async () => {
+      mockReq({ reason: 'Spare pipes for block B' })
+      await open()
+      expect(screen.queryByTestId('req-reason')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: /all details/i }))
+      expect(screen.getByTestId('req-reason')).toHaveTextContent('Spare pipes for block B')
+      expect(screen.getByText('Purpose of this request')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: /hide details/i }))
+      expect(screen.queryByTestId('req-reason')).not.toBeInTheDocument()
+    })
+
+    it('has no purpose field when the requisition has none (older requisitions, other purposes)', async () => {
+      mockReq({ reason: null })
+      await open()
+      fireEvent.click(screen.getByRole('button', { name: /all details/i }))
+      expect(screen.queryByTestId('req-reason')).not.toBeInTheDocument()
+      expect(screen.queryByText('Purpose of this request')).not.toBeInTheDocument()
+    })
+
+    it('says a project requisition goes straight to the jobsite', async () => {
+      mockReq({ purpose: 'project', delivery_destination: 'jobsite' })
+      await open()
+      expect(screen.queryByText('Straight to the jobsite')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: /all details/i }))
+      expect(screen.getByText('Delivery')).toBeInTheDocument()
+      expect(screen.getByText('Straight to the jobsite')).toBeInTheDocument()
+      expect(screen.queryByText('Into inventory (Store In)')).not.toBeInTheDocument()
+    })
+
+    it('says a project requisition goes into inventory', async () => {
+      mockReq({ purpose: 'project', delivery_destination: 'inventory' })
+      await open()
+      fireEvent.click(screen.getByRole('button', { name: /all details/i }))
+      expect(screen.getByText('Into inventory (Store In)')).toBeInTheDocument()
+      expect(screen.queryByText('Straight to the jobsite')).not.toBeInTheDocument()
+    })
+
+    it('has no delivery field when the requisition names no destination', async () => {
+      mockReq({ delivery_destination: null })
+      await open()
+      fireEvent.click(screen.getByRole('button', { name: /all details/i }))
+      expect(screen.queryByText('Delivery')).not.toBeInTheDocument()
+    })
+
+    it('reads in Arabic without raw keys', async () => {
+      await i18n.changeLanguage('ar')
+      mockReq({ reason: 'أنابيب احتياطية', purpose: 'project', delivery_destination: 'jobsite' })
+      await open()
+      fireEvent.click(screen.getByRole('button', { name: i18n.t('req.detail.allDetails') }))
+      expect(screen.getByTestId('req-reason')).toHaveTextContent('أنابيب احتياطية')
+      expect(screen.getByText(i18n.t('req.detail.deliveryJobsite'))).toBeInTheDocument()
+      expect(document.body.textContent).not.toMatch(/req.detail./)
+    })
+  })
+
   it('shows the manufacturing order only when there is one, and only under "All details"', async () => {
     mockReq({ linkedMoNumber: 'MO-0077' })
     await open()

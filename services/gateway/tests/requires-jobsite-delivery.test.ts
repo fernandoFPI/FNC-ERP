@@ -92,7 +92,7 @@ describe('requires_jobsite_delivery — createRequisition', () => {
     const created = (await resolvers.Mutation.createRequisition(
       null,
       {
-        input: {
+        input: { reason: 'Test purpose',
           purpose: 'project',
           delivery_destination: 'inventory',
           lines: [{ description: 'Cement bags', qty: 10, unit_price: 5 }],
@@ -113,7 +113,7 @@ describe('requires_jobsite_delivery — createRequisition', () => {
     const created = (await resolvers.Mutation.createRequisition(
       null,
       {
-        input: {
+        input: { reason: 'Test purpose',
           purpose: 'project',
           delivery_destination: 'inventory',
           lines: [{ description: 'Cement bags', qty: 10, unit_price: 5 }],
@@ -159,7 +159,7 @@ describe('requires_jobsite_delivery — applyRequisitionEditChanges (edit reques
     const created = (await resolvers.Mutation.createRequisition(
       null,
       {
-        input: {
+        input: { reason: 'Test purpose',
           purpose: 'project',
           notes: 'original notes',
           lines: [{ description: 'Cement bags', qty: 10, unit_price: 5 }],

@@ -210,6 +210,9 @@ export default function RequisitionForm() {
   const [priority, setPriority] = useState<'low' | 'high' | 'emergency'>('low')
   const [expectedDeliveryDate, setExpectedDeliveryDate] = useState('')
   const [notes, setNotes] = useState('')
+  // Why the requisition is needed: asked, and required, for General Stock and Project Supply (migration 342)
+  const [reason, setReason] = useState('')
+  const asksReason = purpose === 'stock' || purpose === 'project'
   const [lines, setLines] = useState<ReqLineDraft[]>([emptyLine()])
   // The currency of an expense claim or of an advance request (the two share the one selector).
   const [cashCurrency, setCashCurrency] = useState('IQD')
@@ -610,6 +613,14 @@ export default function RequisitionForm() {
           done: Boolean(deliveryDestination),
         })
       }
+      if (asksReason) {
+        requirements.push({
+          id: 'reason',
+          label: t('req.form.checkReason'),
+          message: t('req.form.pleaseWriteThePurpose'),
+          done: reason.trim() !== '',
+        })
+      }
       if (purpose === 'manufacturing') {
         requirements.push({
           id: 'mo',
@@ -794,6 +805,7 @@ export default function RequisitionForm() {
         branch_id: branchId || undefined,
         assigned_receiver_id: assignedReceiverId || undefined,
         notes: notes || undefined,
+        reason: asksReason ? reason.trim() || undefined : undefined,
         expected_delivery_date: expectedDeliveryDate || undefined,
         lines: realLines.map((l) => ({
           product_id: l.product_id || undefined,
@@ -1132,6 +1144,21 @@ export default function RequisitionForm() {
                         onChange={(e) => { setExpectedDeliveryDate(e.target.value); }}
                       />
                     </div>
+                  </div>
+                )}
+
+                {asksReason && (
+                  <div data-tour="req-reason">
+                    <Textarea
+                      field
+                      label={t('req.form.reason')}
+                      placeholder={t('req.form.reasonPlaceholder')}
+                      value={reason}
+                      onChange={(e) => {
+                        setReason(e.target.value)
+                      }}
+                      rows={2}
+                    />
                   </div>
                 )}
 

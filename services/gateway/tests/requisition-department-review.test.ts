@@ -56,7 +56,7 @@ async function pendingRequisition(): Promise<string> {
   const created = (await M.createRequisition(
     null,
     {
-      input: {
+      input: { reason: 'Test purpose',
         purpose: 'direct_supply',
         project_id: projectId,
         lines: [{ description: 'Item 1', qty: 10, unit_price: 12.5, uom: 'pc', requested_currency_code: 'USD' }],
@@ -276,7 +276,7 @@ describe('assigning', () => {
   it('refuses a requisition that is not waiting for approval', async () => {
     const created = (await M.createRequisition(
       null,
-      { input: { purpose: 'direct_supply', project_id: projectId, lines: [{ description: 'x', qty: 1, unit_price: 1, requested_currency_code: 'USD' }] } },
+      { input: { reason: 'Test purpose', purpose: 'direct_supply', project_id: projectId, lines: [{ description: 'x', qty: 1, unit_price: 1, requested_currency_code: 'USD' }] } },
       asAdmin('organizer'),
     )) as { id: string }
     await expect(assign(created.id, empIds.assignee)).rejects.toThrow(/waiting for approval/i)
@@ -562,7 +562,7 @@ describe('a stale review planted before a requisition enters the approval step',
   it('is cleared when it enters (defence in depth: it is also cleared on the way out)', async () => {
     const created = (await M.createRequisition(
       null,
-      { input: { purpose: 'direct_supply', project_id: projectId, lines: [{ description: 'x', qty: 1, unit_price: 1, requested_currency_code: 'USD' }] } },
+      { input: { reason: 'Test purpose', purpose: 'direct_supply', project_id: projectId, lines: [{ description: 'x', qty: 1, unit_price: 1, requested_currency_code: 'USD' }] } },
       asAdmin('organizer'),
     )) as { id: string }
     // a draft that somehow carries an approved review from an earlier life

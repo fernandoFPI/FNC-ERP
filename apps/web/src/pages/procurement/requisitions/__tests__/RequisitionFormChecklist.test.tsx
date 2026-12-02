@@ -107,6 +107,9 @@ const create = () => {
   fireEvent.click(screen.getByRole('button', { name: /create requisition/i }))
 }
 const toasts = () => useToastStore.getState().toasts.map((x) => x.message)
+const typeReason = (value = 'Restock the site store') => {
+  fireEvent.change(screen.getByPlaceholderText('Why is this needed?'), { target: { value } })
+}
 const typeLine = (description: string) => {
   fireEvent.change(screen.getAllByPlaceholderText('Description')[0], {
     target: { value: description },
@@ -117,30 +120,33 @@ describe('the "Before you create it" card', () => {
   it('is on the page for every purpose, titled and starting with what is missing', () => {
     mount()
     expect(within(card()).getByText(t('req.form.beforeYouCreate'))).toBeInTheDocument()
-    expect(openItems()).toEqual([t('req.form.checkLines')])
+    expect(openItems()).toEqual([t('req.form.checkReason'), t('req.form.checkLines')])
     expect(
-      within(card()).getByText(t('req.form.checklistProgress', { done: 0, total: 1 })),
+      within(card()).getByText(t('req.form.checklistProgress', { done: 0, total: 2 })),
     ).toBeInTheDocument()
   })
 
-  it('General stock: one thing to do, then ready', () => {
+  it('General stock: the purpose and a line to do, then ready', () => {
     mount()
     typeLine('Cement')
+    expect(openItems()).toEqual([t('req.form.checkReason')])
+    typeReason()
     expect(openItems()).toEqual([])
-    expect(doneItems()).toEqual([t('req.form.checkLines')])
+    expect(doneItems()).toEqual([t('req.form.checkReason'), t('req.form.checkLines')])
     expect(within(card()).getByText(t('req.form.checklistReady'))).toBeInTheDocument()
   })
 
-  it('Project supply asks for a project, a destination and a line, in that order', () => {
+  it('Project supply asks for a project, a destination, the purpose and a line, in that order', () => {
     mount()
     choose(t('req.form.projectSupply'))
     expect(openItems()).toEqual([
       t('req.form.checkProject'),
       t('req.form.checkDestination'),
+      t('req.form.checkReason'),
       t('req.form.checkLines'),
     ])
     expect(
-      within(card()).getByText(t('req.form.checklistProgress', { done: 0, total: 3 })),
+      within(card()).getByText(t('req.form.checklistProgress', { done: 0, total: 4 })),
     ).toBeInTheDocument()
   })
 
@@ -153,7 +159,7 @@ describe('the "Before you create it" card', () => {
     if (!destination) throw new Error('no destination box')
     fireEvent.change(destination, { target: { value: 'inventory' } })
     expect(doneItems()).toEqual([t('req.form.checkProject'), t('req.form.checkDestination')])
-    expect(openItems()).toEqual([t('req.form.checkLines')])
+    expect(openItems()).toEqual([t('req.form.checkReason'), t('req.form.checkLines')])
   })
 
   it('Manufacturing asks for the order; Direct supply for a project and a price on every line', () => {
@@ -181,7 +187,31 @@ describe('the "Before you create it" card', () => {
   it('asks for a branch only when the company has branches', () => {
     branches = [{ id: 'b1', name: 'Erbil', isActive: true }]
     mount()
-    expect(openItems()).toEqual([t('req.form.checkBranch'), t('req.form.checkLines')])
+    expect(openItems()).toEqual([
+      t('req.form.checkReason'),
+      t('req.form.checkBranch'),
+      t('req.form.checkLines'),
+    ])
+  })
+
+  it('only General stock and Project supply ask for the purpose', () => {
+    mount()
+    expect(openItems()).toContain(t('req.form.checkReason'))
+    for (const name of ['manufacturingBom', 'directSupply', 'expense', 'advance']) {
+      choose(t(`req.form.${name}`))
+      expect(openItems()).not.toContain(t('req.form.checkReason'))
+      expect(screen.queryByPlaceholderText('Why is this needed?')).not.toBeInTheDocument()
+    }
+    choose(t('req.form.projectSupply'))
+    expect(openItems()).toContain(t('req.form.checkReason'))
+    expect(screen.getByPlaceholderText('Why is this needed?')).toBeInTheDocument()
+  })
+
+  it('a purpose of only spaces is still to do', () => {
+    mount()
+    typeLine('Cement')
+    typeReason('    ')
+    expect(openItems()).toEqual([t('req.form.checkReason')])
   })
 
   it('Expense wants one line with a category and an amount; Advance wants an amount', () => {
@@ -210,12 +240,12 @@ describe('the "Before you create it" card', () => {
 
 describe('the bar above the bottom navigation on a phone', () => {
   const nextLine = (item: string) =>
-    `${t('req.form.checklistProgress', { done: 0, total: 1 })} · ${t('req.form.checklistNext', { item })}`
+    `${t('req.form.checklistProgress', { done: 0, total: 2 })} · ${t('req.form.checklistNext', { item })}`
 
   it('says how many things are done and names the next one', () => {
     setWidth(390)
     mount()
-    expect(screen.getByText(nextLine(t('req.form.checkLines')))).toBeInTheDocument()
+    expect(screen.getByText(nextLine(t('req.form.checkReason')))).toBeInTheDocument()
   })
 
   it('names the first thing that is still missing, in the order the card lists them', () => {
@@ -224,7 +254,7 @@ describe('the bar above the bottom navigation on a phone', () => {
     choose(t('req.form.projectSupply'))
     expect(
       screen.getByText(
-        `${t('req.form.checklistProgress', { done: 0, total: 3 })} · ${t('req.form.checklistNext', { item: t('req.form.checkProject') })}`,
+        `${t('req.form.checklistProgress', { done: 0, total: 4 })} · ${t('req.form.checklistNext', { item: t('req.form.checkProject') })}`,
       ),
     ).toBeInTheDocument()
   })
@@ -233,6 +263,7 @@ describe('the bar above the bottom navigation on a phone', () => {
     setWidth(390)
     mount()
     typeLine('Cement')
+    typeReason()
     expect(screen.queryByText(/Next:/)).not.toBeInTheDocument()
   })
 
@@ -251,8 +282,18 @@ describe('Create names the first thing the card still lists', () => {
     message: string
   }[] = [
     {
+      name: 'no purpose on a general stock request',
+      setup: () => {
+        typeLine('Cement')
+      },
+      firstOpen: 'req.form.checkReason',
+      message: 'req.form.pleaseWriteThePurpose',
+    },
+    {
       name: 'no line on a general stock request',
-      setup: () => undefined,
+      setup: () => {
+        typeReason()
+      },
       firstOpen: 'req.form.checkLines',
       message: 'req.form.addAtLeastOneLine',
     },
@@ -261,6 +302,7 @@ describe('Create names the first thing the card still lists', () => {
       setup: () => {
         choose(t('req.form.projectSupply'))
         typeLine('Rebar')
+        typeReason()
       },
       firstOpen: 'req.form.checkProject',
       message: 'req.form.pleaseSelectAProject',
@@ -314,6 +356,7 @@ describe('Create names the first thing the card still lists', () => {
   it('names the destination once the project is there', () => {
     mount('/procurement/requisitions/new?projectId=proj-1')
     typeLine('Rebar')
+    typeReason()
     expect(openItems()).toEqual([t('req.form.checkDestination')])
     create()
     expect(toasts()).toEqual([t('req.form.pleaseSelectADeliveryDestination')])
@@ -323,6 +366,7 @@ describe('Create names the first thing the card still lists', () => {
     branches = [{ id: 'b1', name: 'Erbil', isActive: true }]
     mount()
     typeLine('Cement')
+    typeReason()
     expect(openItems()[0]).toBe(t('req.form.checkBranch'))
     create()
     expect(toasts()).toEqual([t('req.form.pleaseSelectABranch')])
@@ -340,6 +384,7 @@ describe('Create names the first thing the card still lists', () => {
   it('creates the request once the card has nothing left to list', async () => {
     mount()
     typeLine('Cement')
+    typeReason()
     expect(openItems()).toEqual([])
     create()
     await waitFor(() => {

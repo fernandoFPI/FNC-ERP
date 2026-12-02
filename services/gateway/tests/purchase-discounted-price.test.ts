@@ -90,7 +90,7 @@ async function reachBuying(): Promise<{ reqId: string; lines: string[] }> {
   const created = (await M.createRequisition(
     null,
     {
-      input: {
+      input: { reason: 'Test purpose',
         purpose: 'direct_supply',
         project_id: projectId,
         lines: [1, 2].map((n) => ({

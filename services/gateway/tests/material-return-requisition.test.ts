@@ -96,7 +96,7 @@ async function makeStoreOut(opts: { qty: number; source: 'own' | 'factory'; conf
   const created = (await resolvers.Mutation.createRequisition(
     null,
     {
-      input: {
+      input: { reason: 'Test purpose',
         purpose: 'project',
         project_id: projectId,
         delivery_destination: 'inventory',

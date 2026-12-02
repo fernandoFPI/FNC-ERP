@@ -78,6 +78,7 @@ import {
   type ReviewCounts,
   type ReviewReasonKind,
 } from '../lib/requisitionReview.js'
+import { requisitionReason } from '../lib/requisitionReason.js'
 import {
   planPurchaseReduction,
   splitStockQuantity,
@@ -37238,6 +37239,8 @@ const phase5MutationResolvers = {
         branch_id?: string
         assigned_receiver_id?: string
         notes?: string
+        // why the requisition is needed (migration 342): required for General Stock and Project Supply
+        reason?: string
         expected_delivery_date?: string
         linked_mo_id?: string
         lines: {
@@ -37258,6 +37261,8 @@ const phase5MutationResolvers = {
     await requirePermGW(ctx.auth, 'procurement.po.edit', 'edit')
     const i = args.input
     if (!i.lines || i.lines.length === 0) throw new Error('A requisition needs at least one line')
+    const reasonCheck = requisitionReason(i.purpose, i.reason)
+    if (reasonCheck.problem) throw new Error(reasonCheck.problem)
     // Direct supply: tied to a project, a currency on every line, delivered to the jobsite (lib/directSupply.ts).
     const directSupply = isDirectSupply(i.purpose)
     if (directSupply) {
@@ -37326,8 +37331,8 @@ const phase5MutationResolvers = {
           ? i.priority
           : 'low'
         const req = await client.query(
-          `INSERT INTO requisitions (company_id, branch_id, requisition_number, project_id, purpose, delivery_destination, priority, organizer_id, assigned_receiver_id, notes, expected_delivery_date, linked_mo_id, status)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'draft') RETURNING *`,
+          `INSERT INTO requisitions (company_id, branch_id, requisition_number, project_id, purpose, delivery_destination, priority, organizer_id, assigned_receiver_id, notes, expected_delivery_date, linked_mo_id, reason, status)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'draft') RETURNING *`,
           [
             requireAuth(ctx).companyId,
             i.branch_id ?? null,
@@ -37341,6 +37346,7 @@ const phase5MutationResolvers = {
             i.notes ?? null,
             i.expected_delivery_date ?? null,
             i.purpose === 'manufacturing' ? (i.linked_mo_id ?? null) : null,
+            reasonCheck.value,
           ],
         )
         const reqRow = req.rows[0] as Record<string, unknown>

@@ -49,7 +49,7 @@ async function makeChildPOAtBought(): Promise<{ poId: string }> {
   const productId = await makeProduct('bought')
   const created = await resolvers.Mutation.createRequisition(
     null,
-    { input: { purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: 5, unit_price: 1 }] } },
+    { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: 5, unit_price: 1 }] } },
     ctx as never,
   )
   const reqId = (created as { id: string }).id

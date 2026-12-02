@@ -74,7 +74,7 @@ async function makeReq(organizer: string, status: string, branch: string | null 
   )
   const created = await resolvers.Mutation.createRequisition(
     null,
-    { input: { purpose: 'stock', lines: [{ product_id: p.rows[0]!.id, description: 'x', qty: 1, unit_price: 1 }] } },
+    { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ product_id: p.rows[0]!.id, description: 'x', qty: 1, unit_price: 1 }] } },
     ctxs.admin as never,
   )
   const id = (created as { id: string }).id

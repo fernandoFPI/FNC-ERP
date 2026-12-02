@@ -790,7 +790,7 @@ describe('equipment never goes through the Material Return or billing paths', ()
     const created = (await resolvers.Mutation.createRequisition(
       null,
       {
-        input: {
+        input: { reason: 'Test purpose',
           purpose: 'project',
           project_id: projectId,
           delivery_destination: 'inventory',

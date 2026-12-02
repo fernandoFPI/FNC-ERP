@@ -144,7 +144,7 @@ async function reachReview(by: Who = 'buyer'): Promise<Bought> {
   const created = (await M.createRequisition(
     null,
     {
-      input: {
+      input: { reason: 'Test purpose',
         purpose: 'direct_supply',
         project_id: projectId,
         lines: [1, 2].map((n) => ({
@@ -371,7 +371,7 @@ describe('after the last purchase the requisition goes to the organizer, and no 
     const created = (await M.createRequisition(
       null,
       {
-        input: {
+        input: { reason: 'Test purpose',
           purpose: 'direct_supply',
           project_id: projectId,
           lines: [{ description: 'Short item', qty: 5, unit_price: 3, uom: 'pc', requested_currency_code: 'USD' }],
@@ -465,7 +465,7 @@ describe('changing a purchase', () => {
     const created = (await M.createRequisition(
       null,
       {
-        input: {
+        input: { reason: 'Test purpose',
           purpose: 'direct_supply',
           project_id: projectId,
           lines: [{ description: 'Split item', qty: 10, unit_price: 12.5, uom: 'pc', requested_currency_code: 'USD' }],
@@ -529,7 +529,7 @@ describe('a purchase that was already signed off at Items Bought', () => {
     const created = (await M.createRequisition(
       null,
       {
-        input: {
+        input: { reason: 'Test purpose',
           purpose: 'direct_supply',
           project_id: projectId,
           lines: [{ description: 'Signed item', qty: 10, unit_price: 12.5, uom: 'pc', requested_currency_code: 'USD' }],
@@ -607,7 +607,7 @@ describe('asking a PO Admin', () => {
     const created = (await M.createRequisition(
       null,
       {
-        input: {
+        input: { reason: 'Test purpose',
           purpose: 'direct_supply',
           project_id: projectId,
           lines: [1, 2].map((n) => ({ description: `Mixed ${n}`, qty: 4, unit_price: 5, uom: 'pc', requested_currency_code: 'USD' })),
@@ -1248,7 +1248,7 @@ describe('the organizer check before the approval', () => {
     const created = (await M.createRequisition(
       null,
       {
-        input: {
+        input: { reason: 'Test purpose',
           purpose: 'direct_supply',
           project_id: projectId,
           lines: [1, 2].map((n) => ({

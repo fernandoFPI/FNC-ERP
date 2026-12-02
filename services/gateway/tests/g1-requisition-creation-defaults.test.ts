@@ -115,7 +115,7 @@ describe('createRequisition — account/cost-center defaulting', () => {
     const created = await resolvers.Mutation.createRequisition(
       null,
       {
-        input: {
+        input: { reason: 'Test purpose',
           purpose: 'stock',
           branch_id: branchId,
           lines: [{ product_id: productId, description: 'x', qty: 2, unit_price: 5 }],
@@ -137,7 +137,7 @@ describe('createRequisition — account/cost-center defaulting', () => {
     const created = await resolvers.Mutation.createRequisition(
       null,
       {
-        input: {
+        input: { reason: 'Test purpose',
           purpose: 'project',
           project_id: projectId,
           delivery_destination: 'inventory',
@@ -168,7 +168,7 @@ describe('createRequisition — account/cost-center defaulting', () => {
     const created = await resolvers.Mutation.createRequisition(
       null,
       {
-        input: {
+        input: { reason: 'Test purpose',
           purpose: 'stock',
           branch_id: branchId,
           lines: [
@@ -199,7 +199,7 @@ describe('createRequisition — account/cost-center defaulting', () => {
     const created = await resolvers.Mutation.createRequisition(
       null,
       {
-        input: {
+        input: { reason: 'Test purpose',
           purpose: 'stock',
           lines: [{ product_id: productId, description: 'x', qty: 1, unit_price: 1 }],
         },
@@ -264,6 +264,7 @@ describe('createRequisition — account/cost-center defaulting', () => {
     try {
       const productId = await makeProduct('crosstenant')
       const input = {
+        reason: 'Test purpose',
         purpose: 'project',
         project_id: foreignProject.rows[0]!.id,
         delivery_destination: 'inventory',
@@ -316,7 +317,7 @@ describe('createRequisition — expected_delivery_date and projectCode', () => {
     const created = await resolvers.Mutation.createRequisition(
       null,
       {
-        input: {
+        input: { reason: 'Test purpose',
           purpose: 'project',
           project_id: projectId,
           delivery_destination: 'inventory',
@@ -343,7 +344,7 @@ describe('createRequisition — expected_delivery_date and projectCode', () => {
     const productId = await makeProduct('no-delivery-date')
     const created = await resolvers.Mutation.createRequisition(
       null,
-      { input: { purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: 1, unit_price: 1 }] } },
+      { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: 1, unit_price: 1 }] } },
       ctx as never,
     )
     const reqId = (created as { id: string }).id
@@ -352,5 +353,75 @@ describe('createRequisition — expected_delivery_date and projectCode', () => {
       [reqId],
     )
     expect(row.rows[0]!.expected_delivery_date).toBeNull()
+  })
+})
+
+// Why a requisition is needed (migration 342, playbook #148): required for General Stock and Project Supply, optional elsewhere.
+describe('createRequisition — the purpose of the request (reason)', () => {
+  const line = (productId: string) => [{ product_id: productId, description: 'x', qty: 1, unit_price: 1 }]
+  const make = (input: Record<string, unknown>) =>
+    resolvers.Mutation.createRequisition(null, { input } as never, ctx as never)
+
+  it('refuses General Stock and Project Supply with no purpose, a blank one, or the purpose left out altogether', async () => {
+    const productId = await makeProduct('reason-missing')
+    const countMine = async () =>
+      Number((await pool.query<{ n: string }>(`SELECT count(*) AS n FROM requisitions WHERE company_id=$1 AND organizer_id=$2`, [TEST_COMPANY_ID, userId])).rows[0]!.n)
+    const before = await countMine()
+    for (const input of [
+      { purpose: 'stock', lines: line(productId) },
+      { purpose: 'stock', reason: '   ', lines: line(productId) },
+      { lines: line(productId) },
+      { purpose: 'project', project_id: projectId, delivery_destination: 'jobsite', lines: line(productId) },
+      { purpose: 'project', reason: '', project_id: projectId, delivery_destination: 'jobsite', lines: line(productId) },
+    ]) {
+      await expect(make(input)).rejects.toThrow('Write the purpose of this requisition')
+    }
+    // nothing was written by any of the refused attempts
+    expect(await countMine()).toBe(before)
+  })
+
+  it('refuses a purpose over 1000 characters, and accepts exactly 1000', async () => {
+    const productId = await makeProduct('reason-long')
+    await expect(make({ purpose: 'stock', reason: 'x'.repeat(1001), lines: line(productId) })).rejects.toThrow(/at most 1000/)
+    const ok = (await make({ purpose: 'stock', reason: 'x'.repeat(1000), lines: line(productId) })) as { id: string }
+    const row = await pool.query<{ reason: string }>(`SELECT reason FROM requisitions WHERE id=$1`, [ok.id])
+    expect(row.rows[0]!.reason).toHaveLength(1000)
+  })
+
+  it('stores the purpose trimmed, for stock and for project supply, and returns it', async () => {
+    const productId = await makeProduct('reason-ok')
+    const stock = (await make({ purpose: 'stock', reason: '  Spare parts for the workshop  ', lines: line(productId) })) as {
+      id: string
+      reason?: string | null
+    }
+    const proj = (await make({
+      purpose: 'project',
+      reason: 'Pipes for block B',
+      project_id: projectId,
+      delivery_destination: 'jobsite',
+      lines: line(productId),
+    })) as { id: string; reason?: string | null }
+    const rows = await pool.query<{ id: string; reason: string }>(
+      `SELECT id, reason FROM requisitions WHERE id = ANY($1)`,
+      [[stock.id, proj.id]],
+    )
+    const by = Object.fromEntries(rows.rows.map((r) => [r.id, r.reason]))
+    expect(by[stock.id]).toBe('Spare parts for the workshop')
+    expect(by[proj.id]).toBe('Pipes for block B')
+    expect(stock.reason).toBe('Spare parts for the workshop')
+    const read = (await resolvers.Query.requisition(null, { id: proj.id }, ctx as never)) as { reason?: string | null }
+    expect(read.reason).toBe('Pipes for block B')
+  })
+
+  it('does not ask for it on the other purposes, and stores nothing when none is given', async () => {
+    const productId = await makeProduct('reason-optional')
+    const ds = (await make({
+      purpose: 'direct_supply',
+      project_id: projectId,
+      delivery_destination: 'jobsite',
+      lines: [{ product_id: productId, description: 'x', qty: 1, unit_price: 1, requested_currency_code: 'USD' }],
+    })) as { id: string }
+    const row = await pool.query<{ reason: string | null }>(`SELECT reason FROM requisitions WHERE id=$1`, [ds.id])
+    expect(row.rows[0]!.reason).toBeNull()
   })
 })

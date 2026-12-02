@@ -94,7 +94,7 @@ async function makeProjectReq(opts: {
   const created = await resolvers.Mutation.createRequisition(
     null,
     {
-      input: {
+      input: { reason: 'Test purpose',
         purpose: 'project',
         project_id: projectId,
         delivery_destination: destination,
@@ -288,7 +288,7 @@ async function makeProjectReqAtItemsBought(opts: {
   const created = await resolvers.Mutation.createRequisition(
     null,
     {
-      input: {
+      input: { reason: 'Test purpose',
         purpose: 'project',
         project_id: projectId,
         delivery_destination: destination,

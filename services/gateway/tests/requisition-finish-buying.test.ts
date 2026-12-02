@@ -95,7 +95,7 @@ async function makeReqAtItemsBought(opts: {
   const created = await resolvers.Mutation.createRequisition(
     null,
     {
-      input: {
+      input: { reason: 'Test purpose',
         purpose: opts.linkedMoId ? 'manufacturing' : 'stock',
         linked_mo_id: opts.linkedMoId,
         lines: [{ product_id: productId, description: 'x', qty: opts.qtyOrdered, unit_price: 1 }],

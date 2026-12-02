@@ -60,7 +60,7 @@ async function makeReqAtItemsBought(opts: {
   const productId = await makeProduct('itemsbought')
   const created = await resolvers.Mutation.createRequisition(
     null,
-    { input: { purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: opts.qtyOrdered, unit_price: 1 }] } },
+    { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: opts.qtyOrdered, unit_price: 1 }] } },
     ctx as never,
   )
   const reqId = (created as { id: string }).id
@@ -237,7 +237,7 @@ describe('recordLinePurchase', () => {
     const productId = await makeProduct('badstatus')
     const created = await resolvers.Mutation.createRequisition(
       null,
-      { input: { purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: 5, unit_price: 1 }] } },
+      { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: 5, unit_price: 1 }] } },
       ctx as never,
     )
     const reqId = (created as { id: string }).id

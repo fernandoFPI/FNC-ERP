@@ -45,7 +45,7 @@ async function makeRequisition(status: string): Promise<{ reqId: string; cableId
   const created = (await resolvers.Mutation.createRequisition(
     null,
     {
-      input: {
+      input: { reason: 'Test purpose',
         purpose: 'stock',
         lines: [
           { product_id: prod.rows[0]!.id, description: 'Cable 3x2.5', qty: 12, unit_price: 4500 },

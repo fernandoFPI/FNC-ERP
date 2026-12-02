@@ -89,7 +89,7 @@ async function forkRequisition(
   const created = (await resolvers.Mutation.createRequisition(
     null,
     {
-      input: {
+      input: { reason: 'Test purpose',
         purpose: 'project',
         project_id: project.rows[0]!.id,
         delivery_destination: 'jobsite',

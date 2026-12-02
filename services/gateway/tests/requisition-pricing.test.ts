@@ -83,7 +83,7 @@ async function makeReqAtMarketPricing(
   const productId = opts?.productId ?? (await makeProduct('pricing'))
   const created = await resolvers.Mutation.createRequisition(
     null,
-    { input: { purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: qtyOrdered, unit_price: unitPrice }] } },
+    { input: { reason: 'Test purpose', purpose: 'stock', lines: [{ product_id: productId, description: 'x', qty: qtyOrdered, unit_price: unitPrice }] } },
     ctx as never,
   )
   const reqId = (created as { id: string }).id
@@ -313,7 +313,7 @@ describe('getRequisitionCurrencyTotals (via the requisition query resolver)', ()
     const created = await resolvers.Mutation.createRequisition(
       null,
       {
-        input: {
+        input: { reason: 'Test purpose',
           purpose: 'stock',
           lines: [
             { product_id: productA, description: 'iqd line', qty: 2, unit_price: 100 },

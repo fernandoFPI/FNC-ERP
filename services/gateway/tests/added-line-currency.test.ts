@@ -129,7 +129,7 @@ async function makeRequisition(
   const created = (await resolvers.Mutation.createRequisition(
     null,
     {
-      input: {
+      input: { reason: 'Test purpose',
         purpose: 'stock',
         lines: [
           { product_id: prod.rows[0]!.id, description: 'Acoustic tile', qty: 12, unit_price: 6.25 },
@@ -374,7 +374,7 @@ describe('a line created with a requested currency is stored in it', () => {
     const created = (await resolvers.Mutation.createRequisition(
       null,
       {
-        input: {
+        input: { reason: 'Test purpose',
           purpose: 'stock',
           lines: [
             { product_id: p, description: 'Priced in dollars', qty: 2, unit_price: 6.25, requested_currency_code: 'USD' },
