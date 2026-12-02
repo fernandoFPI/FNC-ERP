@@ -1831,6 +1831,43 @@ async function deliverToNotifications(event: OutboxRow): Promise<void> {
       break
     }
 
+    // ── Expense claim department review (migration 339, playbook #143) ─────────
+    // Payload from the finance service: { userId, companyId, claimId, title, body }. In-app only. The assignee often cannot
+    // open the full claim page (it needs finance.expenses.view, and /finance needs finance.accounts.view), so their notice
+    // links to their own review screen (/expense-review/:id, no permission needed, like /my-advances); the
+    // approver, told the review is done, links to the claim.
+    case 'EXPENSE_DEPT_REVIEW_REQUIRED':
+    case 'EXPENSE_DEPT_REVIEW_DECIDED': {
+      const claimId = String(p['claimId'] ?? '')
+      const companyId = typeof p['companyId'] === 'string' ? p['companyId'] : null
+      if (!claimId || !companyId || !p['userId']) {
+        log.warn(
+          { eventType: event.event_type },
+          'expense claim notification without a claim, company or user — skipping',
+        )
+        break
+      }
+      await pool.query(
+        `INSERT INTO notifications (user_id, company_id, type, title, body, data, push_sent)
+         VALUES ($1,$2,$3,$4,$5,$6::jsonb,false)`,
+        [
+          String(p['userId']),
+          companyId,
+          event.event_type,
+          String(p['title'] ?? ''),
+          String(p['body'] ?? ''),
+          JSON.stringify({
+            claimId,
+            link:
+              event.event_type === 'EXPENSE_DEPT_REVIEW_REQUIRED'
+                ? `/expense-review/${claimId}`
+                : `/finance/expense-claims/${claimId}`,
+          }),
+        ],
+      )
+      break
+    }
+
     // ── Requisition pricing-pipeline notifications ─────────────────────────────
     // Payload from notifyPositionHoldersForRequisitionGW/
     // notifyDeptHeadsAndAdminsForRequisitionGW: { userId, requisitionId, type, title, body }.
@@ -1838,7 +1875,9 @@ async function deliverToNotifications(event: OutboxRow): Promise<void> {
     // equivalents never got that (see the comment at PO_INVENTORY_CHECK_REQUIRED
     // and friends: those are in-app only), but this is a brand-new
     // notification path with no established in-app-only precedent, so it
-    // starts with both. REQ_REVIEW_REQUIRED and REQ_REVIEW_APPROVAL_REQUIRED (migration 329) are the organizer review's
+    // starts with both. REQ_DEPT_REVIEW_REQUIRED and REQ_DEPT_REVIEW_DECIDED (migration 339, "Assign to department") tell the
+    // assigned employee to review, and the approver who assigned it that the review is done.
+    // REQ_REVIEW_REQUIRED and REQ_REVIEW_APPROVAL_REQUIRED (migration 329) are the organizer review's
     // "waiting on you" notices: the organizer is asked to review what was bought, a PO Admin to approve what he changed.
     case 'REQ_INVENTORY_CHECK_REQUIRED':
     case 'REQ_STORE_PRICING_REQUIRED':
@@ -1848,6 +1887,8 @@ async function deliverToNotifications(event: OutboxRow): Promise<void> {
     case 'REQ_REVIEW_REQUIRED':
     case 'REQ_REVIEW_APPROVAL_REQUIRED':
     case 'REQ_REVIEW_STOCK_APPROVAL_REQUIRED':
+    case 'REQ_DEPT_REVIEW_REQUIRED':
+    case 'REQ_DEPT_REVIEW_DECIDED':
     case 'REQ_APPROVAL_REQUIRED': {
       const reqRes = await pool.query<{
         company_id: string

@@ -28,6 +28,7 @@ import { useEntityChanged } from '../../../hooks/useEntityChanged'
 import { api } from '../../../lib/axios'
 import i18n, { enumLabel, useIsRtl } from '../../../i18n'
 import { usePermission } from '../../../hooks/usePermission'
+import { useAuthStore } from '../../../store/authStore'
 import {
   miniReached,
   requisitionStage,
@@ -406,6 +407,8 @@ export default function RequisitionsPage() {
   const { isPhone } = useBreakpoint()
   const navigate = useNavigate()
   const { can } = usePermission()
+  // The Amount column and the expense total are for the system admin only (company admins do not get them).
+  const isSystemAdmin = useAuthStore((s) => s.user?.role === 'system_admin')
   const canViewAllExpenses = can('finance.expenses.view', 'view')
   const canViewAllAdvances = can('finance.advances.view', 'view')
   // The cashbox handler: pays an approved advance out of a cashbox. May hold no Advances permission at all.
@@ -842,6 +845,17 @@ export default function RequisitionsPage() {
   ]
 
   // ── Selection ──
+  // Expense totals for the system admin: the expense claims in the filtered list, one sum per currency (never added across
+  // currencies). Rejected and draft claims are not an amount anyone is claiming, so they are left out, as on the dashboard.
+  const expenseTotals = (() => {
+    const sums = new Map<string, number>()
+    for (const r of filtered) {
+      if (r.__kind !== 'expense' || r.amount === undefined || !r.currencyCode) continue
+      if (r.status === 'rejected' || r.status === 'draft') continue
+      sums.set(r.currencyCode, (sums.get(r.currencyCode) ?? 0) + r.amount)
+    }
+    return [...sums.entries()].sort(([a], [b]) => a.localeCompare(b))
+  })()
   const filteredIds = filtered.map((r) => r.id)
   const allSelected = filteredIds.length > 0 && filteredIds.every((id) => selectedIds.has(id))
   const someSelected = filteredIds.some((id) => selectedIds.has(id))
@@ -1020,6 +1034,22 @@ export default function RequisitionsPage() {
         )
       },
     },
+    // System admin only: the claim's total in its own currency (advance and settlement rows show theirs too; a requisition has
+    // no total of its own, so it shows a dash).
+    ...(isSystemAdmin
+      ? [
+          {
+            key: 'amount',
+            header: t('req.list.hdrAmount'),
+            render: (r: Requisition) =>
+              r.amount !== undefined && r.currencyCode ? (
+                <AmountDisplay amount={r.amount} currency={r.currencyCode} size="sm" />
+              ) : (
+                <span style={{ color: theme.textSecondary, fontSize: '13px' }}>—</span>
+              ),
+          },
+        ]
+      : []),
     {
       key: 'age',
       header: t('req.list.age'),
@@ -1388,6 +1418,29 @@ export default function RequisitionsPage() {
                 {t('req.list.export')}
               </BarButton>
             </SelectionBar>
+          )}
+
+          {/* System admin: the expense claims in this list, summed per currency */}
+          {isSystemAdmin && !isPhone && expenseTotals.length > 0 && (
+            <div
+              data-testid="expense-total"
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'baseline',
+                gap: '4px 16px',
+                marginTop: '12px',
+                fontSize: '13px',
+                color: theme.textSecondary,
+              }}
+            >
+              <span>{t('req.list.expenseTotal')}</span>
+              {expenseTotals.map(([currency, amount]) => (
+                <strong key={currency} style={{ color: theme.textPrimary }}>
+                  <AmountDisplay amount={amount} currency={currency} size="md" />
+                </strong>
+              ))}
+            </div>
           )}
 
           <div style={{ marginTop: '14px', flex: 1 }}>

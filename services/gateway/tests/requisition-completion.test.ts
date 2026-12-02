@@ -7,7 +7,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { pool } from '@fnc-erp/db'
 import { resolvers } from '../src/graphql/resolvers.js'
-import { passReview } from './review-helpers.js'
+import { passReview, confirmCheck } from './review-helpers.js'
 
 const TEST_COMPANY_ID = 'f0000000-0000-0000-0000-000000000009'
 const TEST_USER_EMAIL = 'g1-completion-test@fnc-erp.local'
@@ -74,6 +74,7 @@ async function makeStockOnlyReqAtSourcing(qty: number): Promise<{ reqId: string;
     { id: reqId, lineStockQtys: [{ lineId, qtyFromStock: qty, sourceLocationId: warehouseId }] },
     ctx as never,
   )
+  await confirmCheck(reqId, ctx)
   const result = await resolvers.Mutation.approveRequisition(null, { id: reqId }, ctx as never)
   expect((result as { status: string }).status).toBe('sourcing')
   return { reqId, lineId, productId }
@@ -113,6 +114,7 @@ async function makeReqWithOneChildAtSourcing(
     { id: reqId, lineAdjustments: [{ lineId, verifiedPrice: price }] },
     ctx as never,
   )
+  await confirmCheck(reqId, ctx)
   await resolvers.Mutation.approveRequisition(null, { id: reqId }, ctx as never)
   const receiptFileId = await makeUploadedFile()
   await resolvers.Mutation.recordLinePurchase(
@@ -122,7 +124,7 @@ async function makeReqWithOneChildAtSourcing(
   )
   const result = await resolvers.Mutation.finishBuyingRequisition(null, { id: reqId }, ctx as never)
   // buying is finished: the organizer's review comes next, and the purchase orders are created when it passes (migration 329)
-  expect((result as { status: string }).status).toBe('organizer_review')
+  expect((result as { status: string }).status).toBe('sourcing')
   await passReview(reqId, ctx)
   const afterReview = await pool.query<{ status: string }>(`SELECT status FROM requisitions WHERE id=$1`, [reqId])
   expect(afterReview.rows[0]!.status).toBe('sourcing')
@@ -259,6 +261,7 @@ describe('completion evaluator — Store Out confirm', () => {
       { id: reqId, lineStockQtys: [{ lineId, qtyFromStock: 6, sourceLocationId: warehouseId }] },
       ctx as never,
     )
+    await confirmCheck(reqId, ctx)
     await resolvers.Mutation.approveRequisition(null, { id: reqId }, ctx as never)
 
     const balBefore = await pool.query<{ qty_reserved: string }>(
@@ -419,6 +422,7 @@ describe('cancelRequisition', () => {
       { id: reqId, lineAdjustments: [{ lineId: buyLineId, verifiedPrice: 10 }] },
       ctx as never,
     )
+    await confirmCheck(reqId, ctx)
     await resolvers.Mutation.approveRequisition(null, { id: reqId }, ctx as never)
     const receiptFileId = await makeUploadedFile()
     await resolvers.Mutation.recordLinePurchase(

@@ -48,6 +48,8 @@ export interface ReviewCounts {
   removed: number
   /** lines the organizer took part of from stock instead of buying it in this review (migration 332) */
   stocked: number
+  /** purchases whose receipt photo the organizer replaced in this review (migration 338) */
+  receiptChanged: number
 }
 
 /** A PO Admin is needed for any change (a purchase edited, an item added or removed), for the organizer's own purchases, and while a tolerance sign-off is missing. */
@@ -58,7 +60,8 @@ export function reviewNeedsApproval(c: ReviewCounts): boolean {
     c.unsignedTolerance > 0 ||
     c.added > 0 ||
     c.removed > 0 ||
-    c.stocked > 0
+    c.stocked > 0 ||
+    c.receiptChanged > 0
   )
 }
 
@@ -72,6 +75,10 @@ export function reviewApprovalReason(c: ReviewCounts): string | null {
     reasons.push(`${c.removed} item${c.removed === 1 ? ' was' : 's were'} removed`)
   if (c.stocked > 0)
     reasons.push(`${c.stocked} item${c.stocked === 1 ? ' was' : 's were'} taken from stock`)
+  if (c.receiptChanged > 0)
+    reasons.push(
+      `${c.receiptChanged} receipt${c.receiptChanged === 1 ? ' was' : 's were'} replaced`,
+    )
   if (c.organizerBought > 0)
     reasons.push(
       `the organizer recorded ${c.organizerBought === 1 ? 'a purchase' : `${c.organizerBought} purchases`} himself`,

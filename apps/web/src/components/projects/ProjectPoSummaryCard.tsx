@@ -52,7 +52,8 @@ export function ProjectPoSummaryCard({ summary, booked, onViewAll }: Props) {
     textAlign: 'end',
   }
   const td: React.CSSProperties = {
-    padding: '9px 6px',
+    fontSize: '13px',
+    padding: '7px 6px',
     borderBottom: `1px solid ${theme.border}`,
     textAlign: 'end',
     verticalAlign: 'top',
@@ -120,7 +121,7 @@ export function ProjectPoSummaryCard({ summary, booked, onViewAll }: Props) {
 
       {summary.rows.length === 0 ? (
         <p
-          style={{ margin: '12px 0 0', fontSize: '12px', color: theme.textSecondary }}
+          style={{ margin: '10px 0 0', fontSize: '11px', color: theme.textSecondary }}
           data-testid="po-summary-empty"
         >
           {t('proj.detail.poNone')}
@@ -187,7 +188,7 @@ export function ProjectPoSummaryCard({ summary, booked, onViewAll }: Props) {
                     <span
                       style={{
                         display: 'block',
-                        fontSize: '11.5px',
+                        fontSize: '11px',
                         color: theme.textSecondary,
                         fontWeight: 400,
                         marginTop: '1px',
@@ -219,7 +220,7 @@ export function ProjectPoSummaryCard({ summary, booked, onViewAll }: Props) {
           padding: '8px 10px',
           borderRadius: '8px',
           background: theme.bgSurfaceHover,
-          fontSize: '12px',
+          fontSize: '11px',
           lineHeight: 1.5,
           color: theme.textSecondary,
         }}

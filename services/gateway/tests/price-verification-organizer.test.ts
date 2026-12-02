@@ -269,7 +269,7 @@ describe('Requisition price_verification — restored to the procurement_2nd pos
       { id: reqId, lineAdjustments: [{ lineId, verifiedPrice: 5 }] },
       procurement2ndCtx as never,
     )
-    expect((result as { status: string }).status).toBe('pending_approval')
+    expect((result as { status: string }).status).toBe('organizer_review')
   })
 
   it('a procurement_2nd position holder can reject back to market pricing; the organizer and a stranger cannot', async () => {

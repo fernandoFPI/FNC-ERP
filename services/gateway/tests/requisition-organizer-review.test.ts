@@ -19,6 +19,7 @@ import {
   reviewApprovalReason,
   reviewNeedsApproval,
 } from '../src/lib/requisitionReview.js'
+import { confirmCheck, toLegacyReview } from './review-helpers.js'
 
 const COMPANY_ID = 'f0000000-0000-0000-0000-000000000009'
 const OTHER_COMPANY_ID = 'f0000000-0000-0000-0000-000000000010'
@@ -158,6 +159,7 @@ async function reachReview(by: Who = 'buyer'): Promise<Bought> {
     asAdmin('organizer'),
   )) as { id: string }
   await M.submitRequisitionDirectSupply(null, { id: created.id }, asAdmin('organizer'))
+  await confirmCheck(created.id, ctxFor('admin'))
   await M.approveRequisition(null, { id: created.id }, ctxFor('admin'))
   const lines = await lineIds(created.id)
   const purchases: string[] = []
@@ -178,6 +180,8 @@ async function reachReview(by: Who = 'buyer'): Promise<Bought> {
     )) as { id: string }
     purchases.push(p.id)
   }
+  // the review after buying is only reached through a leftover now (playbook #144): rebuild that state
+  await toLegacyReview(created.id, lines)
   return { reqId: created.id, lines, purchases }
 }
 
@@ -363,7 +367,7 @@ describe('after the last purchase the requisition goes to the organizer, and no 
     expect(await childPOs(b.reqId)).toHaveLength(0)
   })
 
-  it('a requisition with nothing bought (every line marked short) still goes to the review, and confirming forks nothing', async () => {
+  it('a requisition with nothing bought (every line marked short) goes straight to Sourcing and forks nothing', async () => {
     const created = (await M.createRequisition(
       null,
       {
@@ -376,11 +380,11 @@ describe('after the last purchase the requisition goes to the organizer, and no 
       asAdmin('organizer'),
     )) as { id: string }
     await M.submitRequisitionDirectSupply(null, { id: created.id }, asAdmin('organizer'))
+    await confirmCheck(created.id, ctxFor('admin'))
     await M.approveRequisition(null, { id: created.id }, ctxFor('admin'))
     const [lineId] = await lineIds(created.id)
     await M.markRequisitionLineShort(null, { lineId, reason: 'vendor has none' }, ctxFor('admin'))
-    expect(await statusOf(created.id)).toBe('organizer_review')
-    await confirm(created.id)
+    // the review is before the approval now (playbook #144): finishing buying goes straight to Sourcing and forks nothing
     expect(await statusOf(created.id)).toBe('sourcing')
     expect(await childPOs(created.id)).toHaveLength(0)
   })
@@ -470,6 +474,7 @@ describe('changing a purchase', () => {
       asAdmin('organizer'),
     )) as { id: string }
     await M.submitRequisitionDirectSupply(null, { id: created.id }, asAdmin('organizer'))
+    await confirmCheck(created.id, ctxFor('admin'))
     await M.approveRequisition(null, { id: created.id }, ctxFor('admin'))
     const [lineId] = await lineIds(created.id)
     const buyPart = async (vendorId: string, qty: number) =>
@@ -480,6 +485,7 @@ describe('changing a purchase', () => {
       )) as { id: string }
     const a = await buyPart(vendorA, 6)
     const bb = await buyPart(vendorB, 4)
+    await toLegacyReview(created.id, [lineId])
     expect(await statusOf(created.id)).toBe('organizer_review')
     await edit(a.id, 5)
     await edit(bb.id, 5)
@@ -532,6 +538,7 @@ describe('a purchase that was already signed off at Items Bought', () => {
       asAdmin('organizer'),
     )) as { id: string }
     await M.submitRequisitionDirectSupply(null, { id: created.id }, asAdmin('organizer'))
+    await confirmCheck(created.id, ctxFor('admin'))
     await M.approveRequisition(null, { id: created.id }, ctxFor('admin'))
     const [lineId] = await lineIds(created.id)
     // 13.30 is above the 13.125 ceiling: flagged, and it waits for a supervisor other than the buyer
@@ -543,6 +550,7 @@ describe('a purchase that was already signed off at Items Bought', () => {
     expect(bought.over_tolerance).toBe(true)
     expect(await statusOf(created.id)).toBe('items_bought')
     await M.approveTolerancePurchase(null, { purchaseId: bought.id }, ctxFor('admin2'))
+    await toLegacyReview(created.id, [lineId])
     expect(await statusOf(created.id)).toBe('organizer_review')
 
     await edit(bought.id, 9)
@@ -608,6 +616,7 @@ describe('asking a PO Admin', () => {
       asAdmin('organizer'),
     )) as { id: string }
     await M.submitRequisitionDirectSupply(null, { id: created.id }, asAdmin('organizer'))
+    await confirmCheck(created.id, ctxFor('admin'))
     await M.approveRequisition(null, { id: created.id }, ctxFor('admin'))
     const lines = await lineIds(created.id)
     for (const [i, lineId] of lines.entries()) {
@@ -617,6 +626,7 @@ describe('asking a PO Admin', () => {
         asAdmin(i === 0 ? 'buyer' : 'organizer'),
       )
     }
+    await toLegacyReview(created.id, lines)
     await expect(confirm(created.id)).rejects.toThrow(/the organizer recorded a purchase himself/)
   })
 })
@@ -749,12 +759,13 @@ describe('sending the requisition back to the buyers', () => {
     expect(await purchasesOf(two.reqId)).toHaveLength(2)
   })
 
-  it('without removing anything it returns to Items Bought, and the Finish Buying button brings it back to the review', async () => {
+  it('without removing anything it returns to Items Bought, and Finish Buying then forks to Sourcing (nothing changed, so no approval is owed)', async () => {
     const b = await reachReview()
     await sendBack(b.reqId, 'Receipt photo is unreadable')
     expect(await statusOf(b.reqId)).toBe('items_bought')
     await M.finishBuyingRequisition(null, { id: b.reqId }, ctxFor('admin'))
-    expect(await statusOf(b.reqId)).toBe('organizer_review')
+    expect(await statusOf(b.reqId)).toBe('sourcing')
+    expect(await childPOs(b.reqId)).toHaveLength(2)
   })
 
   it('is not possible once the PO Admin has it, only after he rejects', async () => {
@@ -1226,5 +1237,200 @@ describe('a quantity or currency that differs from the order', () => {
     await expect(M.finishBuyingRequisition(null, { id: b.reqId }, asAdmin('admin'))).rejects.toThrow(
       /fully bought or marked short/,
     )
+  })
+})
+
+// ── The organizer check BEFORE the approval (playbook #144) ─────────────────────────────────────────────────────────────
+// organizer_review now also means "never approved yet": the organizer confirms (-> Pending approval) or sends it back. The
+// purchases review above is for a Finance return and for reviews left over from before the change.
+describe('the organizer check before the approval', () => {
+  async function atCheck(): Promise<{ id: string; lines: string[] }> {
+    const created = (await M.createRequisition(
+      null,
+      {
+        input: {
+          purpose: 'direct_supply',
+          project_id: projectId,
+          lines: [1, 2].map((n) => ({
+            description: `Check item ${n}`,
+            qty: 3,
+            unit_price: 10,
+            uom: 'pc',
+            requested_currency_code: 'USD',
+          })),
+        },
+      },
+      asAdmin('organizer'),
+    )) as { id: string }
+    await M.submitRequisitionDirectSupply(null, { id: created.id }, asAdmin('organizer'))
+    return { id: created.id, lines: await lineIds(created.id) }
+  }
+  const confirmOc = (id: string, who: Who = 'organizer') =>
+    M.confirmOrganizerCheck(null, { requisitionId: id }, ctxFor(who))
+  const sendBackOc = (
+    id: string,
+    destination: string,
+    reason: string,
+    lineFlags: { lineId: string; reason: string }[],
+    who: Who = 'organizer',
+  ) => M.sendBackOrganizerCheck(null, { requisitionId: id, destination, reason, lineFlags }, ctxFor(who))
+
+  it('submitting lands in the check, and only the organizer or an admin is offered the buttons', async () => {
+    const { id } = await atCheck()
+    expect(await statusOf(id)).toBe('organizer_review')
+    const read = async (who: Who) =>
+      (await Q.requisition(null, { id }, ctxFor(who))) as {
+        organizer_check: { caller_can_act: boolean } | null
+        review: unknown
+      }
+    expect((await read('organizer')).organizer_check?.caller_can_act).toBe(true)
+    expect((await read('admin')).organizer_check?.caller_can_act).toBe(true)
+    expect((await read('stranger')).organizer_check?.caller_can_act).toBe(false)
+    expect((await read('buyer')).organizer_check?.caller_can_act).toBe(false)
+    // nothing was bought and nothing approved: the purchases review is not the thing on screen
+    expect((await read('organizer')).review).toBeNull()
+  })
+
+  it('confirming moves it to Pending approval, logs it and tells the approvers', async () => {
+    const { id } = await atCheck()
+    await confirmOc(id)
+    expect(await statusOf(id)).toBe('pending_approval')
+    const log = await pool.query<{ action: string; from_status: string; to_status: string; actor_id: string }>(
+      `SELECT action, from_status, to_status, actor_id FROM requisition_approval_log WHERE requisition_id=$1 AND action='confirm_organizer_check'`,
+      [id],
+    )
+    expect(log.rows).toHaveLength(1)
+    expect(log.rows[0]).toMatchObject({
+      from_status: 'organizer_review',
+      to_status: 'pending_approval',
+      actor_id: userIds.organizer,
+    })
+    const notes = await notices(id, 'REQ_APPROVAL_REQUIRED')
+    expect(notes.length).toBeGreaterThan(0)
+    for (const n of notes) expect(n.payload).toMatchObject({ requisitionId: id })
+  })
+
+  it('an administrator can confirm for the organizer; a stranger, a buyer and another company cannot, and nothing moves', async () => {
+    const a = await atCheck()
+    for (const who of ['stranger', 'buyer', 'poadmin'] as Who[]) {
+      await expect(confirmOc(a.id, who)).rejects.toThrow(/organizer, or an admin/)
+    }
+    await expect(M.confirmOrganizerCheck(null, { requisitionId: a.id }, foreign())).rejects.toThrow(/not found/i)
+    expect(await statusOf(a.id)).toBe('organizer_review')
+    await confirmOc(a.id, 'admin')
+    expect(await statusOf(a.id)).toBe('pending_approval')
+  })
+
+  it('cannot be confirmed twice', async () => {
+    const { id } = await atCheck()
+    await confirmOc(id)
+    await expect(confirmOc(id)).rejects.toThrow()
+    expect(await statusOf(id)).toBe('pending_approval')
+  })
+
+  it('sending it back to draft needs a reason, flags the lines with their own reasons and logs it', async () => {
+    const { id, lines } = await atCheck()
+    await expect(sendBackOc(id, 'draft', '  ', [{ lineId: lines[0]!, reason: 'x' }])).rejects.toThrow(/reason is required/i)
+    expect(await statusOf(id)).toBe('organizer_review')
+    await sendBackOc(id, 'draft', 'Quantities look wrong', [{ lineId: lines[0]!, reason: 'Too many' }])
+    expect(await statusOf(id)).toBe('draft')
+    const line = await pool.query<{ flag_reason: string | null; flagged_from_status: string | null }>(
+      `SELECT flag_reason, flagged_from_status FROM po_lines WHERE id=$1`,
+      [lines[0]],
+    )
+    expect(line.rows[0]).toMatchObject({ flag_reason: 'Too many', flagged_from_status: 'organizer_review' })
+    const other = await pool.query<{ flag_reason: string | null }>(`SELECT flag_reason FROM po_lines WHERE id=$1`, [lines[1]])
+    expect(other.rows[0]!.flag_reason).toBeNull()
+    expect(await logActions(id)).toEqual(['submit_direct_supply', 'reject'])
+  })
+
+  it('a stranger cannot send it back, and a direct supply cannot go to market pricing or the inventory check', async () => {
+    const { id, lines } = await atCheck()
+    await expect(sendBackOc(id, 'draft', 'no', [{ lineId: lines[0]!, reason: 'x' }], 'stranger')).rejects.toThrow(
+      /organizer, or an admin/,
+    )
+    await expect(sendBackOc(id, 'market_pricing', 'no', [{ lineId: lines[0]!, reason: 'x' }])).rejects.toThrow(
+      /no market pricing step/,
+    )
+    await expect(sendBackOc(id, 'inventory_check', 'no', [{ lineId: lines[0]!, reason: 'x' }])).rejects.toThrow(
+      /no inventory check/,
+    )
+    await expect(sendBackOc(id, 'approved', 'no', [])).rejects.toThrow(/draft, market_pricing or inventory_check/)
+    expect(await statusOf(id)).toBe('organizer_review')
+  })
+
+  it('resubmitting after a send-back goes round again, and confirming answers the flag', async () => {
+    const { id, lines } = await atCheck()
+    await sendBackOc(id, 'draft', 'Fix it', [{ lineId: lines[0]!, reason: 'Too many' }])
+    await M.submitRequisitionDirectSupply(null, { id }, asAdmin('organizer'))
+    expect(await statusOf(id)).toBe('organizer_review')
+    await confirmOc(id)
+    const line = await pool.query<{ flag_addressed_at: string | null }>(
+      `SELECT flag_addressed_at FROM po_lines WHERE id=$1`,
+      [lines[0]],
+    )
+    expect(line.rows[0]!.flag_addressed_at).not.toBeNull()
+  })
+
+  it('confirming answers a flag that is still open on a line, whatever step raised it', async () => {
+    const { id, lines } = await atCheck()
+    // an open flag planted directly (as an earlier step could leave): the resubmit path is not what answers it here
+    await pool.query(
+      `UPDATE po_lines SET flagged_at=NOW(), flag_reason='Check this', flagged_from_status='organizer_review', flag_addressed_at=NULL WHERE id=$1`,
+      [lines[0]],
+    )
+    await confirmOc(id)
+    const line = await pool.query<{ flag_addressed_at: string | null }>(`SELECT flag_addressed_at FROM po_lines WHERE id=$1`, [lines[0]])
+    expect(line.rows[0]!.flag_addressed_at).not.toBeNull()
+  })
+
+  it('the purchases-review mutations refuse a requisition that was never approved, so nothing can fork before the approval', async () => {
+    const { id } = await atCheck()
+    await expect(confirm(id)).rejects.toThrow()
+    await expect(submit(id)).rejects.toThrow()
+    await expect(M.sendBackToBuying(null, { requisitionId: id, reason: 'x' }, ctxFor('organizer'))).rejects.toThrow()
+    expect(await statusOf(id)).toBe('organizer_review')
+    expect(await childPOs(id)).toHaveLength(0)
+  })
+
+  it('the check mutations refuse an approved requisition (a review left over from before the change)', async () => {
+    const b = await reachReview()
+    await expect(confirmOc(b.reqId)).rejects.toThrow()
+    await expect(sendBackOc(b.reqId, 'draft', 'x', [])).rejects.toThrow()
+    expect(await statusOf(b.reqId)).toBe('organizer_review')
+  })
+
+  it('the ordinary approval is not possible at the check: the organizer has to confirm first', async () => {
+    const { id } = await atCheck()
+    await expect(M.approveRequisition(null, { id }, ctxFor('admin'))).rejects.toThrow()
+    await expect(M.rejectRequisitionApproval(null, { id, reason: 'x', lineFlags: [] }, ctxFor('admin'))).rejects.toThrow()
+    expect(await statusOf(id)).toBe('organizer_review')
+  })
+
+  it('Finish Buying forks the purchase orders straight to Sourcing, with nothing left for the organizer to review', async () => {
+    const { id, lines } = await atCheck()
+    await confirmOc(id)
+    await M.approveRequisition(null, { id }, ctxFor('admin'))
+    for (const [i, lineId] of lines.entries()) {
+      await M.recordLinePurchase(
+        null,
+        {
+          input: {
+            lineId,
+            vendorId: i === 0 ? vendorA : vendorB,
+            qty: 3,
+            actualUnitPrice: 10,
+            currencyCode: 'USD',
+            receiptFileId: await makeReceipt(),
+          },
+        },
+        asAdmin('buyer'),
+      )
+    }
+    expect(await statusOf(id)).toBe('sourcing')
+    expect((await childPOs(id)).map((p) => p.vendor_id).sort()).toEqual([vendorA, vendorB].sort())
+    const actions = await logActions(id)
+    expect(actions).toContain('finish_buying')
+    expect(actions).not.toContain('confirm_review')
   })
 })

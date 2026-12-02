@@ -60,7 +60,8 @@ describe('purchase orders on the project page', () => {
 describe('the Overview money cards', () => {
   const overview = () => {
     const start = src.indexOf('// ── overview-local computations')
-    const end = src.indexOf("t('proj.detail.projectHealth')")
+    // the money cards are Row 2 of the Overview; Row 3 (schedule and recent activities) starts right after them
+    const end = src.indexOf('Row 3: schedule and recent activities')
     expect(start).toBeGreaterThan(-1)
     expect(end).toBeGreaterThan(start)
     return src.slice(start, end)
@@ -88,7 +89,8 @@ describe('the Overview money cards', () => {
     const b = overview()
     const at = b.indexOf('<ProjectPoSummaryCard')
     expect(at).toBeGreaterThan(-1)
-    expect(b.slice(at, at + 400).includes("setTab('procurement')")).toBe(true)
+    // goToTab: from a tab opened in a window it leaves the window and shows Procurement on the page (playbook #135)
+    expect(b.slice(at, at + 400).includes("goToTab('procurement')")).toBe(true)
   })
 
   it('draws no per-currency cost cards of its own (they were tried and taken off)', () => {

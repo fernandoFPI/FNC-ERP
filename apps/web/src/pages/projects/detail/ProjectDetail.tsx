@@ -250,7 +250,13 @@ import {
 import { CONTRACT_STATUSES } from '../../../lib/contractStatus'
 import { projectCloseoutGate } from '../../../lib/projectFinancing'
 import { whtPercentText } from '../../../lib/projectWht'
-import { visibleBidPackageKinds, type BidPackageKind } from '../../../lib/bidPackageTabs'
+import {
+  BID_PACKAGE_KINDS_HIDDEN_FROM_TECHNICAL,
+  visibleBidPackageKinds,
+  type BidPackageKind,
+} from '../../../lib/bidPackageTabs'
+import { BiddingHeader } from '../../../components/projects/BiddingHeader'
+import { summariseBidFiles } from '../../../lib/bidFiles'
 import { OtherCurrencyBudgets } from '../../../components/projects/OtherCurrencyBudgets'
 import { uploadMimeType, uploadFailureMessage } from '../../../lib/uploadMimeType'
 import { projectFileTabs, visibleProjectFiles, countByTab } from '../../../lib/projectFiles'
@@ -268,7 +274,38 @@ import type { ProjectFilesQuery, ProjectFilesQueryVariables } from '../../../gra
 import type { RequisitionsQuery, RequisitionsQueryVariables } from '../../../graphql/generated'
 import { REQUISITIONS_QUERY } from '../../../graphql/requisitions'
 import { ProjectRequisitionsList } from '../../../components/projects/ProjectRequisitionsList'
+import { ProcurementHeader } from '../../../components/projects/ProcurementHeader'
+import { ProjectSectionTabs } from '../../../components/projects/ProjectSectionTabs'
 import { StatusFilterChips } from '../../../components/projects/StatusFilterChips'
+import { ExecutionHeader } from '../../../components/projects/ExecutionHeader'
+import { ProjectTabModal } from '../../../components/projects/ProjectTabModal'
+import { ContractHeader } from '../../../components/projects/ContractHeader'
+import { CostControlHeader } from '../../../components/projects/CostControlHeader'
+import { VariationHeader } from '../../../components/projects/VariationHeader'
+import { ActionButton } from '../../../components/ui/ActionButton'
+import {
+  VO_STATUS_ORDER,
+  effectiveVoCurrency,
+  isWaitingVO,
+  summariseVOs,
+  voCurrencies,
+} from '../../../lib/variationOrders'
+import {
+  CC_OTHER_CURRENCY_SECTIONS,
+  CC_PRIMARY_KEYS,
+  COMMITTED_STATUS_ORDER,
+  availableCurrencies as ccAvailableCurrencies,
+  effectiveCurrency,
+  headerFigures,
+  type CostSection,
+  type CurrencyCostEntry,
+} from '../../../lib/costControlFrame'
+import { RowMenu } from '../../../components/procurement/ListKit'
+import { ExecutionListBar } from '../../../components/projects/ExecutionListBar'
+import { ChipButton } from '../../../components/ui/ChipButton'
+import { summariseExecution, execStatusLabel } from '../../../lib/executionSummary'
+import { matchesQuery } from '../../../lib/executionRecords'
+import type { StatusOption } from '../../../lib/projectProcurementFilter'
 import { useStatusFilter } from '../../../hooks/useStatusFilter'
 import {
   PO_STATUS_ORDER,
@@ -431,6 +468,15 @@ export default function ProjectDetail() {
   })
   const [showActionsPanel, setShowActionsPanel] = useState(false)
   const [tab, setTab] = useState('overview')
+  // A tab can also be opened in a large window over the page (playbook #135). The page keeps its own tab; a tab is "open" for the
+  // purpose of loading its data when it is the page tab OR the window tab.
+  const [modalTab, setModalTab] = useState<string | null>(null)
+  const isTabOpen = (key: string) => tab === key || modalTab === key
+  // A link inside a tab that goes to another tab leaves the window and shows that tab on the page.
+  const goToTab = (key: string) => {
+    setModalTab(null)
+    setTab(key)
+  }
   const [procSection, setProcSection] = useState<
     'purchase_orders' | 'requisitions' | 'manufacturing' | 'store_out'
   >('purchase_orders')
@@ -595,7 +641,7 @@ export default function ProjectDetail() {
   })
   const { data: mrData, refetch: refetchMRs } = useQuery<ManufacturingRequestsQuery, ManufacturingRequestsQueryVariables>(MANUFACTURING_REQUESTS_QUERY, {
     variables: { projectId: id },
-    skip: !id || tab !== 'procurement',
+    skip: !id || !isTabOpen('procurement'),
     fetchPolicy: 'cache-and-network',
   })
   // The project's requisitions (Procurement > Requisitions). Asked for only while the Procurement tab is open and only by someone
@@ -605,23 +651,23 @@ export default function ProjectDetail() {
     REQUISITIONS_QUERY,
     {
       variables: { projectId: id },
-      skip: !id || tab !== 'procurement' || !canSeeRequisitions,
+      skip: !id || !isTabOpen('procurement') || !canSeeRequisitions,
       fetchPolicy: 'cache-and-network',
     },
   )
   const { data: miData } = useQuery<MaterialIssuesQuery, MaterialIssuesQueryVariables>(MATERIAL_ISSUES_QUERY, {
     variables: { projectId: id },
-    skip: !id || tab !== 'procurement' || procSection !== 'store_out',
+    skip: !id || !isTabOpen('procurement') || procSection !== 'store_out',
     fetchPolicy: 'cache-and-network',
   })
   const { data: rfqLinesData } = useQuery<RfqLinesQuery, RfqLinesQueryVariables>(RFQ_LINES_QUERY, {
     variables: { projectId: id ?? '' },
-    skip: !id || (tab !== 'rfq_lines' && tab !== 'execution'),
+    skip: !id || (!isTabOpen('rfq_lines') && !isTabOpen('execution')),
     fetchPolicy: 'cache-and-network',
   })
   const { data: drawingsData } = useQuery<ProjectDrawingsQuery, ProjectDrawingsQueryVariables>(PROJECT_DRAWINGS_QUERY, {
     variables: { projectId: id ?? '' },
-    skip: !id || tab !== 'execution',
+    skip: !id || !isTabOpen('execution'),
     fetchPolicy: 'cache-and-network',
   })
 
@@ -630,20 +676,20 @@ export default function ProjectDetail() {
     BID_DELIVERABLES_QUERY,
     {
       variables: { projectId: id ?? '' },
-      skip: !id || tab !== 'bidding',
+      skip: !id || !isTabOpen('bidding'),
       fetchPolicy: 'cache-and-network',
     },
   )
   const { data: bidCostData, refetch: refetchBidCosts } = useQuery<BidCostItemsQuery, BidCostItemsQueryVariables>(BID_COST_ITEMS_QUERY, {
     variables: { projectId: id ?? '' },
-    skip: !id || tab !== 'bidding',
+    skip: !id || !isTabOpen('bidding'),
     fetchPolicy: 'cache-and-network',
   })
   const { data: bidQuotationsData, refetch: refetchBidQuotations } = useQuery<BidSupplierQuotationsQuery, BidSupplierQuotationsQueryVariables>(
     BID_SUPPLIER_QUOTATIONS_QUERY,
     {
       variables: { projectId: id ?? '' },
-      skip: !id || tab !== 'bidding',
+      skip: !id || !isTabOpen('bidding'),
       fetchPolicy: 'cache-and-network',
     },
   )
@@ -651,7 +697,7 @@ export default function ProjectDetail() {
     BID_COMMERCIAL_SUMMARY_QUERY,
     {
       variables: { projectId: id ?? '' },
-      skip: !id || tab !== 'bidding',
+      skip: !id || !isTabOpen('bidding'),
       fetchPolicy: 'cache-and-network',
     },
   )
@@ -702,7 +748,7 @@ export default function ProjectDetail() {
     BID_PACKAGE_FILES_QUERY,
     {
       variables: { projectId: id ?? '' },
-      skip: !id || tab !== 'bidding',
+      skip: !id || !isTabOpen('bidding'),
       fetchPolicy: 'cache-and-network',
     },
   )
@@ -805,7 +851,7 @@ export default function ProjectDetail() {
   })
 
   // ── Execution queries ──────────────────────────────────────────────────────
-  const skipExec = !id || tab !== 'execution'
+  const skipExec = !id || !isTabOpen('execution')
   const { data: rfiData, refetch: refetchRFIs } = useQuery<ProjectRfIsQuery, ProjectRfIsQueryVariables>(PROJECT_RFIS_QUERY, {
     variables: { projectId: id ?? '' },
     skip: skipExec,
@@ -1060,7 +1106,7 @@ export default function ProjectDetail() {
   })
 
   // ── Planning queries ───────────────────────────────────────────────────────
-  const skipPlan = !id || tab !== 'engineering'
+  const skipPlan = !id || !isTabOpen('engineering')
   const planStart = React.useMemo(() => {
     const d = new Date()
     d.setMonth(d.getMonth() - 3)
@@ -1229,7 +1275,7 @@ export default function ProjectDetail() {
   // ── IFC Drawing Register (Execution panel) ────────────────────────────────
   const { data: ifcDocsData } = useQuery<IfcDocumentsQuery, IfcDocumentsQueryVariables>(IFC_DOCS_QUERY, {
     variables: { projectId: id ?? '', status: ['IFC', 'AFC'] },
-    skip: !id || tab !== 'execution',
+    skip: !id || !isTabOpen('execution'),
     fetchPolicy: 'cache-and-network',
   })
 
@@ -1237,7 +1283,7 @@ export default function ProjectDetail() {
   const { data: lifecycleData } = useQuery<LifecycleConfigQuery, LifecycleConfigQueryVariables>(LIFECYCLE_CONFIG_QUERY, { fetchPolicy: 'cache-first' })
 
   // ── Cost Control queries ───────────────────────────────────────────────────
-  const skipCC = !id || tab !== 'cost_control'
+  const skipCC = !id || !isTabOpen('cost_control')
   const { data: ccCodesData, refetch: refetchCCCodes } = useQuery<ProjectCostCodesQuery, ProjectCostCodesQueryVariables>(PROJECT_COST_CODES_QUERY, {
     variables: { projectId: id ?? '' },
     skip: skipCC,
@@ -1393,7 +1439,7 @@ export default function ProjectDetail() {
   })
 
   // ── Variation Orders ───────────────────────────────────────────────────────
-  const skipVO = !id || tab !== 'variation_orders'
+  const skipVO = !id || !isTabOpen('variation_orders')
   const { data: voData, refetch: refetchVO } = useQuery<ProjectVariationOrdersQuery, ProjectVariationOrdersQueryVariables>(PROJECT_VARIATION_ORDERS_QUERY, {
     variables: { projectId: id ?? '' },
     skip: skipVO,
@@ -1457,7 +1503,7 @@ export default function ProjectDetail() {
   })
 
   // ── Meetings / MOM ─────────────────────────────────────────────────────────
-  const skipMOM = !id || tab !== 'meetings'
+  const skipMOM = !id || !isTabOpen('meetings')
   const { data: momData, refetch: refetchMOM } = useQuery<ProjectMeetingsQuery, ProjectMeetingsQueryVariables>(PROJECT_MEETINGS_QUERY, {
     variables: { projectId: id ?? '' },
     skip: skipMOM,
@@ -1497,7 +1543,7 @@ export default function ProjectDetail() {
   })
 
   // ── Contract Management queries ───────────────────────────────────────────
-  const skipContracts = !id || tab !== 'contracts'
+  const skipContracts = !id || !isTabOpen('contracts')
   const { data: contractsData, refetch: refetchContracts } = useQuery<ProjectContractsQuery, ProjectContractsQueryVariables>(PROJECT_CONTRACTS_QUERY, {
     variables: { projectId: id },
     skip: skipContracts,
@@ -1508,7 +1554,7 @@ export default function ProjectDetail() {
   const inFinancingPhase = data?.project?.lifecyclePhase === 'financing'
   const { data: invoicesData, refetch: refetchInvoices } = useQuery<ProjectInvoicesQuery, ProjectInvoicesQueryVariables>(PROJECT_INVOICES_QUERY, {
     variables: { projectId: id },
-    skip: !id || (tab !== 'contracts' && !inFinancingPhase),
+    skip: !id || (!isTabOpen('contracts') && !inFinancingPhase),
     fetchPolicy: 'cache-and-network',
   })
   const contractError = (e: Error) => { addToast({ type: 'error', message: e.message }); }
@@ -2498,7 +2544,14 @@ export default function ProjectDetail() {
           background: theme.bgSurface,
         }}
       >
-        <TabBar tabs={TABS} active={tab} onChange={setTab} fadeColor={theme.bgSurface} />
+        <TabBar
+          tabs={TABS}
+          active={tab}
+          onChange={setTab}
+          fadeColor={theme.bgSurface}
+          onPopOut={setModalTab}
+          popOutLabel={(name) => t('proj.detail.tabPopOut', { name })}
+        />
       </div>
 
       {/* Tab content */}
@@ -2557,1593 +2610,1207 @@ export default function ProjectDetail() {
             </div>
           </div>
         )}
-        {(teamLoading || projectRole !== 'none') && (
-          <>
-            {tab === 'rfq_lines' && (
-              <EngineeringTab
-                projectId={id ?? ''}
-                projectCode={String(p.rfqNumber ?? p.code)}
-                theme={theme}
-                isAdmin={canEdit.engineering}
-                canApprove={canApprove.engineering}
-                isSysAdmin={currentUser?.role === 'system_admin'}
-                currentUserName={currentUserName}
-                projectManagerName={p.managerName ?? undefined}
-                teamMembers={liveTeam}
-              />
-            )}
+        {(teamLoading || projectRole !== 'none') &&
+          (() => {
+            const renderTab = (key: string) => (
+              <>
+                {key === 'rfq_lines' && (
+                  <EngineeringTab
+                    projectId={id ?? ''}
+                    projectCode={String(p.rfqNumber ?? p.code)}
+                    theme={theme}
+                    isAdmin={canEdit.engineering}
+                    canApprove={canApprove.engineering}
+                    isSysAdmin={currentUser?.role === 'system_admin'}
+                    currentUserName={currentUserName}
+                    projectManagerName={p.managerName ?? undefined}
+                    teamMembers={liveTeam}
+                  />
+                )}
 
-            {tab === 'engineering' && id && (
-              <PlanningTab
-                projectId={id}
-                th={theme as unknown as Record<string, string>}
-                isEditable={canEdit.planning}
-                isAdmin={isAdmin}
-                wbsNodes={wbsData?.projectWBS ?? []}
-                activities={activitiesData?.projectActivities ?? []}
-                baselines={baselinesData?.projectBaselines ?? []}
-                resources={resourcesData?.projectResources ?? []}
-                resourceLoading={loadingData?.projectResourceLoading ?? []}
-                evm={evmData?.projectEVM ?? null}
-                onCreateWBS={(v) => void createWBSNode({ variables: v as CreateWbsNodeMutationVariables })}
-                onUpdateWBS={(v) => void updateWBSNode({ variables: v as UpdateWbsNodeMutationVariables })}
-                onDeleteWBS={(wid) => void deleteWBSNode({ variables: { id: wid } })}
-                onCreateActivity={(v) => void createActivity({ variables: v as CreateActivityMutationVariables })}
-                onUpdateActivity={(v) => void updateActivity({ variables: v as UpdateActivityMutationVariables })}
-                onUpdateProgress={(v) => void updateActivityProgress({ variables: v as UpdateActivityProgressMutationVariables })}
-                onDeleteActivity={(aid) => void deleteActivity({ variables: { id: aid } })}
-                onBulkImport={(v) => void bulkImportActivities({ variables: v as BulkImportActivitiesMutationVariables })}
-                onCreateDependency={(v) => void createDependency({ variables: v as CreateDependencyMutationVariables })}
-                onDeleteDependency={(did) => void deleteDependency({ variables: { id: did } })}
-                onRecalculateCPM={() => void recalculateCPM({ variables: { projectId: id } })}
-                onLevelResources={() => void levelResources({ variables: { projectId: id } })}
-                onCreateBaseline={(v) => void createBaseline({ variables: v as CreateBaselineMutationVariables })}
-                onSetActiveBaseline={(bid) => void setActiveBaseline({ variables: { id: bid } })}
-                onApplyBaseline={(bid) => void applyBaseline({ variables: { id: bid } })}
-                onDeleteBaseline={(bid) => void deleteBaseline({ variables: { id: bid } })}
-                onCreateResource={(v) => void createResource({ variables: v as CreateResourceMutationVariables })}
-                onUpdateResource={(v) => void updateResource({ variables: v as UpdateResourceMutationVariables })}
-                onDeleteResource={(rid) => void deleteResource({ variables: { id: rid } })}
-                onSetCalendarDay={(v) => void setCalendarDay({ variables: v as SetCalendarDayMutationVariables })}
-                onDeleteCalendarDay={(cid) => void deleteCalendarDay({ variables: { id: cid } })}
-                onAssignResource={(v) => void assignResource({ variables: v as AssignResourceMutationVariables })}
-                onUpdateAssignment={(v) => void updateResourceAssignment({ variables: v as UpdateResourceAssignmentMutationVariables })}
-                onRemoveAssignment={(amid) =>
-                  void removeResourceAssignment({ variables: { id: amid } })
-                }
-              />
-            )}
+                {key === 'engineering' && id && (
+                  <PlanningTab
+                    projectId={id}
+                    th={theme as unknown as Record<string, string>}
+                    isEditable={canEdit.planning}
+                    isAdmin={isAdmin}
+                    wbsNodes={wbsData?.projectWBS ?? []}
+                    activities={activitiesData?.projectActivities ?? []}
+                    baselines={baselinesData?.projectBaselines ?? []}
+                    resources={resourcesData?.projectResources ?? []}
+                    resourceLoading={loadingData?.projectResourceLoading ?? []}
+                    evm={evmData?.projectEVM ?? null}
+                    onCreateWBS={(v) => void createWBSNode({ variables: v as CreateWbsNodeMutationVariables })}
+                    onUpdateWBS={(v) => void updateWBSNode({ variables: v as UpdateWbsNodeMutationVariables })}
+                    onDeleteWBS={(wid) => void deleteWBSNode({ variables: { id: wid } })}
+                    onCreateActivity={(v) => void createActivity({ variables: v as CreateActivityMutationVariables })}
+                    onUpdateActivity={(v) => void updateActivity({ variables: v as UpdateActivityMutationVariables })}
+                    onUpdateProgress={(v) => void updateActivityProgress({ variables: v as UpdateActivityProgressMutationVariables })}
+                    onDeleteActivity={(aid) => void deleteActivity({ variables: { id: aid } })}
+                    onBulkImport={(v) => void bulkImportActivities({ variables: v as BulkImportActivitiesMutationVariables })}
+                    onCreateDependency={(v) => void createDependency({ variables: v as CreateDependencyMutationVariables })}
+                    onDeleteDependency={(did) => void deleteDependency({ variables: { id: did } })}
+                    onRecalculateCPM={() => void recalculateCPM({ variables: { projectId: id } })}
+                    onLevelResources={() => void levelResources({ variables: { projectId: id } })}
+                    onCreateBaseline={(v) => void createBaseline({ variables: v as CreateBaselineMutationVariables })}
+                    onSetActiveBaseline={(bid) => void setActiveBaseline({ variables: { id: bid } })}
+                    onApplyBaseline={(bid) => void applyBaseline({ variables: { id: bid } })}
+                    onDeleteBaseline={(bid) => void deleteBaseline({ variables: { id: bid } })}
+                    onCreateResource={(v) => void createResource({ variables: v as CreateResourceMutationVariables })}
+                    onUpdateResource={(v) => void updateResource({ variables: v as UpdateResourceMutationVariables })}
+                    onDeleteResource={(rid) => void deleteResource({ variables: { id: rid } })}
+                    onSetCalendarDay={(v) => void setCalendarDay({ variables: v as SetCalendarDayMutationVariables })}
+                    onDeleteCalendarDay={(cid) => void deleteCalendarDay({ variables: { id: cid } })}
+                    onAssignResource={(v) => void assignResource({ variables: v as AssignResourceMutationVariables })}
+                    onUpdateAssignment={(v) => void updateResourceAssignment({ variables: v as UpdateResourceAssignmentMutationVariables })}
+                    onRemoveAssignment={(amid) =>
+                      void removeResourceAssignment({ variables: { id: amid } })
+                    }
+                  />
+                )}
 
-            {tab === 'risk_register' && (
-              <RiskRegisterTab projectId={id ?? ''} theme={theme} isAdmin={isAdmin} />
-            )}
+                {key === 'risk_register' && (
+                  <RiskRegisterTab projectId={id ?? ''} theme={theme} isAdmin={isAdmin} />
+                )}
 
-            {tab === 'handover' && <HandoverTab projectId={id ?? ''} theme={theme} isAdmin={isAdmin} />}
+                {key === 'handover' && <HandoverTab projectId={id ?? ''} theme={theme} isAdmin={isAdmin} />}
 
-            {tab === 'contracts' && (
-              <ContractManagementTab
-                projectId={id ?? ''}
-                projectName={p.name}
-                projectClientName={p.clientName}
-                projectCurrency={p.budgetCurrency}
-                contracts={contractsData?.projectContracts ?? []}
-                invoices={invoicesData?.projectInvoices ?? []}
-                theme={theme}
-                isAdmin={isAdmin}
-                onReachMilestone={(contractId, milestoneId) =>
-                  void reachMilestone({ variables: { contractId, milestoneId } })
-                }
-                onCreateMilestone={(contractId, input) =>
-                  void createContractMilestone({
-                    variables: { contractId, input: input as MilestoneInput },
-                  })
-                }
-                onUpdateMilestone={(id2, input) =>
-                  void updateContractMilestone({
-                    variables: { id: id2, input: input as MilestoneInput },
-                  })
-                }
-                onDeleteMilestone={(id2) =>
-                  void deleteContractMilestone({ variables: { id: id2 } })
-                }
-                onCreateContract={(input) =>
-                  void createProjectContract({
-                    variables: { projectId: id ?? '', input: input as ProjectContractInput },
-                  })
-                }
-                onUpdateContract={(contractId, input) =>
-                  void updateProjectContract({
-                    variables: { id: contractId, input: input as ProjectContractInput },
-                  })
-                }
-                onReviseContract={(v) => void reviseContractM({ variables: v })}
-              />
-            )}
-
-            {tab === 'overview' &&
-              (() => {
-                // ── overview-local computations ──────────────────────────────────────
-                const ovCcy = String(cs?.currencyCode ?? p.budgetCurrency ?? 'USD')
-                const ovActual = Number(cs?.actualCosts ?? 0)
-                const ovCommitted = Number(cs?.committedCosts ?? 0)
-                const ovBudget = Number(cs?.budgetAmount ?? p.budgetAmount ?? 0)
-                const ovRemaining = Number(
-                  cs?.budgetRemaining ?? ovBudget - ovActual - ovCommitted,
-                )
-                const ovUtilPct = ovBudget > 0 ? Math.round((ovActual / ovBudget) * 100) : 0
-                const ovCompletion = p.overallCompletionPct ?? 0
-
-                // Schedule execution status
-                const today2 = new Date()
-                const projEndDate = p.plannedEndDate ? new Date(p.plannedEndDate) : null
-                const projStartDate = p.plannedStartDate ? new Date(p.plannedStartDate) : null
-                const ovTotalDays =
-                  projStartDate && projEndDate
-                    ? (projEndDate.getTime() - projStartDate.getTime()) / 86400000
-                    : 0
-                const ovElapsedPct =
-                  projStartDate && ovTotalDays > 0
-                    ? Math.min(
-                        100,
-                        Math.round(
-                          ((today2.getTime() - projStartDate.getTime()) / 86400000 / ovTotalDays) *
-                            100,
-                        ),
-                      )
-                    : 0
-                // execKey is the stable value used for logic/colour; execStatus is display-only text
-                const execKey = !projStartDate
-                  ? 'notStarted'
-                  : p.status === 'completed'
-                    ? 'completed'
-                    : projEndDate && today2 > projEndDate
-                      ? 'delayed'
-                      : ovCompletion < ovElapsedPct - 10
-                        ? 'behind'
-                        : 'onSchedule'
-                const execStatus = {
-                  notStarted: t('proj.detail.notStarted'),
-                  completed: t('proj.detail.completed'),
-                  delayed: t('proj.detail.delayed'),
-                  behind: t('proj.detail.behindSchedule'),
-                  onSchedule: t('proj.detail.onSchedule'),
-                }[execKey]
-                const execOk = execKey === 'onSchedule' || execKey === 'completed'
-                const execColor = execOk ? '#22c55e' : execKey === 'behind' ? '#f59e0b' : '#ef4444'
-
-                // PO summary (lib/projectPoSummary.ts, playbook #92): one row per status that has POs, the money per
-                // currency read from the lines, cancelled and deleted POs left out of rows and total alike.
-                const poSummary = summarisePosByStatus(recentPos)
-
-                // Health score — Engineering is driven by overdue open RFIs
-                // (unanswered past their required date blocks engineering
-                // progress); Safety by open high/critical incidents and
-                // overdue corrective actions. Both come straight off the
-                // project record (see openOverdueRfiCount /
-                // openSafetyIncidentCount / overdueCorrectiveActionCount on
-                // the gateway's project resolver) — no more static stand-ins.
-                const ovOverdueRfis = p.openOverdueRfiCount ?? 0
-                const ovOpenIncidents = p.openSafetyIncidentCount ?? 0
-                const ovOverdueCorrective = p.overdueCorrectiveActionCount ?? 0
-                const ovSafetyIssues = ovOpenIncidents + ovOverdueCorrective
-
-                const hBudget = ovUtilPct < 50 ? 30 : ovUtilPct < 80 ? 25 : ovUtilPct < 95 ? 12 : 4
-                const hSched =
-                  ovCompletion >= ovElapsedPct - 5 ? 20 : ovCompletion >= ovElapsedPct - 20 ? 13 : 5
-                const hProcure = (p.openPoCount ?? 0) < 5 ? 20 : (p.openPoCount ?? 0) < 15 ? 14 : 7
-                const hEng = ovOverdueRfis === 0 ? 15 : ovOverdueRfis <= 2 ? 8 : 0
-                const hSafety = ovSafetyIssues === 0 ? 15 : ovSafetyIssues <= 2 ? 7 : 0
-                const healthScore = hBudget + hSched + hProcure + hEng + hSafety
-                const healthLabel =
-                  healthScore >= 80 ? t('proj.detail.good') : healthScore >= 55 ? t('proj.detail.fair') : t('proj.detail.atRisk')
-                const healthColor =
-                  healthScore >= 80 ? '#22c55e' : healthScore >= 55 ? '#f59e0b' : '#ef4444'
-                const healthChecks = [
-                  { label: t('proj.detail.budget'), ok: ovUtilPct < 80 },
-                  {
-                    label: t('proj.detail.schedule'),
-                    ok: execOk,
-                  },
-                  { label: t('proj.detail.procurement'), ok: (p.openPoCount ?? 0) < 10 },
-                  { label: t('proj.detail.engineering'), ok: ovOverdueRfis === 0 },
-                  { label: t('proj.detail.safety'), ok: ovSafetyIssues === 0 },
-                ]
-
-                // Alerts
-                const ovAlerts: string[] = []
-                if (ovUtilPct > 80) ovAlerts.push(t('proj.detail.alertBudgetUtil', { pct: ovUtilPct }))
-                const poAwaitingApproval =
-                  poSummary.rows.find((r) => r.status === 'pending_approval')?.count ?? 0
-                if (poAwaitingApproval > 0)
-                  ovAlerts.push(
-                    t('proj.detail.alertPoAwaiting', { count: poAwaitingApproval }),
-                  )
-                // "over budget" needs a budget: with none set, remaining is just minus what was spent
-                if (ovBudget > 0 && ovRemaining < 0) ovAlerts.push(t('proj.detail.alertOverBudget'))
-                ;(
-                  [
-                    [p.submissionDate, t('proj.detail.bidSubmission')],
-                    [p.siteVisitDate, t('proj.detail.siteVisit')],
-                    [p.plannedEndDate, t('proj.detail.projectEnd')],
-                  ] as [string | null | undefined, string][]
-                ).forEach(([d, label]) => {
-                  if (!d) return
-                  const diff = Math.ceil((new Date(d).getTime() - today2.getTime()) / 86400000)
-                  if (diff > 0 && diff <= 30) ovAlerts.push(`${label} in ${diff} days`)
-                })
-
-                // Upcoming
-                const upcomingDates: { label: string; date: string }[] = []
-                ;(
-                  [
-                    [p.siteVisitDate, t('proj.detail.siteVisit2')],
-                    [p.questionDate, t('proj.detail.questionsDue')],
-                    [p.submissionDate, t('proj.detail.bidSubmission2')],
-                    [p.plannedEndDate, t('proj.detail.projectCompletion')],
-                  ] as [string | null | undefined, string][]
-                )
-                  .filter(([d]) => !!d)
-                  .forEach(([d, label]) => {
-                    upcomingDates.push({ label, date: String(d) })
-                  })
-                if (stages.length > 0) {
-                  stages
-                    .filter((s) => s.plannedEndDate && new Date(s.plannedEndDate) > today2)
-                    .slice(0, 3)
-                    .forEach((s) => {
-                      upcomingDates.push({ label: s.name, date: s.plannedEndDate ?? '' })
-                    })
-                }
-
-                // Recent events (last 6 for the denser layout)
-                const ovEvents = activityLog.length > 0 ? activityLog : statusHistory
-                const recent6 = [...ovEvents].reverse().slice(0, 6)
-
-                // Gantt setup
-                const ganttStart = projStartDate ?? today2
-                const ganttEnd = projEndDate ?? new Date(today2.getTime() + 365 * 86400000)
-                const ganttMs = ganttEnd.getTime() - ganttStart.getTime()
-                const ganttPct = (d: string | null | undefined): number => {
-                  if (!d) return 0
-                  return Math.min(
-                    100,
-                    Math.max(0, ((new Date(d).getTime() - ganttStart.getTime()) / ganttMs) * 100),
-                  )
-                }
-                const ganttWidth = (
-                  s: string | null | undefined,
-                  e: string | null | undefined,
-                ): number => {
-                  if (!s || !e) return 0
-                  return Math.min(
-                    100,
-                    Math.max(0, ((new Date(e).getTime() - new Date(s).getTime()) / ganttMs) * 100),
-                  )
-                }
-                const ganttMonths: string[] = []
-                const d0 = new Date(ganttStart)
-                d0.setDate(1)
-                while (d0 <= ganttEnd) {
-                  ganttMonths.push(
-                    d0.toLocaleString('default', { month: 'short', year: '2-digit' }),
-                  )
-                  d0.setMonth(d0.getMonth() + 1)
-                }
-                const todayPct = ganttPct(today2.toISOString().slice(0, 10))
-                const ganttRows = stages.length > 0 ? stages.slice(0, 6) : []
-
-                // Card header helper
-                const ch = (title: string, action?: React.ReactNode) => (
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      marginBottom: '12px',
-                      paddingBottom: '8px',
-                      borderBottom: `1px solid ${theme.border}`,
-                    }}
-                  >
-                    <span
-                      style={{
-                        fontSize: '11px',
-                        fontWeight: 700,
-                        textTransform: 'uppercase',
-                        letterSpacing: '0.06em',
-                        color: theme.textMuted,
-                      }}
-                    >
-                      {title}
-                    </span>
-                    {action}
-                  </div>
-                )
-                const card = (children: React.ReactNode, extra?: React.CSSProperties) => (
-                  <div
-                    style={{
-                      background: theme.bgSurface,
-                      border: `1px solid ${theme.border}`,
-                      borderRadius: '10px',
-                      padding: '16px',
-                      ...extra,
-                    }}
-                  >
-                    {children}
-                  </div>
-                )
-                const infoRow = (label: string, value: React.ReactNode, bold?: boolean) => (
-                  <div
-                    style={{
-                      display: 'flex',
-                      gap: '8px',
-                      padding: '5px 0',
-                      borderBottom: `1px solid ${theme.border}22`,
-                      alignItems: 'flex-start',
-                    }}
-                  >
-                    <div
-                      style={{
-                        width: '130px',
-                        flexShrink: 0,
-                        fontSize: '12px',
-                        color: theme.textMuted,
-                      }}
-                    >
-                      {label}
-                    </div>
-                    <div
-                      style={{
-                        fontSize: '13px',
-                        color: theme.textPrimary,
-                        fontWeight: bold ? 600 : 400,
-                        flex: 1,
-                      }}
-                    >
-                      {value}
-                    </div>
-                  </div>
-                )
-                const fmtDate = (d?: string | null) =>
-                  d
-                    ? new Date(d).toLocaleDateString('en-GB', {
-                        day: '2-digit',
-                        month: 'short',
-                        year: 'numeric',
+                {key === 'contracts' && (
+                  <ContractManagementTab
+                    projectId={id ?? ''}
+                    projectName={p.name}
+                    projectClientName={p.clientName}
+                    projectCurrency={p.budgetCurrency}
+                    contracts={contractsData?.projectContracts ?? []}
+                    invoices={invoicesData?.projectInvoices ?? []}
+                    theme={theme}
+                    isAdmin={isAdmin}
+                    canOpenInvoices={can('projects.invoices.view')}
+                    onReachMilestone={(contractId, milestoneId) =>
+                      void reachMilestone({ variables: { contractId, milestoneId } })
+                    }
+                    onCreateMilestone={(contractId, input) =>
+                      void createContractMilestone({
+                        variables: { contractId, input: input as MilestoneInput },
                       })
-                    : '—'
+                    }
+                    onUpdateMilestone={(id2, input) =>
+                      void updateContractMilestone({
+                        variables: { id: id2, input: input as MilestoneInput },
+                      })
+                    }
+                    onDeleteMilestone={(id2) =>
+                      void deleteContractMilestone({ variables: { id: id2 } })
+                    }
+                    onCreateContract={(input) =>
+                      void createProjectContract({
+                        variables: { projectId: id ?? '', input: input as ProjectContractInput },
+                      })
+                    }
+                    onUpdateContract={(contractId, input) =>
+                      void updateProjectContract({
+                        variables: { id: contractId, input: input as ProjectContractInput },
+                      })
+                    }
+                    onReviseContract={(v) => void reviseContractM({ variables: v })}
+                  />
+                )}
 
-                // Financial Summary and PO summary cards (components/projects): one column per currency, playbook #128.
-                // "Booked" in the PO card is the same ledger figure the Financial Summary shows as cost.
-                const financialModel = buildFinancialSummary(
-                  costSummaryArr,
-                  p.overallCompletionPct,
-                  ovCcy,
-                )
-                const bookedByCurrency: Record<string, number> = Object.fromEntries(
-                  financialModel.columns.map((c) => [c.currency, c.actual]),
-                )
+                {key === 'overview' &&
+                  (() => {
+                    // ── overview-local computations ──────────────────────────────────────
+                    const ovCcy = String(cs?.currencyCode ?? p.budgetCurrency ?? 'USD')
+                    const ovActual = Number(cs?.actualCosts ?? 0)
+                    const ovCommitted = Number(cs?.committedCosts ?? 0)
+                    const ovBudget = Number(cs?.budgetAmount ?? p.budgetAmount ?? 0)
+                    const ovRemaining = Number(
+                      cs?.budgetRemaining ?? ovBudget - ovActual - ovCommitted,
+                    )
+                    const ovUtilPct = ovBudget > 0 ? Math.round((ovActual / ovBudget) * 100) : 0
+                    const ovCompletion = p.overallCompletionPct ?? 0
 
-                return (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                    {/* Status banners */}
-                    {p.status === 'on_hold' && p.holdReason && (
+                    // Schedule execution status
+                    const today2 = new Date()
+                    const projEndDate = p.plannedEndDate ? new Date(p.plannedEndDate) : null
+                    const projStartDate = p.plannedStartDate ? new Date(p.plannedStartDate) : null
+                    const ovTotalDays =
+                      projStartDate && projEndDate
+                        ? (projEndDate.getTime() - projStartDate.getTime()) / 86400000
+                        : 0
+                    const ovElapsedPct =
+                      projStartDate && ovTotalDays > 0
+                        ? Math.min(
+                            100,
+                            Math.round(
+                              ((today2.getTime() - projStartDate.getTime()) / 86400000 / ovTotalDays) *
+                                100,
+                            ),
+                          )
+                        : 0
+                    // execKey is the stable value used for logic/colour; execStatus is display-only text
+                    const execKey = !projStartDate
+                      ? 'notStarted'
+                      : p.status === 'completed'
+                        ? 'completed'
+                        : projEndDate && today2 > projEndDate
+                          ? 'delayed'
+                          : ovCompletion < ovElapsedPct - 10
+                            ? 'behind'
+                            : 'onSchedule'
+                    const execStatus = {
+                      notStarted: t('proj.detail.notStarted'),
+                      completed: t('proj.detail.completed'),
+                      delayed: t('proj.detail.delayed'),
+                      behind: t('proj.detail.behindSchedule'),
+                      onSchedule: t('proj.detail.onSchedule'),
+                    }[execKey]
+                    const execOk = execKey === 'onSchedule' || execKey === 'completed'
+                    const execColor = execOk ? '#22c55e' : execKey === 'behind' ? '#f59e0b' : '#ef4444'
+
+                    // PO summary (lib/projectPoSummary.ts, playbook #92): one row per status that has POs, the money per
+                    // currency read from the lines, cancelled and deleted POs left out of rows and total alike.
+                    const poSummary = summarisePosByStatus(recentPos)
+
+                    // Health score — Engineering is driven by overdue open RFIs
+                    // (unanswered past their required date blocks engineering
+                    // progress); Safety by open high/critical incidents and
+                    // overdue corrective actions. Both come straight off the
+                    // project record (see openOverdueRfiCount /
+                    // openSafetyIncidentCount / overdueCorrectiveActionCount on
+                    // the gateway's project resolver) — no more static stand-ins.
+                    const ovOverdueRfis = p.openOverdueRfiCount ?? 0
+                    const ovOpenIncidents = p.openSafetyIncidentCount ?? 0
+                    const ovOverdueCorrective = p.overdueCorrectiveActionCount ?? 0
+                    const ovSafetyIssues = ovOpenIncidents + ovOverdueCorrective
+
+                    const hBudget = ovUtilPct < 50 ? 30 : ovUtilPct < 80 ? 25 : ovUtilPct < 95 ? 12 : 4
+                    const hSched =
+                      ovCompletion >= ovElapsedPct - 5 ? 20 : ovCompletion >= ovElapsedPct - 20 ? 13 : 5
+                    const hProcure = (p.openPoCount ?? 0) < 5 ? 20 : (p.openPoCount ?? 0) < 15 ? 14 : 7
+                    const hEng = ovOverdueRfis === 0 ? 15 : ovOverdueRfis <= 2 ? 8 : 0
+                    const hSafety = ovSafetyIssues === 0 ? 15 : ovSafetyIssues <= 2 ? 7 : 0
+                    const healthScore = hBudget + hSched + hProcure + hEng + hSafety
+                    const healthLabel =
+                      healthScore >= 80 ? t('proj.detail.good') : healthScore >= 55 ? t('proj.detail.fair') : t('proj.detail.atRisk')
+                    const healthColor =
+                      healthScore >= 80 ? '#22c55e' : healthScore >= 55 ? '#f59e0b' : '#ef4444'
+                    const healthChecks = [
+                      { label: t('proj.detail.budget'), ok: ovUtilPct < 80 },
+                      {
+                        label: t('proj.detail.schedule'),
+                        ok: execOk,
+                      },
+                      { label: t('proj.detail.procurement'), ok: (p.openPoCount ?? 0) < 10 },
+                      { label: t('proj.detail.engineering'), ok: ovOverdueRfis === 0 },
+                      { label: t('proj.detail.safety'), ok: ovSafetyIssues === 0 },
+                    ]
+
+                    // Alerts
+                    const ovAlerts: string[] = []
+                    if (ovUtilPct > 80) ovAlerts.push(t('proj.detail.alertBudgetUtil', { pct: ovUtilPct }))
+                    const poAwaitingApproval =
+                      poSummary.rows.find((r) => r.status === 'pending_approval')?.count ?? 0
+                    if (poAwaitingApproval > 0)
+                      ovAlerts.push(
+                        t('proj.detail.alertPoAwaiting', { count: poAwaitingApproval }),
+                      )
+                    // "over budget" needs a budget: with none set, remaining is just minus what was spent
+                    if (ovBudget > 0 && ovRemaining < 0) ovAlerts.push(t('proj.detail.alertOverBudget'))
+                    ;(
+                      [
+                        [p.submissionDate, t('proj.detail.bidSubmission')],
+                        [p.siteVisitDate, t('proj.detail.siteVisit')],
+                        [p.plannedEndDate, t('proj.detail.projectEnd')],
+                      ] as [string | null | undefined, string][]
+                    ).forEach(([d, label]) => {
+                      if (!d) return
+                      const diff = Math.ceil((new Date(d).getTime() - today2.getTime()) / 86400000)
+                      if (diff > 0 && diff <= 30) ovAlerts.push(`${label} in ${diff} days`)
+                    })
+
+                    // Upcoming
+                    const upcomingDates: { label: string; date: string }[] = []
+                    ;(
+                      [
+                        [p.siteVisitDate, t('proj.detail.siteVisit2')],
+                        [p.questionDate, t('proj.detail.questionsDue')],
+                        [p.submissionDate, t('proj.detail.bidSubmission2')],
+                        [p.plannedEndDate, t('proj.detail.projectCompletion')],
+                      ] as [string | null | undefined, string][]
+                    )
+                      .filter(([d]) => !!d)
+                      .forEach(([d, label]) => {
+                        upcomingDates.push({ label, date: String(d) })
+                      })
+                    if (stages.length > 0) {
+                      stages
+                        .filter((s) => s.plannedEndDate && new Date(s.plannedEndDate) > today2)
+                        .slice(0, 3)
+                        .forEach((s) => {
+                          upcomingDates.push({ label: s.name, date: s.plannedEndDate ?? '' })
+                        })
+                    }
+
+                    // Recent events (last 6 for the denser layout)
+                    const ovEvents = activityLog.length > 0 ? activityLog : statusHistory
+                    const recent6 = [...ovEvents].reverse().slice(0, 6)
+
+                    // Gantt setup
+                    const ganttStart = projStartDate ?? today2
+                    const ganttEnd = projEndDate ?? new Date(today2.getTime() + 365 * 86400000)
+                    const ganttMs = ganttEnd.getTime() - ganttStart.getTime()
+                    const ganttPct = (d: string | null | undefined): number => {
+                      if (!d) return 0
+                      return Math.min(
+                        100,
+                        Math.max(0, ((new Date(d).getTime() - ganttStart.getTime()) / ganttMs) * 100),
+                      )
+                    }
+                    const ganttWidth = (
+                      s: string | null | undefined,
+                      e: string | null | undefined,
+                    ): number => {
+                      if (!s || !e) return 0
+                      return Math.min(
+                        100,
+                        Math.max(0, ((new Date(e).getTime() - new Date(s).getTime()) / ganttMs) * 100),
+                      )
+                    }
+                    const ganttMonths: string[] = []
+                    const d0 = new Date(ganttStart)
+                    d0.setDate(1)
+                    while (d0 <= ganttEnd) {
+                      ganttMonths.push(
+                        d0.toLocaleString('default', { month: 'short', year: '2-digit' }),
+                      )
+                      d0.setMonth(d0.getMonth() + 1)
+                    }
+                    const todayPct = ganttPct(today2.toISOString().slice(0, 10))
+                    const ganttRows = stages.length > 0 ? stages.slice(0, 6) : []
+
+                    // Card header helper
+                    const ch = (title: string, action?: React.ReactNode) => (
                       <div
                         style={{
-                          padding: '10px 14px',
-                          borderRadius: '8px',
-                          background: '#fef3c7',
-                          border: '1px solid #f59e0b',
-                          fontSize: '13px',
-                          color: '#92400e',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          marginBottom: '12px',
+                          paddingBottom: '8px',
+                          borderBottom: `1px solid ${theme.border}`,
                         }}
                       >
-                        <strong>{t('proj.detail.onHold2')}</strong> {p.holdReason}
+                        <span
+                          style={{
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            textTransform: 'uppercase',
+                            letterSpacing: '0.06em',
+                            color: theme.textMuted,
+                          }}
+                        >
+                          {title}
+                        </span>
+                        {action}
                       </div>
-                    )}
-                    {p.cancelReason && (
+                    )
+                    const card = (children: React.ReactNode, extra?: React.CSSProperties) => (
                       <div
                         style={{
-                          padding: '10px 14px',
-                          borderRadius: '8px',
-                          background: '#fee2e2',
-                          border: '1px solid #ef4444',
-                          fontSize: '13px',
-                          color: '#991b1b',
+                          background: theme.bgSurface,
+                          border: `1px solid ${theme.border}`,
+                          borderRadius: '10px',
+                          padding: '16px',
+                          ...extra,
                         }}
                       >
-                        <strong>{t('proj.detail.cancelled')}</strong> {p.cancelReason}
+                        {children}
                       </div>
-                    )}
+                    )
+                    const infoRow = (label: string, value: React.ReactNode, bold?: boolean) => (
+                      <div
+                        style={{
+                          display: 'flex',
+                          gap: '8px',
+                          padding: '5px 0',
+                          borderBottom: `1px solid ${theme.border}22`,
+                          alignItems: 'flex-start',
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: '130px',
+                            flexShrink: 0,
+                            fontSize: '12px',
+                            color: theme.textMuted,
+                          }}
+                        >
+                          {label}
+                        </div>
+                        <div
+                          style={{
+                            fontSize: '13px',
+                            color: theme.textPrimary,
+                            fontWeight: bold ? 600 : 400,
+                            flex: 1,
+                          }}
+                        >
+                          {value}
+                        </div>
+                      </div>
+                    )
+                    const fmtDate = (d?: string | null) =>
+                      d
+                        ? new Date(d).toLocaleDateString('en-GB', {
+                            day: '2-digit',
+                            month: 'short',
+                            year: 'numeric',
+                          })
+                        : '—'
 
-                    {/* ── Row 1: 4 cards ── */}
-                    <div
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: isPhone ? '1fr' : 'repeat(4, minmax(0,1fr))',
-                        gap: '14px',
-                        alignItems: 'start',
-                      }}
-                    >
-                      {/* 1. Project Information */}
-                      {card(
-                        <>
-                          {ch(t('proj.detail.projectInformation'))}
-                          {infoRow(t('proj.detail.client'), p.clientName ?? '—')}
-                          {infoRow(
-                            t('proj.detail.contractValue2'),
-                            formatCurrency(p.projectValue ?? 0, ovCcy),
-                            true,
-                          )}
-                          {p.whtApplies &&
-                            infoRow(
-                              t('proj.detail.withholdingTax'),
-                              <>
-                                <div>
-                                  {p.whtAmount != null ? formatCurrency(p.whtAmount, ovCcy) : '—'}
-                                </div>
-                                <div
-                                  style={{
-                                    fontSize: '11px',
-                                    color: theme.textMuted,
-                                    fontWeight: 400,
-                                  }}
-                                >
-                                  {whtPercentText(p.whtRate ?? 0)}% ·{' '}
-                                  {p.whtScenario === 'fnc_pays'
-                                    ? t('proj.detail.whtFncPays')
-                                    : t('proj.detail.whtClientWithholds')}
-                                </div>
-                              </>,
-                              true,
-                            )}
-                          {infoRow(t('proj.detail.startDate'), fmtDate(p.plannedStartDate))}
-                          {infoRow(t('proj.detail.completionDate'), fmtDate(p.plannedEndDate))}
-                          {infoRow(t('proj.detail.projectManager2'), p.managerName ?? '—')}
-                          {p.contractName && infoRow(t('proj.detail.contractNo'), p.contractName)}
+                    // Financial Summary and PO summary cards (components/projects): one column per currency, playbook #128.
+                    // "Booked" in the PO card is the same ledger figure the Financial Summary shows as cost.
+                    const financialModel = buildFinancialSummary(
+                      costSummaryArr,
+                      p.overallCompletionPct,
+                      ovCcy,
+                    )
+                    const bookedByCurrency: Record<string, number> = Object.fromEntries(
+                      financialModel.columns.map((c) => [c.currency, c.actual]),
+                    )
+
+                    return (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                        {/* Status banners */}
+                        {p.status === 'on_hold' && p.holdReason && (
                           <div
                             style={{
-                              display: 'flex',
-                              gap: '8px',
-                              padding: '8px 0 0',
-                              alignItems: 'center',
+                              padding: '10px 14px',
+                              borderRadius: '8px',
+                              background: '#fef3c7',
+                              border: '1px solid #f59e0b',
+                              fontSize: '13px',
+                              color: '#92400e',
                             }}
                           >
-                            <span
-                              style={{
-                                fontSize: '12px',
-                                color: theme.textMuted,
-                                width: '130px',
-                                flexShrink: 0,
-                              }}
-                            >
-                              {t('proj.detail.executionStatus')}
-                            </span>
-                            <span
-                              style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: '4px',
-                                padding: '2px 10px',
-                                borderRadius: '999px',
-                                background: execColor + '18',
-                                fontSize: '11px',
-                                fontWeight: 700,
-                                color: execColor,
-                              }}
-                            >
-                              <span
-                                style={{
-                                  width: '6px',
-                                  height: '6px',
-                                  borderRadius: '50%',
-                                  background: execColor,
-                                  display: 'inline-block',
-                                }}
-                              />
-                              {execStatus}
-                            </span>
+                            <strong>{t('proj.detail.onHold2')}</strong> {p.holdReason}
                           </div>
-                        </>,
-                      )}
-
-                      {/* 2. Financial Summary */}
-                      <ProjectFinancialSummaryCard model={financialModel} />
-
-                      {/* 3. Purchase Orders: value ordered, with the cost booked under it */}
-                      <ProjectPoSummaryCard
-                        summary={poSummary}
-                        booked={bookedByCurrency}
-                        onViewAll={() => {
-                          setTab('procurement')
-                        }}
-                      />
-
-                      {/* 4. Project Health */}
-                      {card(
-                        <>
-                          {ch(t('proj.detail.projectHealth'))}
-                          {/* Semi-circle gauge */}
+                        )}
+                        {p.cancelReason && (
                           <div
                             style={{
-                              display: 'flex',
-                              flexDirection: 'column',
-                              alignItems: 'center',
-                              marginBottom: '12px',
+                              padding: '10px 14px',
+                              borderRadius: '8px',
+                              background: '#fee2e2',
+                              border: '1px solid #ef4444',
+                              fontSize: '13px',
+                              color: '#991b1b',
                             }}
                           >
-                            <div
-                              style={{
-                                position: 'relative',
-                                width: '120px',
-                                height: '70px',
-                                overflow: 'hidden',
-                                marginBottom: '4px',
-                              }}
-                            >
-                              <svg
-                                width="120"
-                                height="120"
-                                viewBox="0 0 120 120"
-                                style={{ position: 'absolute', top: 0, left: 0 }}
-                              >
-                                <circle
-                                  cx="60"
-                                  cy="60"
-                                  r="48"
-                                  fill="none"
-                                  stroke={theme.border}
-                                  strokeWidth="12"
-                                  strokeDasharray={`${Math.PI * 48} ${2 * Math.PI * 48}`}
-                                  strokeLinecap="round"
-                                  transform="rotate(180 60 60)"
-                                />
-                                <circle
-                                  cx="60"
-                                  cy="60"
-                                  r="48"
-                                  fill="none"
-                                  stroke={healthColor}
-                                  strokeWidth="12"
-                                  strokeDasharray={`${(healthScore / 100) * Math.PI * 48} ${2 * Math.PI * 48}`}
-                                  strokeLinecap="round"
-                                  transform="rotate(180 60 60)"
-                                  style={{ transition: 'stroke-dasharray 0.6s' }}
-                                />
-                              </svg>
+                            <strong>{t('proj.detail.cancelled')}</strong> {p.cancelReason}
+                          </div>
+                        )}
+
+                        {/* ── Row 1: information, health, team ── */}
+                        <div
+                          style={{
+                            display: 'grid',
+                            gridTemplateColumns: isPhone ? '1fr' : 'repeat(3, minmax(0,1fr))',
+                            gap: '14px',
+                            alignItems: 'stretch',
+                          }}
+                        >
+                          {/* 1. Project Information */}
+                          {card(
+                            <>
+                              {ch(t('proj.detail.projectInformation'))}
+                              {infoRow(t('proj.detail.client'), p.clientName ?? '—')}
+                              {infoRow(
+                                t('proj.detail.contractValue2'),
+                                formatCurrency(p.projectValue ?? 0, ovCcy),
+                                true,
+                              )}
+                              {p.whtApplies &&
+                                infoRow(
+                                  t('proj.detail.withholdingTax'),
+                                  <>
+                                    <div>
+                                      {p.whtAmount != null ? formatCurrency(p.whtAmount, ovCcy) : '—'}
+                                    </div>
+                                    <div
+                                      style={{
+                                        fontSize: '11px',
+                                        color: theme.textMuted,
+                                        fontWeight: 400,
+                                      }}
+                                    >
+                                      {whtPercentText(p.whtRate ?? 0)}% ·{' '}
+                                      {p.whtScenario === 'fnc_pays'
+                                        ? t('proj.detail.whtFncPays')
+                                        : t('proj.detail.whtClientWithholds')}
+                                    </div>
+                                  </>,
+                                  true,
+                                )}
+                              {infoRow(t('proj.detail.startDate'), fmtDate(p.plannedStartDate))}
+                              {infoRow(t('proj.detail.completionDate'), fmtDate(p.plannedEndDate))}
+                              {infoRow(t('proj.detail.projectManager2'), p.managerName ?? '—')}
+                              {p.contractName && infoRow(t('proj.detail.contractNo'), p.contractName)}
                               <div
                                 style={{
-                                  position: 'absolute',
-                                  bottom: '2px',
-                                  left: 0,
-                                  right: 0,
                                   display: 'flex',
-                                  flexDirection: 'column',
+                                  gap: '8px',
+                                  padding: '8px 0 0',
                                   alignItems: 'center',
                                 }}
                               >
                                 <span
                                   style={{
-                                    fontSize: '26px',
-                                    fontWeight: 800,
-                                    color: healthColor,
-                                    lineHeight: 1,
-                                  }}
-                                >
-                                  {healthScore}
-                                </span>
-                                <span style={{ fontSize: '10px', color: theme.textMuted }}>
-                                  {t('proj.detail.of100')}
-                                </span>
-                              </div>
-                            </div>
-                            <span style={{ fontSize: '14px', fontWeight: 700, color: healthColor }}>
-                              {healthLabel}
-                            </span>
-                          </div>
-                          {/* Category checks */}
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                            {healthChecks.map((hc) => (
-                              <div
-                                key={hc.label}
-                                style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
-                              >
-                                <div
-                                  style={{
-                                    width: '16px',
-                                    height: '16px',
-                                    borderRadius: '50%',
-                                    background: hc.ok ? '#22c55e18' : '#ef444418',
-                                    border: `1px solid ${hc.ok ? '#22c55e' : '#ef4444'}`,
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
+                                    fontSize: '12px',
+                                    color: theme.textMuted,
+                                    width: '130px',
                                     flexShrink: 0,
                                   }}
                                 >
-                                  {hc.ok ? (
-                                    <svg
-                                      width="9"
-                                      height="9"
-                                      viewBox="0 0 24 24"
-                                      fill="none"
-                                      stroke="#22c55e"
-                                      strokeWidth="3"
-                                    >
-                                      <polyline points="20 6 9 17 4 12" />
-                                    </svg>
-                                  ) : (
-                                    <svg
-                                      width="9"
-                                      height="9"
-                                      viewBox="0 0 24 24"
-                                      fill="none"
-                                      stroke="#ef4444"
-                                      strokeWidth="3"
-                                    >
-                                      <line x1="18" y1="6" x2="6" y2="18" />
-                                      <line x1="6" y1="6" x2="18" y2="18" />
-                                    </svg>
-                                  )}
-                                </div>
-                                <span style={{ fontSize: '12px', color: theme.textPrimary }}>
-                                  {hc.label}
+                                  {t('proj.detail.executionStatus')}
+                                </span>
+                                <span
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '4px',
+                                    padding: '2px 10px',
+                                    borderRadius: '999px',
+                                    background: execColor + '18',
+                                    fontSize: '11px',
+                                    fontWeight: 700,
+                                    color: execColor,
+                                  }}
+                                >
+                                  <span
+                                    style={{
+                                      width: '6px',
+                                      height: '6px',
+                                      borderRadius: '50%',
+                                      background: execColor,
+                                      display: 'inline-block',
+                                    }}
+                                  />
+                                  {execStatus}
                                 </span>
                               </div>
-                            ))}
-                          </div>
-                        </>,
-                      )}
-                    </div>
+                            </>,
+                          )}
 
-                    {/* ── Row 2: 5 cards ── */}
-                    <div
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: isPhone ? '1fr' : 'repeat(5, minmax(0,1fr))',
-                        gap: '14px',
-                        alignItems: 'start',
-                      }}
-                    >
-                      {/* 5. Schedule Overview */}
-                      {card(
-                        <>
-                          {ch(t('proj.detail.scheduleOverview'))}
-                          {ganttRows.length > 0 ? (
-                            <div>
-                              {/* Month header */}
+                          {/* 4. Project Health */}
+                          {card(
+                            <>
+                              {ch(t('proj.detail.projectHealth'))}
+                              {/* Semi-circle gauge */}
                               <div
                                 style={{
                                   display: 'flex',
-                                  marginBottom: '4px',
-                                  paddingInlineStart: '70px',
+                                  flexDirection: 'column',
+                                  alignItems: 'center',
+                                  marginBottom: '12px',
                                 }}
                               >
-                                {ganttMonths.slice(0, 6).map((m, i) => (
+                                <div
+                                  style={{
+                                    position: 'relative',
+                                    width: '120px',
+                                    height: '70px',
+                                    overflow: 'hidden',
+                                    marginBottom: '4px',
+                                  }}
+                                >
+                                  <svg
+                                    width="120"
+                                    height="120"
+                                    viewBox="0 0 120 120"
+                                    style={{ position: 'absolute', top: 0, left: 0 }}
+                                  >
+                                    <circle
+                                      cx="60"
+                                      cy="60"
+                                      r="48"
+                                      fill="none"
+                                      stroke={theme.border}
+                                      strokeWidth="12"
+                                      strokeDasharray={`${Math.PI * 48} ${2 * Math.PI * 48}`}
+                                      strokeLinecap="round"
+                                      transform="rotate(180 60 60)"
+                                    />
+                                    <circle
+                                      cx="60"
+                                      cy="60"
+                                      r="48"
+                                      fill="none"
+                                      stroke={healthColor}
+                                      strokeWidth="12"
+                                      strokeDasharray={`${(healthScore / 100) * Math.PI * 48} ${2 * Math.PI * 48}`}
+                                      strokeLinecap="round"
+                                      transform="rotate(180 60 60)"
+                                      style={{ transition: 'stroke-dasharray 0.6s' }}
+                                    />
+                                  </svg>
                                   <div
-                                    key={i}
                                     style={{
-                                      flex: 1,
-                                      fontSize: '9px',
-                                      color: theme.textMuted,
-                                      textAlign: 'center',
-                                      minWidth: 0,
-                                      overflow: 'hidden',
+                                      position: 'absolute',
+                                      bottom: '2px',
+                                      left: 0,
+                                      right: 0,
+                                      display: 'flex',
+                                      flexDirection: 'column',
+                                      alignItems: 'center',
                                     }}
                                   >
-                                    {m}
+                                    <span
+                                      style={{
+                                        fontSize: '26px',
+                                        fontWeight: 800,
+                                        color: healthColor,
+                                        lineHeight: 1,
+                                      }}
+                                    >
+                                      {healthScore}
+                                    </span>
+                                    <span style={{ fontSize: '10px', color: theme.textMuted }}>
+                                      {t('proj.detail.of100')}
+                                    </span>
+                                  </div>
+                                </div>
+                                <span style={{ fontSize: '14px', fontWeight: 700, color: healthColor }}>
+                                  {healthLabel}
+                                </span>
+                              </div>
+                              {/* Category checks */}
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                {healthChecks.map((hc) => (
+                                  <div
+                                    key={hc.label}
+                                    style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
+                                  >
+                                    <div
+                                      style={{
+                                        width: '16px',
+                                        height: '16px',
+                                        borderRadius: '50%',
+                                        background: hc.ok ? '#22c55e18' : '#ef444418',
+                                        border: `1px solid ${hc.ok ? '#22c55e' : '#ef4444'}`,
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        flexShrink: 0,
+                                      }}
+                                    >
+                                      {hc.ok ? (
+                                        <svg
+                                          width="9"
+                                          height="9"
+                                          viewBox="0 0 24 24"
+                                          fill="none"
+                                          stroke="#22c55e"
+                                          strokeWidth="3"
+                                        >
+                                          <polyline points="20 6 9 17 4 12" />
+                                        </svg>
+                                      ) : (
+                                        <svg
+                                          width="9"
+                                          height="9"
+                                          viewBox="0 0 24 24"
+                                          fill="none"
+                                          stroke="#ef4444"
+                                          strokeWidth="3"
+                                        >
+                                          <line x1="18" y1="6" x2="6" y2="18" />
+                                          <line x1="6" y1="6" x2="18" y2="18" />
+                                        </svg>
+                                      )}
+                                    </div>
+                                    <span style={{ fontSize: '12px', color: theme.textPrimary }}>
+                                      {hc.label}
+                                    </span>
                                   </div>
                                 ))}
                               </div>
-                              {/* Gantt rows */}
-                              {ganttRows.map((s) => (
-                                <div
-                                  key={s.id}
+                            </>,
+                          )}
+
+                          {/* 9. Team Members */}
+                          {card(
+                            <>
+                              {ch(
+                                t('proj.detail.teamMembers'),
+                                <button
+                                  onClick={() => { goToTab('team'); }}
                                   style={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: '4px',
-                                    marginBottom: '6px',
+                                    fontSize: '11px',
+                                    color: theme.accent,
+                                    background: 'none',
+                                    border: 'none',
+                                    cursor: 'pointer',
                                   }}
                                 >
+                                  {t('proj.detail.viewAll')}
+                                </button>,
+                              )}
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                {team.length === 0 && liveTeam.length === 0 && (
+                                  <span style={{ fontSize: '12px', color: theme.textMuted }}>
+                                    {t('proj.detail.noTeamMembers')}
+                                  </span>
+                                )}
+                                {(liveTeam.length > 0 ? liveTeam : team).slice(0, 5).map((m, i) => {
+                                  const mu = m as unknown as Record<string, unknown>
+                                  const name = String(mu.employee_name ?? mu.name ?? '?')
+                                  const role = String(
+                                    mu.member_type ?? mu.role ?? mu.job_title ?? '',
+                                  )
+                                  const initials = name
+                                    .split(' ')
+                                    .map((n: string) => n[0])
+                                    .join('')
+                                    .slice(0, 2)
+                                    .toUpperCase()
+                                  const roleColors: Record<string, string> = {
+                                    commercial: '#7c3aed',
+                                    technical: '#0ea5e9',
+                                    pm: '#22c55e',
+                                    planning: '#f59e0b',
+                                  }
+                                  const dotColor = roleColors[role.toLowerCase()] ?? theme.accent
+                                  return (
+                                    <div
+                                      key={i}
+                                      style={{ display: 'flex', alignItems: 'center', gap: '9px' }}
+                                    >
+                                      <div
+                                        style={{
+                                          width: '30px',
+                                          height: '30px',
+                                          borderRadius: '50%',
+                                          background: dotColor + '20',
+                                          border: `1px solid ${dotColor}40`,
+                                          display: 'flex',
+                                          alignItems: 'center',
+                                          justifyContent: 'center',
+                                          fontSize: '11px',
+                                          fontWeight: 700,
+                                          color: dotColor,
+                                          flexShrink: 0,
+                                        }}
+                                      >
+                                        {initials}
+                                      </div>
+                                      <div style={{ minWidth: 0 }}>
+                                        <div
+                                          style={{
+                                            fontSize: '12px',
+                                            fontWeight: 500,
+                                            color: theme.textPrimary,
+                                            overflow: 'hidden',
+                                            textOverflow: 'ellipsis',
+                                            whiteSpace: 'nowrap',
+                                          }}
+                                        >
+                                          {name}
+                                        </div>
+                                        {role && (
+                                          <div
+                                            style={{
+                                              fontSize: '10px',
+                                              color: theme.textMuted,
+                                              textTransform: 'capitalize',
+                                            }}
+                                          >
+                                            {role.replace(/_/g, ' ')}
+                                          </div>
+                                        )}
+                                      </div>
+                                    </div>
+                                  )
+                                })}
+                              </div>
+                              {(liveTeam.length > 5 || team.length > 5) && (
+                                <button
+                                  onClick={() => { goToTab('team'); }}
+                                  style={{
+                                    marginTop: '8px',
+                                    fontSize: '11px',
+                                    color: theme.accent,
+                                    background: 'none',
+                                    border: 'none',
+                                    cursor: 'pointer',
+                                    padding: 0,
+                                  }}
+                                >
+                                  {t('proj.detail.viewAllTeamMembers')}
+                                </button>
+                              )}
+                            </>,
+                          )}
+                        </div>
+
+                        {/* ── Row 2: the money cards, half the width each ── */}
+                        <div
+                          style={{
+                            display: 'grid',
+                            gridTemplateColumns: isPhone ? '1fr' : 'repeat(2, minmax(0,1fr))',
+                            gap: '14px',
+                            alignItems: 'stretch',
+                          }}
+                        >
+                          {/* 2. Financial Summary */}
+                          <ProjectFinancialSummaryCard model={financialModel} />
+
+                          {/* 3. Purchase Orders: value ordered, with the cost booked under it */}
+                          <ProjectPoSummaryCard
+                            summary={poSummary}
+                            booked={bookedByCurrency}
+                            onViewAll={() => {
+                              goToTab('procurement')
+                            }}
+                          />
+                        </div>
+
+                        {/* ── Row 3: schedule and recent activities ── */}
+                        <div
+                          style={{
+                            display: 'grid',
+                            gridTemplateColumns: isPhone ? '1fr' : 'minmax(0,3fr) minmax(0,2fr)',
+                            gap: '14px',
+                            alignItems: 'stretch',
+                          }}
+                        >
+                          {/* 5. Schedule Overview */}
+                          {card(
+                            <>
+                              {ch(t('proj.detail.scheduleOverview'))}
+                              {ganttRows.length > 0 ? (
+                                <div>
+                                  {/* Month header */}
                                   <div
                                     style={{
-                                      width: '66px',
-                                      flexShrink: 0,
-                                      fontSize: '10px',
-                                      color: theme.textMuted,
-                                      overflow: 'hidden',
-                                      textOverflow: 'ellipsis',
-                                      whiteSpace: 'nowrap',
+                                      display: 'flex',
+                                      marginBottom: '4px',
+                                      paddingInlineStart: '70px',
                                     }}
                                   >
-                                    {s.name}
+                                    {ganttMonths.slice(0, 6).map((m, i) => (
+                                      <div
+                                        key={i}
+                                        style={{
+                                          flex: 1,
+                                          fontSize: '9px',
+                                          color: theme.textMuted,
+                                          textAlign: 'center',
+                                          minWidth: 0,
+                                          overflow: 'hidden',
+                                        }}
+                                      >
+                                        {m}
+                                      </div>
+                                    ))}
                                   </div>
-                                  <div style={{ flex: 1, position: 'relative', height: '18px' }}>
-                                    {/* baseline */}
-                                    {s.plannedStartDate && s.plannedEndDate && (
+                                  {/* Gantt rows */}
+                                  {ganttRows.map((s) => (
+                                    <div
+                                      key={s.id}
+                                      style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        gap: '4px',
+                                        marginBottom: '6px',
+                                      }}
+                                    >
                                       <div
                                         style={{
-                                          position: 'absolute',
-                                          top: '1px',
-                                          height: '7px',
-                                          left: `${ganttPct(s.plannedStartDate)}%`,
-                                          width: `${ganttWidth(s.plannedStartDate, s.plannedEndDate)}%`,
+                                          width: '66px',
+                                          flexShrink: 0,
+                                          fontSize: '10px',
+                                          color: theme.textMuted,
+                                          overflow: 'hidden',
+                                          textOverflow: 'ellipsis',
+                                          whiteSpace: 'nowrap',
+                                        }}
+                                      >
+                                        {s.name}
+                                      </div>
+                                      <div style={{ flex: 1, position: 'relative', height: '18px' }}>
+                                        {/* baseline */}
+                                        {s.plannedStartDate && s.plannedEndDate && (
+                                          <div
+                                            style={{
+                                              position: 'absolute',
+                                              top: '1px',
+                                              height: '7px',
+                                              left: `${ganttPct(s.plannedStartDate)}%`,
+                                              width: `${ganttWidth(s.plannedStartDate, s.plannedEndDate)}%`,
+                                              background: theme.border,
+                                              borderRadius: '3px',
+                                              minWidth: '3px',
+                                            }}
+                                          />
+                                        )}
+                                        {/* actual */}
+                                        {(s.actualStartDate ?? s.plannedStartDate) && (
+                                          <div
+                                            style={{
+                                              position: 'absolute',
+                                              bottom: '1px',
+                                              height: '7px',
+                                              left: `${ganttPct(s.actualStartDate ?? s.plannedStartDate)}%`,
+                                              width: `${Math.max(ganttWidth(s.actualStartDate ?? s.plannedStartDate, s.actualEndDate ?? s.plannedEndDate) * (s.completionPct / 100 || 0.1), 0.5)}%`,
+                                              background: theme.accent,
+                                              borderRadius: '3px',
+                                              minWidth: '2px',
+                                            }}
+                                          />
+                                        )}
+                                        {/* today line */}
+                                        <div
+                                          style={{
+                                            position: 'absolute',
+                                            top: 0,
+                                            bottom: 0,
+                                            left: `${todayPct}%`,
+                                            width: '1px',
+                                            background: '#ef4444',
+                                            opacity: 0.6,
+                                          }}
+                                        />
+                                      </div>
+                                    </div>
+                                  ))}
+                                  {/* Legend */}
+                                  <div
+                                    style={{
+                                      display: 'flex',
+                                      gap: '12px',
+                                      marginTop: '8px',
+                                      paddingTop: '8px',
+                                      borderTop: `1px solid ${theme.border}22`,
+                                    }}
+                                  >
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                      <div
+                                        style={{
+                                          width: '14px',
+                                          height: '4px',
                                           background: theme.border,
-                                          borderRadius: '3px',
-                                          minWidth: '3px',
+                                          borderRadius: '2px',
                                         }}
                                       />
-                                    )}
-                                    {/* actual */}
-                                    {(s.actualStartDate ?? s.plannedStartDate) && (
+                                      <span style={{ fontSize: '10px', color: theme.textMuted }}>
+                                        {t('proj.detail.baseline')}
+                                      </span>
+                                    </div>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                                       <div
                                         style={{
-                                          position: 'absolute',
-                                          bottom: '1px',
-                                          height: '7px',
-                                          left: `${ganttPct(s.actualStartDate ?? s.plannedStartDate)}%`,
-                                          width: `${Math.max(ganttWidth(s.actualStartDate ?? s.plannedStartDate, s.actualEndDate ?? s.plannedEndDate) * (s.completionPct / 100 || 0.1), 0.5)}%`,
+                                          width: '14px',
+                                          height: '4px',
                                           background: theme.accent,
-                                          borderRadius: '3px',
-                                          minWidth: '2px',
+                                          borderRadius: '2px',
                                         }}
                                       />
-                                    )}
-                                    {/* today line */}
+                                      <span style={{ fontSize: '10px', color: theme.textMuted }}>
+                                        {t('proj.detail.actual')}
+                                      </span>
+                                    </div>
+                                  </div>
+                                </div>
+                              ) : (
+                                <div>
+                                  {[
+                                    [t('proj.detail.start2'), fmtDate(p.plannedStartDate)],
+                                    [t('proj.detail.end'), fmtDate(p.plannedEndDate)],
+                                    [t('proj.detail.progress'), `${ovCompletion}%`],
+                                  ]
+                                    .filter(([, v]) => v !== '—')
+                                    .map(([l, v]) => (
+                                      <div
+                                        key={l}
+                                        style={{
+                                          display: 'flex',
+                                          justifyContent: 'space-between',
+                                          padding: '5px 0',
+                                          borderBottom: `1px solid ${theme.border}22`,
+                                          fontSize: '12px',
+                                        }}
+                                      >
+                                        <span style={{ color: theme.textMuted }}>{l}</span>
+                                        <span style={{ color: theme.textPrimary, fontWeight: 500 }}>
+                                          {v}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  <div
+                                    style={{
+                                      marginTop: '10px',
+                                      height: '6px',
+                                      borderRadius: '3px',
+                                      background: theme.border,
+                                      overflow: 'hidden',
+                                    }}
+                                  >
                                     <div
                                       style={{
-                                        position: 'absolute',
-                                        top: 0,
-                                        bottom: 0,
-                                        left: `${todayPct}%`,
-                                        width: '1px',
-                                        background: '#ef4444',
-                                        opacity: 0.6,
+                                        height: '100%',
+                                        width: `${ovCompletion}%`,
+                                        background: theme.accent,
+                                        borderRadius: '3px',
                                       }}
                                     />
                                   </div>
                                 </div>
-                              ))}
-                              {/* Legend */}
-                              <div
-                                style={{
-                                  display: 'flex',
-                                  gap: '12px',
-                                  marginTop: '8px',
-                                  paddingTop: '8px',
-                                  borderTop: `1px solid ${theme.border}22`,
-                                }}
-                              >
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                  <div
-                                    style={{
-                                      width: '14px',
-                                      height: '4px',
-                                      background: theme.border,
-                                      borderRadius: '2px',
-                                    }}
-                                  />
-                                  <span style={{ fontSize: '10px', color: theme.textMuted }}>
-                                    {t('proj.detail.baseline')}
-                                  </span>
-                                </div>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                  <div
-                                    style={{
-                                      width: '14px',
-                                      height: '4px',
-                                      background: theme.accent,
-                                      borderRadius: '2px',
-                                    }}
-                                  />
-                                  <span style={{ fontSize: '10px', color: theme.textMuted }}>
-                                    {t('proj.detail.actual')}
-                                  </span>
-                                </div>
-                              </div>
-                            </div>
-                          ) : (
-                            <div>
-                              {[
-                                [t('proj.detail.start2'), fmtDate(p.plannedStartDate)],
-                                [t('proj.detail.end'), fmtDate(p.plannedEndDate)],
-                                [t('proj.detail.progress'), `${ovCompletion}%`],
-                              ]
-                                .filter(([, v]) => v !== '—')
-                                .map(([l, v]) => (
-                                  <div
-                                    key={l}
-                                    style={{
-                                      display: 'flex',
-                                      justifyContent: 'space-between',
-                                      padding: '5px 0',
-                                      borderBottom: `1px solid ${theme.border}22`,
-                                      fontSize: '12px',
-                                    }}
-                                  >
-                                    <span style={{ color: theme.textMuted }}>{l}</span>
-                                    <span style={{ color: theme.textPrimary, fontWeight: 500 }}>
-                                      {v}
-                                    </span>
-                                  </div>
-                                ))}
-                              <div
-                                style={{
-                                  marginTop: '10px',
-                                  height: '6px',
-                                  borderRadius: '3px',
-                                  background: theme.border,
-                                  overflow: 'hidden',
-                                }}
-                              >
-                                <div
-                                  style={{
-                                    height: '100%',
-                                    width: `${ovCompletion}%`,
-                                    background: theme.accent,
-                                    borderRadius: '3px',
-                                  }}
-                                />
-                              </div>
-                            </div>
+                              )}
+                            </>,
                           )}
-                        </>,
-                      )}
 
-                      {/* 6. Recent Activities */}
-                      {card(
-                        <>
-                          {ch(t('proj.detail.recentActivities'))}
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                            {recent6.length === 0 && (
-                              <span style={{ fontSize: '12px', color: theme.textMuted }}>
-                                {t('proj.detail.noRecentActivity')}
-                              </span>
-                            )}
-                            {recent6.map((ev, i) => {
-                              const evType = String(ev.event_type ?? ev.type ?? '')
-                              const summary = String(
-                                ev.summary ??
-                                  ev.description ??
-                                  ev.message ??
-                                  `Status → ${String(ev.status ?? '')}`,
-                              )
-                              const ts = String(ev.created_at ?? ev.timestamp ?? '')
-                              const age = ts
-                                ? (() => {
-                                    const diff = Math.floor(
-                                      (Date.now() - new Date(ts).getTime()) / 86400000,
-                                    )
-                                    return diff === 0
-                                      ? t('proj.detail.today')
-                                      : diff === 1
-                                        ? t('proj.detail.yesterday')
-                                        : t('proj.detail.daysAgo', { count: diff })
-                                  })()
-                                : ''
-                              const iconColor =
-                                evType.includes('file') || evType.includes('upload')
-                                  ? '#8b5cf6'
-                                  : evType.includes('po') || evType.includes('purchase')
-                                    ? '#f59e0b'
-                                    : evType.includes('status')
-                                      ? theme.accent
-                                      : theme.accent
-                              return (
-                                <div
-                                  key={i}
-                                  style={{ display: 'flex', gap: '8px', alignItems: 'flex-start' }}
-                                >
-                                  <div
-                                    style={{
-                                      width: '22px',
-                                      height: '22px',
-                                      borderRadius: '50%',
-                                      background: iconColor + '18',
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      justifyContent: 'center',
-                                      flexShrink: 0,
-                                      marginTop: '1px',
-                                    }}
-                                  >
-                                    <svg
-                                      width="10"
-                                      height="10"
-                                      viewBox="0 0 24 24"
-                                      fill="none"
-                                      stroke={iconColor}
-                                      strokeWidth="2.5"
-                                    >
-                                      {evType.includes('file') || evType.includes('upload') ? (
-                                        <>
-                                          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                                          <polyline points="14 2 14 8 20 8" />
-                                        </>
-                                      ) : evType.includes('po') || evType.includes('purchase') ? (
-                                        <>
-                                          <circle cx="9" cy="21" r="1" />
-                                          <circle cx="20" cy="21" r="1" />
-                                          <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6" />
-                                        </>
-                                      ) : (
-                                        <>
-                                          <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
-                                        </>
-                                      )}
-                                    </svg>
-                                  </div>
-                                  <div style={{ flex: 1, minWidth: 0 }}>
+                          {/* 6. Recent Activities */}
+                          {card(
+                            <>
+                              {ch(t('proj.detail.recentActivities'))}
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                {recent6.length === 0 && (
+                                  <span style={{ fontSize: '12px', color: theme.textMuted }}>
+                                    {t('proj.detail.noRecentActivity')}
+                                  </span>
+                                )}
+                                {recent6.map((ev, i) => {
+                                  const evType = String(ev.event_type ?? ev.type ?? '')
+                                  const summary = String(
+                                    ev.summary ??
+                                      ev.description ??
+                                      ev.message ??
+                                      `Status → ${String(ev.status ?? '')}`,
+                                  )
+                                  const ts = String(ev.created_at ?? ev.timestamp ?? '')
+                                  const age = ts
+                                    ? (() => {
+                                        const diff = Math.floor(
+                                          (Date.now() - new Date(ts).getTime()) / 86400000,
+                                        )
+                                        return diff === 0
+                                          ? t('proj.detail.today')
+                                          : diff === 1
+                                            ? t('proj.detail.yesterday')
+                                            : t('proj.detail.daysAgo', { count: diff })
+                                      })()
+                                    : ''
+                                  const iconColor =
+                                    evType.includes('file') || evType.includes('upload')
+                                      ? '#8b5cf6'
+                                      : evType.includes('po') || evType.includes('purchase')
+                                        ? '#f59e0b'
+                                        : evType.includes('status')
+                                          ? theme.accent
+                                          : theme.accent
+                                  return (
                                     <div
-                                      style={{
-                                        fontSize: '11px',
-                                        color: theme.textPrimary,
-                                        lineHeight: 1.35,
-                                      }}
+                                      key={i}
+                                      style={{ display: 'flex', gap: '8px', alignItems: 'flex-start' }}
                                     >
-                                      {summary}
-                                    </div>
-                                    {age && (
                                       <div
                                         style={{
-                                          fontSize: '10px',
-                                          color: theme.textMuted,
+                                          width: '22px',
+                                          height: '22px',
+                                          borderRadius: '50%',
+                                          background: iconColor + '18',
+                                          display: 'flex',
+                                          alignItems: 'center',
+                                          justifyContent: 'center',
+                                          flexShrink: 0,
                                           marginTop: '1px',
                                         }}
                                       >
-                                        {age}
+                                        <svg
+                                          width="10"
+                                          height="10"
+                                          viewBox="0 0 24 24"
+                                          fill="none"
+                                          stroke={iconColor}
+                                          strokeWidth="2.5"
+                                        >
+                                          {evType.includes('file') || evType.includes('upload') ? (
+                                            <>
+                                              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                                              <polyline points="14 2 14 8 20 8" />
+                                            </>
+                                          ) : evType.includes('po') || evType.includes('purchase') ? (
+                                            <>
+                                              <circle cx="9" cy="21" r="1" />
+                                              <circle cx="20" cy="21" r="1" />
+                                              <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6" />
+                                            </>
+                                          ) : (
+                                            <>
+                                              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+                                            </>
+                                          )}
+                                        </svg>
                                       </div>
-                                    )}
-                                  </div>
-                                </div>
-                              )
-                            })}
-                          </div>
-                          {ovEvents.length > 6 && (
-                            <button
-                              onClick={() => { setTab('history'); }}
-                              style={{
-                                marginTop: '10px',
-                                fontSize: '11px',
-                                color: theme.accent,
-                                background: 'none',
-                                border: 'none',
-                                cursor: 'pointer',
-                                padding: 0,
-                              }}
-                            >{t('proj.detail.viewAllEvents', { length: ovEvents.length })}</button>
-                          )}
-                        </>,
-                      )}
-
-                      {/* 7. Upcoming Activities */}
-                      {card(
-                        <>
-                          {ch(t('proj.detail.upcomingActivities'))}
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
-                            {upcomingDates.length === 0 && (
-                              <span style={{ fontSize: '12px', color: theme.textMuted }}>
-                                {t('proj.detail.noUpcomingDates')}
-                              </span>
-                            )}
-                            {upcomingDates.slice(0, 6).map((u, i) => (
-                              <div
-                                key={i}
-                                style={{
-                                  display: 'flex',
-                                  justifyContent: 'space-between',
-                                  alignItems: 'flex-start',
-                                  gap: '8px',
-                                  padding: '4px 0',
-                                  borderBottom: `1px solid ${theme.border}22`,
-                                }}
-                              >
-                                <span
-                                  style={{ fontSize: '11px', color: theme.textPrimary, flex: 1 }}
-                                >
-                                  {u.label}
-                                </span>
-                                <span
+                                      <div style={{ flex: 1, minWidth: 0 }}>
+                                        <div
+                                          style={{
+                                            fontSize: '11px',
+                                            color: theme.textPrimary,
+                                            lineHeight: 1.35,
+                                          }}
+                                        >
+                                          {summary}
+                                        </div>
+                                        {age && (
+                                          <div
+                                            style={{
+                                              fontSize: '10px',
+                                              color: theme.textMuted,
+                                              marginTop: '1px',
+                                            }}
+                                          >
+                                            {age}
+                                          </div>
+                                        )}
+                                      </div>
+                                    </div>
+                                  )
+                                })}
+                              </div>
+                              {ovEvents.length > 6 && (
+                                <button
+                                  onClick={() => { goToTab('history'); }}
                                   style={{
+                                    marginTop: '10px',
                                     fontSize: '11px',
-                                    color: theme.textMuted,
-                                    fontVariantNumeric: 'tabular-nums',
-                                    flexShrink: 0,
-                                    whiteSpace: 'nowrap',
+                                    color: theme.accent,
+                                    background: 'none',
+                                    border: 'none',
+                                    cursor: 'pointer',
+                                    padding: 0,
                                   }}
-                                >
-                                  {fmtDate(u.date)}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        </>,
-                      )}
-
-                      {/* 8. Alerts */}
-                      {card(
-                        <>
-                          {ch(t('proj.detail.alerts'))}
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                            {ovAlerts.length === 0 && (
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                                <svg
-                                  width="13"
-                                  height="13"
-                                  viewBox="0 0 24 24"
-                                  fill="none"
-                                  stroke="#22c55e"
-                                  strokeWidth="2"
-                                >
-                                  <polyline points="20 6 9 17 4 12" />
-                                </svg>
-                                <span style={{ fontSize: '12px', color: '#22c55e' }}>
-                                  {t('proj.detail.noAlerts')}
-                                </span>
-                              </div>
-                            )}
-                            {ovAlerts.map((a, i) => (
-                              <div
-                                key={i}
-                                style={{ display: 'flex', gap: '7px', alignItems: 'flex-start' }}
-                              >
-                                <svg
-                                  width="13"
-                                  height="13"
-                                  viewBox="0 0 24 24"
-                                  fill="none"
-                                  stroke="#f59e0b"
-                                  strokeWidth="2.2"
-                                  style={{ flexShrink: 0, marginTop: '1px' }}
-                                >
-                                  <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-                                  <line x1="12" y1="9" x2="12" y2="13" />
-                                  <line x1="12" y1="17" x2="12.01" y2="17" />
-                                </svg>
-                                <span
-                                  style={{
-                                    fontSize: '11px',
-                                    color: theme.textPrimary,
-                                    lineHeight: 1.4,
-                                  }}
-                                >
-                                  {a}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        </>,
-                      )}
-
-                      {/* 9. Team Members */}
-                      {card(
-                        <>
-                          {ch(
-                            t('proj.detail.teamMembers'),
-                            <button
-                              onClick={() => { setTab('team'); }}
-                              style={{
-                                fontSize: '11px',
-                                color: theme.accent,
-                                background: 'none',
-                                border: 'none',
-                                cursor: 'pointer',
-                              }}
-                            >
-                              {t('proj.detail.viewAll')}
-                            </button>,
+                                >{t('proj.detail.viewAllEvents', { length: ovEvents.length })}</button>
+                              )}
+                            </>,
                           )}
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                            {team.length === 0 && liveTeam.length === 0 && (
-                              <span style={{ fontSize: '12px', color: theme.textMuted }}>
-                                {t('proj.detail.noTeamMembers')}
-                              </span>
-                            )}
-                            {(liveTeam.length > 0 ? liveTeam : team).slice(0, 5).map((m, i) => {
-                              const mu = m as unknown as Record<string, unknown>
-                              const name = String(mu.employee_name ?? mu.name ?? '?')
-                              const role = String(
-                                mu.member_type ?? mu.role ?? mu.job_title ?? '',
-                              )
-                              const initials = name
-                                .split(' ')
-                                .map((n: string) => n[0])
-                                .join('')
-                                .slice(0, 2)
-                                .toUpperCase()
-                              const roleColors: Record<string, string> = {
-                                commercial: '#7c3aed',
-                                technical: '#0ea5e9',
-                                pm: '#22c55e',
-                                planning: '#f59e0b',
-                              }
-                              const dotColor = roleColors[role.toLowerCase()] ?? theme.accent
-                              return (
-                                <div
-                                  key={i}
-                                  style={{ display: 'flex', alignItems: 'center', gap: '9px' }}
-                                >
+                        </div>
+
+                        {/* ── Row 4: upcoming and alerts ── */}
+                        <div
+                          style={{
+                            display: 'grid',
+                            gridTemplateColumns: isPhone ? '1fr' : 'repeat(2, minmax(0,1fr))',
+                            gap: '14px',
+                            alignItems: 'stretch',
+                          }}
+                        >
+                          {/* 7. Upcoming Activities */}
+                          {card(
+                            <>
+                              {ch(t('proj.detail.upcomingActivities'))}
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
+                                {upcomingDates.length === 0 && (
+                                  <span style={{ fontSize: '12px', color: theme.textMuted }}>
+                                    {t('proj.detail.noUpcomingDates')}
+                                  </span>
+                                )}
+                                {upcomingDates.slice(0, 6).map((u, i) => (
                                   <div
+                                    key={i}
                                     style={{
-                                      width: '30px',
-                                      height: '30px',
-                                      borderRadius: '50%',
-                                      background: dotColor + '20',
-                                      border: `1px solid ${dotColor}40`,
                                       display: 'flex',
-                                      alignItems: 'center',
-                                      justifyContent: 'center',
-                                      fontSize: '11px',
-                                      fontWeight: 700,
-                                      color: dotColor,
-                                      flexShrink: 0,
+                                      justifyContent: 'space-between',
+                                      alignItems: 'flex-start',
+                                      gap: '8px',
+                                      padding: '4px 0',
+                                      borderBottom: `1px solid ${theme.border}22`,
                                     }}
                                   >
-                                    {initials}
-                                  </div>
-                                  <div style={{ minWidth: 0 }}>
-                                    <div
+                                    <span
+                                      style={{ fontSize: '11px', color: theme.textPrimary, flex: 1 }}
+                                    >
+                                      {u.label}
+                                    </span>
+                                    <span
                                       style={{
-                                        fontSize: '12px',
-                                        fontWeight: 500,
-                                        color: theme.textPrimary,
-                                        overflow: 'hidden',
-                                        textOverflow: 'ellipsis',
+                                        fontSize: '11px',
+                                        color: theme.textMuted,
+                                        fontVariantNumeric: 'tabular-nums',
+                                        flexShrink: 0,
                                         whiteSpace: 'nowrap',
                                       }}
                                     >
-                                      {name}
-                                    </div>
-                                    {role && (
-                                      <div
-                                        style={{
-                                          fontSize: '10px',
-                                          color: theme.textMuted,
-                                          textTransform: 'capitalize',
-                                        }}
-                                      >
-                                        {role.replace(/_/g, ' ')}
-                                      </div>
-                                    )}
+                                      {fmtDate(u.date)}
+                                    </span>
                                   </div>
-                                </div>
-                              )
-                            })}
-                          </div>
-                          {(liveTeam.length > 5 || team.length > 5) && (
-                            <button
-                              onClick={() => { setTab('team'); }}
-                              style={{
-                                marginTop: '8px',
-                                fontSize: '11px',
-                                color: theme.accent,
-                                background: 'none',
-                                border: 'none',
-                                cursor: 'pointer',
-                                padding: 0,
-                              }}
-                            >
-                              {t('proj.detail.viewAllTeamMembers')}
-                            </button>
-                          )}
-                        </>,
-                      )}
-                    </div>
-                  </div>
-                )
-              })()}
-
-            {tab === 'stages' && (
-              <div>
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    marginBottom: '16px',
-                  }}
-                >
-                  <span style={{ fontSize: '13px', color: theme.textMuted }}>{t('proj.detail.stage', { count: stages.length })}</span>
-                  {isAdmin && (
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      onClick={() => {
-                        setEditStage(null)
-                        setStageDrawer(true)
-                      }}
-                    >
-                      {t('proj.detail.addStage')}
-                    </Button>
-                  )}
-                </div>
-                {stages.length === 0 && (
-                  <div
-                    style={{
-                      color: theme.textMuted,
-                      fontSize: '13px',
-                      textAlign: 'center',
-                      padding: '24px 0',
-                    }}
-                  >
-                    {t('proj.detail.noStagesDefined')}
-                  </div>
-                )}
-                {stages.length > 0 &&
-                  (isPhone ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                      {[...stages]
-                        .sort((a, b) => a.sequence - b.sequence)
-                        .map((s) => (
-                          <div
-                            key={s.id}
-                            style={{
-                              background: theme.bgSurface,
-                              border: `1px solid ${theme.border}`,
-                              borderRadius: '8px',
-                              overflow: 'hidden',
-                            }}
-                          >
-                            <div
-                              onClick={() => {
-                                setEditStage(s)
-                                setStageDrawer(true)
-                              }}
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: '12px',
-                                padding: '12px 14px',
-                                cursor: 'pointer',
-                              }}
-                              onMouseEnter={(e) =>
-                                (e.currentTarget.style.background = theme.bgCanvas)
-                              }
-                              onMouseLeave={(e) =>
-                                (e.currentTarget.style.background = 'transparent')
-                              }
-                            >
-                              <div
-                                style={{
-                                  width: '28px',
-                                  height: '28px',
-                                  borderRadius: '50%',
-                                  background: theme.accentBg,
-                                  display: 'flex',
-                                  alignItems: 'center',
-                                  justifyContent: 'center',
-                                  fontSize: '12px',
-                                  fontWeight: 700,
-                                  color: theme.accent,
-                                  flexShrink: 0,
-                                }}
-                              >
-                                {s.sequence}
+                                ))}
                               </div>
-                              <div style={{ flex: 1, minWidth: 0 }}>
-                                <div
-                                  style={{
-                                    fontWeight: 500,
-                                    color: theme.textPrimary,
-                                    fontSize: '13px',
-                                  }}
-                                >
-                                  {s.name}
-                                </div>
-                                {s.plannedStartDate && (
-                                  <div style={{ fontSize: '11px', color: theme.textMuted }}>
-                                    {s.plannedStartDate} → {s.plannedEndDate ?? '—'}
+                            </>,
+                          )}
+
+                          {/* 8. Alerts */}
+                          {card(
+                            <>
+                              {ch(t('proj.detail.alerts'))}
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                {ovAlerts.length === 0 && (
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                    <svg
+                                      width="13"
+                                      height="13"
+                                      viewBox="0 0 24 24"
+                                      fill="none"
+                                      stroke="#22c55e"
+                                      strokeWidth="2"
+                                    >
+                                      <polyline points="20 6 9 17 4 12" />
+                                    </svg>
+                                    <span style={{ fontSize: '12px', color: '#22c55e' }}>
+                                      {t('proj.detail.noAlerts')}
+                                    </span>
                                   </div>
                                 )}
+                                {ovAlerts.map((a, i) => (
+                                  <div
+                                    key={i}
+                                    style={{ display: 'flex', gap: '7px', alignItems: 'flex-start' }}
+                                  >
+                                    <svg
+                                      width="13"
+                                      height="13"
+                                      viewBox="0 0 24 24"
+                                      fill="none"
+                                      stroke="#f59e0b"
+                                      strokeWidth="2.2"
+                                      style={{ flexShrink: 0, marginTop: '1px' }}
+                                    >
+                                      <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                                      <line x1="12" y1="9" x2="12" y2="13" />
+                                      <line x1="12" y1="17" x2="12.01" y2="17" />
+                                    </svg>
+                                    <span
+                                      style={{
+                                        fontSize: '11px',
+                                        color: theme.textPrimary,
+                                        lineHeight: 1.4,
+                                      }}
+                                    >
+                                      {a}
+                                    </span>
+                                  </div>
+                                ))}
                               </div>
-                              <div style={{ textAlign: 'end' }}>
-                                <div
-                                  style={{
-                                    fontSize: '13px',
-                                    fontWeight: 600,
-                                    color: theme.textPrimary,
-                                  }}
-                                >
-                                  {s.completionPct}%
-                                </div>
-                                <Badge
-                                  variant={
-                                    s.status === 'completed'
-                                      ? 'success'
-                                      : s.status === 'active' || s.status === 'in_progress'
-                                        ? 'info'
-                                        : 'neutral'
-                                  }
-                                >
-                                  {s.status.replace('_', ' ')}
-                                </Badge>
-                              </div>
-                            </div>
-                            {s.status !== 'completed' && s.status !== 'cancelled' && (
-                              <div
-                                style={{
-                                  padding: '8px 14px',
-                                  borderTop: `1px solid ${theme.border}`,
-                                  display: 'flex',
-                                  gap: 8,
-                                }}
-                              >
-                                <button
-                                  onClick={() =>
-                                    void quickUpdateStage({
-                                      variables: {
-                                        projectId: id ?? '',
-                                        stageId: s.id,
-                                        input: {
-                                          name: s.name,
-                                          status: s.status === 'pending' ? 'active' : 'completed',
-                                          completionPct:
-                                            s.status === 'pending' ? s.completionPct : 100,
-                                          plannedStartDate: s.plannedStartDate ?? null,
-                                          plannedEndDate: s.plannedEndDate ?? null,
-                                          actualStartDate:
-                                            s.actualStartDate ??
-                                            (s.status === 'pending'
-                                              ? new Date().toISOString().slice(0, 10)
-                                              : null),
-                                          actualEndDate:
-                                            s.status !== 'pending'
-                                              ? new Date().toISOString().slice(0, 10)
-                                              : null,
-                                          notes: s.notes ?? null,
-                                          assignedTo: s.assignedTo ?? null,
-                                        },
-                                      },
-                                    })
-                                  }
-                                  style={{
-                                    padding: '5px 14px',
-                                    borderRadius: 6,
-                                    border: 'none',
-                                    background: s.status === 'pending' ? theme.accent : '#22c55e',
-                                    color: '#fff',
-                                    fontSize: '12px',
-                                    fontWeight: 600,
-                                    cursor: 'pointer',
-                                  }}
-                                >
-                                  {s.status === 'pending' ? t('proj.detail.start') : t('proj.detail.complete')}
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        ))}
-                    </div>
-                  ) : (
-                    <div
-                      style={{
-                        background: theme.bgSurface,
-                        border: `1px solid ${theme.border}`,
-                        borderRadius: '10px',
-                        overflow: 'hidden',
-                      }}
-                    >
-                      <div
-                        style={{
-                          display: 'grid',
-                          gridTemplateColumns: '44px 1fr 160px 140px 120px 100px 120px',
-                          padding: '8px 16px',
-                          borderBottom: `1px solid ${theme.border}`,
-                          background: theme.bgCanvas,
-                        }}
-                      >
-                        {['#', t('proj.detail.stage2'), t('proj.detail.dates'), t('proj.detail.assignedTo'), t('proj.detail.progress'), t('proj.detail.status'), ''].map(
-                          (h, i) => (
-                            <div
-                              key={i}
-                              style={{
-                                fontSize: '11px',
-                                fontWeight: 600,
-                                color: theme.textMuted,
-                                textTransform: 'uppercase',
-                                letterSpacing: '0.05em',
-                                textAlign: i === 4 ? 'center' : 'left',
-                              }}
-                            >
-                              {h}
-                            </div>
-                          ),
-                        )}
+                            </>,
+                          )}
+                        </div>
                       </div>
-                      {[...stages]
-                        .sort((a, b) => a.sequence - b.sequence)
-                        .map((s, i) => (
-                          <div
-                            key={s.id}
-                            onClick={() => {
-                              setEditStage(s)
-                              setStageDrawer(true)
-                            }}
-                            style={{
-                              display: 'grid',
-                              gridTemplateColumns: '44px 1fr 160px 140px 120px 100px 120px',
-                              alignItems: 'center',
-                              padding: '10px 16px',
-                              borderBottom:
-                                i < stages.length - 1 ? `1px solid ${theme.border}` : 'none',
-                              cursor: 'pointer',
-                            }}
-                            onMouseEnter={(e) =>
-                              (e.currentTarget.style.background = theme.bgCanvas)
-                            }
-                            onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
-                          >
-                            <div
-                              style={{
-                                width: '26px',
-                                height: '26px',
-                                borderRadius: '50%',
-                                background: theme.accentBg,
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                fontSize: '11px',
-                                fontWeight: 700,
-                                color: theme.accent,
-                              }}
-                            >
-                              {s.sequence}
-                            </div>
-                            <div
-                              style={{
-                                fontSize: '13px',
-                                fontWeight: 500,
-                                color: theme.textPrimary,
-                              }}
-                            >
-                              {s.name}
-                            </div>
-                            <div style={{ fontSize: '12px', color: theme.textMuted }}>
-                              {s.plannedStartDate
-                                ? `${s.plannedStartDate} → ${s.plannedEndDate ?? '—'}`
-                                : '—'}
-                            </div>
-                            <div style={{ fontSize: '12px', color: theme.textMuted }}>
-                              {s.assignedToName ?? '—'}
-                            </div>
-                            <div style={{ padding: '0 8px' }}>
-                              <div
-                                style={{
-                                  height: '6px',
-                                  borderRadius: '3px',
-                                  background: theme.border,
-                                  overflow: 'hidden',
-                                }}
-                              >
-                                <div
-                                  style={{
-                                    height: '100%',
-                                    width: `${s.completionPct}%`,
-                                    background: s.completionPct === 100 ? '#22c55e' : theme.accent,
-                                    borderRadius: '3px',
-                                    transition: 'width 0.3s',
-                                  }}
-                                />
-                              </div>
-                              <div
-                                style={{
-                                  fontSize: '11px',
-                                  color: theme.textMuted,
-                                  textAlign: 'center',
-                                  marginTop: '2px',
-                                }}
-                              >
-                                {s.completionPct}%
-                              </div>
-                            </div>
-                            <div>
-                              <Badge
-                                variant={
-                                  s.status === 'completed'
-                                    ? 'success'
-                                    : s.status === 'active' || s.status === 'in_progress'
-                                      ? 'info'
-                                      : 'neutral'
-                                }
-                              >
-                                {s.status.replace('_', ' ')}
-                              </Badge>
-                            </div>
-                            <div
-                              onClick={(e) => { e.stopPropagation(); }}
-                              style={{ display: 'flex', gap: 6, alignItems: 'center' }}
-                            >
-                              {s.status !== 'completed' && s.status !== 'cancelled' && (
-                                <button
-                                  onClick={() =>
-                                    void quickUpdateStage({
-                                      variables: {
-                                        projectId: id ?? '',
-                                        stageId: s.id,
-                                        input: {
-                                          name: s.name,
-                                          status: s.status === 'pending' ? 'active' : 'completed',
-                                          completionPct:
-                                            s.status === 'pending' ? s.completionPct : 100,
-                                          plannedStartDate: s.plannedStartDate ?? null,
-                                          plannedEndDate: s.plannedEndDate ?? null,
-                                          actualStartDate:
-                                            s.actualStartDate ??
-                                            (s.status === 'pending'
-                                              ? new Date().toISOString().slice(0, 10)
-                                              : null),
-                                          actualEndDate:
-                                            s.status !== 'pending'
-                                              ? new Date().toISOString().slice(0, 10)
-                                              : null,
-                                          notes: s.notes ?? null,
-                                          assignedTo: s.assignedTo ?? null,
-                                        },
-                                      },
-                                    })
-                                  }
-                                  style={{
-                                    padding: '4px 10px',
-                                    borderRadius: 6,
-                                    border: 'none',
-                                    background: s.status === 'pending' ? theme.accent : '#22c55e',
-                                    color: '#fff',
-                                    fontSize: '11px',
-                                    fontWeight: 600,
-                                    cursor: 'pointer',
-                                    whiteSpace: 'nowrap',
-                                  }}
-                                >
-                                  {s.status === 'pending' ? t('proj.detail.start') : t('proj.detail.complete')}
-                                </button>
-                              )}
-                              {s.status === 'completed' && (
-                                <span
-                                  style={{ fontSize: '11px', color: '#22c55e', fontWeight: 600 }}
-                                >
-                                  {t('proj.detail.done')}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                    </div>
-                  ))}
-              </div>
-            )}
+                    )
+                  })()}
 
-            {tab === 'team' &&
-              (() => {
-                const technical = liveTeam.filter(
-                  (m) => (m.member_type ?? 'technical') === 'technical',
-                )
-                const commercial = liveTeam.filter((m) => m.member_type === 'commercial')
-                const both = liveTeam.filter((m) => m.member_type === 'both')
-
-                const typeColor = (type: string) =>
-                  type === 'commercial' ? '#7c3aed' : type === 'both' ? '#06b6d4' : theme.accent
-
-                const typeTag = (type: string) => (
-                  <span
-                    style={{
-                      display: 'inline-block',
-                      padding: '2px 8px',
-                      borderRadius: '999px',
-                      fontSize: '10px',
-                      fontWeight: 700,
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.05em',
-                      background: `${typeColor(type)}18`,
-                      color: typeColor(type),
-                    }}
-                  >
-                    {type === 'commercial' ? t('proj.detail.commercial') : type === 'both' ? t('proj.detail.both') : t('proj.detail.technical')}
-                  </span>
-                )
-
-                return (
+                {key === 'stages' && (
                   <div>
-                    {/* Header */}
                     <div
                       style={{
                         display: 'flex',
@@ -4152,460 +3819,1014 @@ export default function ProjectDetail() {
                         marginBottom: '16px',
                       }}
                     >
-                      <span style={{ fontSize: '13px', color: theme.textMuted }}>{t('proj.detail.technicalCommercial', { length: technical.length, length2: commercial.length, value: both.length > 0 ? ` · ${both.length} both` : '' })}</span>
-                      {canEdit.team && (
-                        <Button variant="primary" size="sm" onClick={() => { setShowAddForm(true); }}>
-                          {t('proj.detail.addMember')}
+                      <span style={{ fontSize: '13px', color: theme.textMuted }}>{t('proj.detail.stage', { count: stages.length })}</span>
+                      {isAdmin && (
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          onClick={() => {
+                            setEditStage(null)
+                            setStageDrawer(true)
+                          }}
+                        >
+                          {t('proj.detail.addStage')}
                         </Button>
                       )}
                     </div>
-
-                    {/* Add Member Modal */}
-                    <Modal
-                      open={showAddForm}
-                      onClose={() => {
-                        setShowAddForm(false)
-                        setAddForm({
-                          employee_id: '',
-                          allocated_hours: '',
-                          member_type: 'technical',
-                        })
-                      }}
-                      title={t('proj.detail.addTeamMember')}
-                      size="sm"
-                    >
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                        {/* Team type toggle */}
-                        <div>
-                          <label
-                            style={{
-                              fontSize: '11px',
-                              color: theme.textMuted,
-                              display: 'block',
-                              marginBottom: '6px',
-                              fontWeight: 500,
-                              textTransform: 'uppercase',
-                              letterSpacing: '0.05em',
-                            }}
-                          >
-                            {t('proj.detail.teamType')}
-                          </label>
-                          <div
-                            style={{
-                              display: 'flex',
-                              gap: '0',
-                              border: `1px solid ${theme.border}`,
-                              borderRadius: '8px',
-                              overflow: 'hidden',
-                            }}
-                          >
-                            {(['technical', 'commercial', 'both'] as const).map((tx) => (
-                              <button
-                                key={tx}
-                                type="button"
-                                onClick={() => { setAddForm((f) => ({ ...f, member_type: tx })); }}
+                    {stages.length === 0 && (
+                      <div
+                        style={{
+                          color: theme.textMuted,
+                          fontSize: '13px',
+                          textAlign: 'center',
+                          padding: '24px 0',
+                        }}
+                      >
+                        {t('proj.detail.noStagesDefined')}
+                      </div>
+                    )}
+                    {stages.length > 0 &&
+                      (isPhone ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                          {[...stages]
+                            .sort((a, b) => a.sequence - b.sequence)
+                            .map((s) => (
+                              <div
+                                key={s.id}
                                 style={{
-                                  flex: 1,
-                                  padding: '8px 0',
-                                  fontSize: '13px',
-                                  fontWeight: 500,
-                                  border: 'none',
-                                  cursor: 'pointer',
-                                  background:
-                                    addForm.member_type === tx ? typeColor(tx) : theme.bgCanvas,
-                                  color: addForm.member_type === tx ? '#fff' : theme.textMuted,
-                                  transition: 'background 0.15s',
+                                  background: theme.bgSurface,
+                                  border: `1px solid ${theme.border}`,
+                                  borderRadius: '8px',
+                                  overflow: 'hidden',
                                 }}
                               >
-                                {tx === 'technical'
-                                  ? t('proj.detail.technical')
-                                  : tx === 'commercial'
-                                    ? t('proj.detail.commercial')
-                                    : t('proj.detail.both')}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        <SearchableSelect field
-                          label={t('proj.detail.employee')}
-                          value={addForm.employee_id}
-                          onChange={(v) => { setAddForm((f) => ({ ...f, employee_id: v })); }}
-                          placeholder={t('proj.detail.selectEmployee')}
-                          options={employees.map((e) => ({
-                            value: e.id,
-                            label: `${e.first_name} ${e.last_name}${e.job_title ? ` — ${e.job_title}` : ''}`,
-                          }))}
-                        />
-                        <div>
-                          <label
-                            style={{
-                              fontSize: '11px',
-                              color: theme.textMuted,
-                              display: 'block',
-                              marginBottom: '4px',
-                              fontWeight: 500,
-                            }}
-                          >
-                            {t('proj.detail.allocatedHoursOptional')}
-                          </label>
-                          <input
-                            type="number"
-                            min="0"
-                            step="0.5"
-                            placeholder="0"
-                            value={addForm.allocated_hours}
-                            onChange={(e) =>
-                              { setAddForm((f) => ({ ...f, allocated_hours: e.target.value })); }
-                            }
-                            style={{
-                              width: '100%',
-                              padding: '8px 10px',
-                              borderRadius: '7px',
-                              border: `1px solid ${theme.borderInput}`,
-                              background: theme.bgCanvas,
-                              color: theme.textPrimary,
-                              fontSize: '13px',
-                              boxSizing: 'border-box',
-                            }}
-                          />
-                        </div>
-                        <div
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'flex-end',
-                            gap: '8px',
-                            paddingTop: '4px',
-                          }}
-                        >
-                          <Button
-                            variant="ghost"
-                            onClick={() => {
-                              setShowAddForm(false)
-                              setAddForm({
-                                employee_id: '',
-                                allocated_hours: '',
-                                member_type: 'technical',
-                              })
-                            }}
-                          >
-                            {t('proj.detail.cancel')}
-                          </Button>
-                          <Button variant="primary" loading={addLoading} onClick={(...args: Parameters<typeof handleAddMember>) => void handleAddMember(...args)}>
-                            {t('proj.detail.addMember')}
-                          </Button>
-                        </div>
-                      </div>
-                    </Modal>
-
-                    {/* Permission Editor Modal */}
-                    {(() => {
-                      const editingMember = liveTeam.find((m) => m.id === permEditMemberId)
-                      const PERM_TABS: { key: string; label: string }[] = [
-                        { key: 'overview', label: t('proj.detail.overview') },
-                        { key: 'client_documents', label: t('proj.detail.clientDocuments') },
-                        { key: 'rfq_lines', label: t('proj.detail.scopeOfWork') },
-                        { key: 'bidding', label: t('proj.detail.bidding') },
-                        { key: 'team', label: t('proj.detail.team') },
-                        { key: 'planning', label: t('proj.detail.planning') },
-                        { key: 'execution', label: t('proj.detail.execution') },
-                        { key: 'procurement', label: t('proj.detail.procurement') },
-                        { key: 'cost_control', label: t('proj.detail.costControl') },
-                        { key: 'variation_orders', label: t('proj.detail.variationOrders') },
-                        { key: 'meetings', label: t('proj.detail.meetings') },
-                        { key: 'attachments', label: t('proj.detail.attachments') },
-                      ]
-                      const LEVELS: { value: string; label: string; color: string }[] = [
-                        { value: 'none', label: t('proj.detail.none'), color: theme.textMuted },
-                        { value: 'view', label: t('proj.detail.view'), color: '#f59e0b' },
-                        { value: 'edit', label: t('proj.detail.edit'), color: theme.accent },
-                      ]
-                      return (
-                        <Modal
-                          open={!!permEditMemberId}
-                          onClose={() => { setPermEditMemberId(null); }}
-                          title={t('proj.detail.permissions2', { value: editingMember?.employee_name ?? '' })}
-                          size="sm"
-                        >
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '0' }}>
-                            <p
-                              style={{
-                                fontSize: '12px',
-                                color: theme.textMuted,
-                                margin: '0 0 12px',
-                              }}
-                            >
-                              {t('proj.detail.overrideRoleDefaultsPerTabNone')}
-                            </p>
-                            {PERM_TABS.map(({ key, label }) => {
-                              const current = permEditDraft[key] ?? ''
-                              return (
                                 <div
-                                  key={key}
+                                  onClick={() => {
+                                    setEditStage(s)
+                                    setStageDrawer(true)
+                                  }}
                                   style={{
                                     display: 'flex',
                                     alignItems: 'center',
-                                    justifyContent: 'space-between',
-                                    padding: '8px 0',
-                                    borderBottom: `1px solid ${theme.border}`,
+                                    gap: '12px',
+                                    padding: '12px 14px',
+                                    cursor: 'pointer',
                                   }}
+                                  onMouseEnter={(e) =>
+                                    (e.currentTarget.style.background = theme.bgCanvas)
+                                  }
+                                  onMouseLeave={(e) =>
+                                    (e.currentTarget.style.background = 'transparent')
+                                  }
                                 >
-                                  <span style={{ fontSize: '13px', color: theme.textPrimary }}>
-                                    {label}
-                                  </span>
                                   <div
                                     style={{
+                                      width: '28px',
+                                      height: '28px',
+                                      borderRadius: '50%',
+                                      background: theme.accentBg,
                                       display: 'flex',
-                                      gap: '0',
-                                      border: `1px solid ${theme.border}`,
-                                      borderRadius: '6px',
-                                      overflow: 'hidden',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      fontSize: '12px',
+                                      fontWeight: 700,
+                                      color: theme.accent,
+                                      flexShrink: 0,
+                                    }}
+                                  >
+                                    {s.sequence}
+                                  </div>
+                                  <div style={{ flex: 1, minWidth: 0 }}>
+                                    <div
+                                      style={{
+                                        fontWeight: 500,
+                                        color: theme.textPrimary,
+                                        fontSize: '13px',
+                                      }}
+                                    >
+                                      {s.name}
+                                    </div>
+                                    {s.plannedStartDate && (
+                                      <div style={{ fontSize: '11px', color: theme.textMuted }}>
+                                        {s.plannedStartDate} → {s.plannedEndDate ?? '—'}
+                                      </div>
+                                    )}
+                                  </div>
+                                  <div style={{ textAlign: 'end' }}>
+                                    <div
+                                      style={{
+                                        fontSize: '13px',
+                                        fontWeight: 600,
+                                        color: theme.textPrimary,
+                                      }}
+                                    >
+                                      {s.completionPct}%
+                                    </div>
+                                    <Badge
+                                      variant={
+                                        s.status === 'completed'
+                                          ? 'success'
+                                          : s.status === 'active' || s.status === 'in_progress'
+                                            ? 'info'
+                                            : 'neutral'
+                                      }
+                                    >
+                                      {s.status.replace('_', ' ')}
+                                    </Badge>
+                                  </div>
+                                </div>
+                                {s.status !== 'completed' && s.status !== 'cancelled' && (
+                                  <div
+                                    style={{
+                                      padding: '8px 14px',
+                                      borderTop: `1px solid ${theme.border}`,
+                                      display: 'flex',
+                                      gap: 8,
                                     }}
                                   >
                                     <button
-                                      type="button"
                                       onClick={() =>
-                                        { setPermEditDraft((d) => {
-                                          const n = { ...d }
-                                          Reflect.deleteProperty(n, key)
-                                          return n
-                                        }); }
+                                        void quickUpdateStage({
+                                          variables: {
+                                            projectId: id ?? '',
+                                            stageId: s.id,
+                                            input: {
+                                              name: s.name,
+                                              status: s.status === 'pending' ? 'active' : 'completed',
+                                              completionPct:
+                                                s.status === 'pending' ? s.completionPct : 100,
+                                              plannedStartDate: s.plannedStartDate ?? null,
+                                              plannedEndDate: s.plannedEndDate ?? null,
+                                              actualStartDate:
+                                                s.actualStartDate ??
+                                                (s.status === 'pending'
+                                                  ? new Date().toISOString().slice(0, 10)
+                                                  : null),
+                                              actualEndDate:
+                                                s.status !== 'pending'
+                                                  ? new Date().toISOString().slice(0, 10)
+                                                  : null,
+                                              notes: s.notes ?? null,
+                                              assignedTo: s.assignedTo ?? null,
+                                            },
+                                          },
+                                        })
+                                      }
+                                      style={{
+                                        padding: '5px 14px',
+                                        borderRadius: 6,
+                                        border: 'none',
+                                        background: s.status === 'pending' ? theme.accent : '#22c55e',
+                                        color: '#fff',
+                                        fontSize: '12px',
+                                        fontWeight: 600,
+                                        cursor: 'pointer',
+                                      }}
+                                    >
+                                      {s.status === 'pending' ? t('proj.detail.start') : t('proj.detail.complete')}
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                        </div>
+                      ) : (
+                        <div
+                          style={{
+                            background: theme.bgSurface,
+                            border: `1px solid ${theme.border}`,
+                            borderRadius: '10px',
+                            overflow: 'hidden',
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: 'grid',
+                              gridTemplateColumns: '44px 1fr 160px 140px 120px 100px 120px',
+                              padding: '8px 16px',
+                              borderBottom: `1px solid ${theme.border}`,
+                              background: theme.bgCanvas,
+                            }}
+                          >
+                            {['#', t('proj.detail.stage2'), t('proj.detail.dates'), t('proj.detail.assignedTo'), t('proj.detail.progress'), t('proj.detail.status'), ''].map(
+                              (h, i) => (
+                                <div
+                                  key={i}
+                                  style={{
+                                    fontSize: '11px',
+                                    fontWeight: 600,
+                                    color: theme.textMuted,
+                                    textTransform: 'uppercase',
+                                    letterSpacing: '0.05em',
+                                    textAlign: i === 4 ? 'center' : 'left',
+                                  }}
+                                >
+                                  {h}
+                                </div>
+                              ),
+                            )}
+                          </div>
+                          {[...stages]
+                            .sort((a, b) => a.sequence - b.sequence)
+                            .map((s, i) => (
+                              <div
+                                key={s.id}
+                                onClick={() => {
+                                  setEditStage(s)
+                                  setStageDrawer(true)
+                                }}
+                                style={{
+                                  display: 'grid',
+                                  gridTemplateColumns: '44px 1fr 160px 140px 120px 100px 120px',
+                                  alignItems: 'center',
+                                  padding: '10px 16px',
+                                  borderBottom:
+                                    i < stages.length - 1 ? `1px solid ${theme.border}` : 'none',
+                                  cursor: 'pointer',
+                                }}
+                                onMouseEnter={(e) =>
+                                  (e.currentTarget.style.background = theme.bgCanvas)
+                                }
+                                onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                              >
+                                <div
+                                  style={{
+                                    width: '26px',
+                                    height: '26px',
+                                    borderRadius: '50%',
+                                    background: theme.accentBg,
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    fontSize: '11px',
+                                    fontWeight: 700,
+                                    color: theme.accent,
+                                  }}
+                                >
+                                  {s.sequence}
+                                </div>
+                                <div
+                                  style={{
+                                    fontSize: '13px',
+                                    fontWeight: 500,
+                                    color: theme.textPrimary,
+                                  }}
+                                >
+                                  {s.name}
+                                </div>
+                                <div style={{ fontSize: '12px', color: theme.textMuted }}>
+                                  {s.plannedStartDate
+                                    ? `${s.plannedStartDate} → ${s.plannedEndDate ?? '—'}`
+                                    : '—'}
+                                </div>
+                                <div style={{ fontSize: '12px', color: theme.textMuted }}>
+                                  {s.assignedToName ?? '—'}
+                                </div>
+                                <div style={{ padding: '0 8px' }}>
+                                  <div
+                                    style={{
+                                      height: '6px',
+                                      borderRadius: '3px',
+                                      background: theme.border,
+                                      overflow: 'hidden',
+                                    }}
+                                  >
+                                    <div
+                                      style={{
+                                        height: '100%',
+                                        width: `${s.completionPct}%`,
+                                        background: s.completionPct === 100 ? '#22c55e' : theme.accent,
+                                        borderRadius: '3px',
+                                        transition: 'width 0.3s',
+                                      }}
+                                    />
+                                  </div>
+                                  <div
+                                    style={{
+                                      fontSize: '11px',
+                                      color: theme.textMuted,
+                                      textAlign: 'center',
+                                      marginTop: '2px',
+                                    }}
+                                  >
+                                    {s.completionPct}%
+                                  </div>
+                                </div>
+                                <div>
+                                  <Badge
+                                    variant={
+                                      s.status === 'completed'
+                                        ? 'success'
+                                        : s.status === 'active' || s.status === 'in_progress'
+                                          ? 'info'
+                                          : 'neutral'
+                                    }
+                                  >
+                                    {s.status.replace('_', ' ')}
+                                  </Badge>
+                                </div>
+                                <div
+                                  onClick={(e) => { e.stopPropagation(); }}
+                                  style={{ display: 'flex', gap: 6, alignItems: 'center' }}
+                                >
+                                  {s.status !== 'completed' && s.status !== 'cancelled' && (
+                                    <button
+                                      onClick={() =>
+                                        void quickUpdateStage({
+                                          variables: {
+                                            projectId: id ?? '',
+                                            stageId: s.id,
+                                            input: {
+                                              name: s.name,
+                                              status: s.status === 'pending' ? 'active' : 'completed',
+                                              completionPct:
+                                                s.status === 'pending' ? s.completionPct : 100,
+                                              plannedStartDate: s.plannedStartDate ?? null,
+                                              plannedEndDate: s.plannedEndDate ?? null,
+                                              actualStartDate:
+                                                s.actualStartDate ??
+                                                (s.status === 'pending'
+                                                  ? new Date().toISOString().slice(0, 10)
+                                                  : null),
+                                              actualEndDate:
+                                                s.status !== 'pending'
+                                                  ? new Date().toISOString().slice(0, 10)
+                                                  : null,
+                                              notes: s.notes ?? null,
+                                              assignedTo: s.assignedTo ?? null,
+                                            },
+                                          },
+                                        })
                                       }
                                       style={{
                                         padding: '4px 10px',
+                                        borderRadius: 6,
+                                        border: 'none',
+                                        background: s.status === 'pending' ? theme.accent : '#22c55e',
+                                        color: '#fff',
                                         fontSize: '11px',
                                         fontWeight: 600,
-                                        border: 'none',
                                         cursor: 'pointer',
-                                        background: current === '' ? theme.bgCanvas : 'transparent',
-                                        color: current === '' ? theme.textPrimary : theme.textMuted,
-                                        borderInlineEnd: `1px solid ${theme.border}`,
+                                        whiteSpace: 'nowrap',
                                       }}
                                     >
-                                      {t('proj.detail.default')}
+                                      {s.status === 'pending' ? t('proj.detail.start') : t('proj.detail.complete')}
                                     </button>
-                                    {LEVELS.map((lv) => (
-                                      <button
-                                        key={lv.value}
-                                        type="button"
-                                        onClick={() =>
-                                          { setPermEditDraft((d) => ({ ...d, [key]: lv.value })); }
-                                        }
-                                        style={{
-                                          padding: '4px 10px',
-                                          fontSize: '11px',
-                                          fontWeight: 600,
-                                          border: 'none',
-                                          cursor: 'pointer',
-                                          background:
-                                            current === lv.value ? `${lv.color}20` : 'transparent',
-                                          color: current === lv.value ? lv.color : theme.textMuted,
-                                          borderInlineEnd:
-                                            lv.value !== 'edit'
-                                              ? `1px solid ${theme.border}`
-                                              : 'none',
-                                        }}
-                                      >
-                                        {lv.label}
-                                      </button>
-                                    ))}
-                                  </div>
+                                  )}
+                                  {s.status === 'completed' && (
+                                    <span
+                                      style={{ fontSize: '11px', color: '#22c55e', fontWeight: 600 }}
+                                    >
+                                      {t('proj.detail.done')}
+                                    </span>
+                                  )}
                                 </div>
-                              )
-                            })}
+                              </div>
+                            ))}
+                        </div>
+                      ))}
+                  </div>
+                )}
+
+                {key === 'team' &&
+                  (() => {
+                    const technical = liveTeam.filter(
+                      (m) => (m.member_type ?? 'technical') === 'technical',
+                    )
+                    const commercial = liveTeam.filter((m) => m.member_type === 'commercial')
+                    const both = liveTeam.filter((m) => m.member_type === 'both')
+
+                    const typeColor = (type: string) =>
+                      type === 'commercial' ? '#7c3aed' : type === 'both' ? '#06b6d4' : theme.accent
+
+                    const typeTag = (type: string) => (
+                      <span
+                        style={{
+                          display: 'inline-block',
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          fontSize: '10px',
+                          fontWeight: 700,
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.05em',
+                          background: `${typeColor(type)}18`,
+                          color: typeColor(type),
+                        }}
+                      >
+                        {type === 'commercial' ? t('proj.detail.commercial') : type === 'both' ? t('proj.detail.both') : t('proj.detail.technical')}
+                      </span>
+                    )
+
+                    return (
+                      <div>
+                        {/* Header */}
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            marginBottom: '16px',
+                          }}
+                        >
+                          <span style={{ fontSize: '13px', color: theme.textMuted }}>{t('proj.detail.technicalCommercial', { length: technical.length, length2: commercial.length, value: both.length > 0 ? ` · ${both.length} both` : '' })}</span>
+                          {canEdit.team && (
+                            <Button variant="primary" size="sm" onClick={() => { setShowAddForm(true); }}>
+                              {t('proj.detail.addMember')}
+                            </Button>
+                          )}
+                        </div>
+
+                        {/* Add Member Modal */}
+                        <Modal
+                          open={showAddForm}
+                          onClose={() => {
+                            setShowAddForm(false)
+                            setAddForm({
+                              employee_id: '',
+                              allocated_hours: '',
+                              member_type: 'technical',
+                            })
+                          }}
+                          title={t('proj.detail.addTeamMember')}
+                          size="sm"
+                        >
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                            {/* Team type toggle */}
+                            <div>
+                              <label
+                                style={{
+                                  fontSize: '11px',
+                                  color: theme.textMuted,
+                                  display: 'block',
+                                  marginBottom: '6px',
+                                  fontWeight: 500,
+                                  textTransform: 'uppercase',
+                                  letterSpacing: '0.05em',
+                                }}
+                              >
+                                {t('proj.detail.teamType')}
+                              </label>
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  gap: '0',
+                                  border: `1px solid ${theme.border}`,
+                                  borderRadius: '8px',
+                                  overflow: 'hidden',
+                                }}
+                              >
+                                {(['technical', 'commercial', 'both'] as const).map((tx) => (
+                                  <button
+                                    key={tx}
+                                    type="button"
+                                    onClick={() => { setAddForm((f) => ({ ...f, member_type: tx })); }}
+                                    style={{
+                                      flex: 1,
+                                      padding: '8px 0',
+                                      fontSize: '13px',
+                                      fontWeight: 500,
+                                      border: 'none',
+                                      cursor: 'pointer',
+                                      background:
+                                        addForm.member_type === tx ? typeColor(tx) : theme.bgCanvas,
+                                      color: addForm.member_type === tx ? '#fff' : theme.textMuted,
+                                      transition: 'background 0.15s',
+                                    }}
+                                  >
+                                    {tx === 'technical'
+                                      ? t('proj.detail.technical')
+                                      : tx === 'commercial'
+                                        ? t('proj.detail.commercial')
+                                        : t('proj.detail.both')}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+
+                            <SearchableSelect field
+                              label={t('proj.detail.employee')}
+                              value={addForm.employee_id}
+                              onChange={(v) => { setAddForm((f) => ({ ...f, employee_id: v })); }}
+                              placeholder={t('proj.detail.selectEmployee')}
+                              options={employees.map((e) => ({
+                                value: e.id,
+                                label: `${e.first_name} ${e.last_name}${e.job_title ? ` — ${e.job_title}` : ''}`,
+                              }))}
+                            />
+                            <div>
+                              <label
+                                style={{
+                                  fontSize: '11px',
+                                  color: theme.textMuted,
+                                  display: 'block',
+                                  marginBottom: '4px',
+                                  fontWeight: 500,
+                                }}
+                              >
+                                {t('proj.detail.allocatedHoursOptional')}
+                              </label>
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.5"
+                                placeholder="0"
+                                value={addForm.allocated_hours}
+                                onChange={(e) =>
+                                  { setAddForm((f) => ({ ...f, allocated_hours: e.target.value })); }
+                                }
+                                style={{
+                                  width: '100%',
+                                  padding: '8px 10px',
+                                  borderRadius: '7px',
+                                  border: `1px solid ${theme.borderInput}`,
+                                  background: theme.bgCanvas,
+                                  color: theme.textPrimary,
+                                  fontSize: '13px',
+                                  boxSizing: 'border-box',
+                                }}
+                              />
+                            </div>
                             <div
                               style={{
                                 display: 'flex',
                                 justifyContent: 'flex-end',
                                 gap: '8px',
-                                paddingTop: '14px',
+                                paddingTop: '4px',
                               }}
                             >
-                              <Button variant="ghost" onClick={() => { setPermEditMemberId(null); }}>
+                              <Button
+                                variant="ghost"
+                                onClick={() => {
+                                  setShowAddForm(false)
+                                  setAddForm({
+                                    employee_id: '',
+                                    allocated_hours: '',
+                                    member_type: 'technical',
+                                  })
+                                }}
+                              >
                                 {t('proj.detail.cancel')}
                               </Button>
-                              <Button
-                                variant="primary"
-                                loading={permSaving}
-                                onClick={(...args: Parameters<typeof handleSavePerms>) => void handleSavePerms(...args)}
-                              >
-                                {t('proj.detail.savePermissions')}
+                              <Button variant="primary" loading={addLoading} onClick={(...args: Parameters<typeof handleAddMember>) => void handleAddMember(...args)}>
+                                {t('proj.detail.addMember')}
                               </Button>
                             </div>
                           </div>
                         </Modal>
-                      )
-                    })()}
 
-                    {/* Team register — card grid */}
-                    {teamLoading && (
-                      <div
-                        style={{
-                          color: theme.textMuted,
-                          fontSize: '13px',
-                          padding: '24px 0',
-                          textAlign: 'center',
-                        }}
-                      >
-                        {t('proj.detail.loadingTeam')}
-                      </div>
-                    )}
-                    {!teamLoading && liveTeam.length === 0 && (
-                      <div
-                        style={{
-                          color: theme.textMuted,
-                          fontSize: '13px',
-                          padding: '48px 0',
-                          textAlign: 'center',
-                          background: theme.bgSurface,
-                          border: `1px solid ${theme.border}`,
-                          borderRadius: 10,
-                        }}
-                      >
-                        {t('proj.detail.noTeamMembersYet')}
-                      </div>
-                    )}
-                    {!teamLoading &&
-                      liveTeam.length > 0 &&
-                      (() => {
-                        const PERM_LABELS: Record<string, string> = {
-                          overview: 'OV',
-                          client_documents: 'CD',
-                          rfq_lines: 'PE',
-                          bidding: 'BD',
-                          contracts: 'CT',
-                          engineering: t('proj.detail.eng'),
-                          execution: 'EX',
-                          procurement: 'PR',
-                          cost_control: 'CC',
-                          variation_orders: 'VO',
-                          meetings: t('proj.detail.mom'),
-                          attachments: t('proj.detail.att'),
-                        }
-                        const capChip = (label: string, level: string) => {
-                          const isEdit = level === 'edit'
+                        {/* Permission Editor Modal */}
+                        {(() => {
+                          const editingMember = liveTeam.find((m) => m.id === permEditMemberId)
+                          const PERM_TABS: { key: string; label: string }[] = [
+                            { key: 'overview', label: t('proj.detail.overview') },
+                            { key: 'client_documents', label: t('proj.detail.clientDocuments') },
+                            { key: 'rfq_lines', label: t('proj.detail.scopeOfWork') },
+                            { key: 'bidding', label: t('proj.detail.bidding') },
+                            { key: 'team', label: t('proj.detail.team') },
+                            { key: 'planning', label: t('proj.detail.planning') },
+                            { key: 'execution', label: t('proj.detail.execution') },
+                            { key: 'procurement', label: t('proj.detail.procurement') },
+                            { key: 'cost_control', label: t('proj.detail.costControl') },
+                            { key: 'variation_orders', label: t('proj.detail.variationOrders') },
+                            { key: 'meetings', label: t('proj.detail.meetings') },
+                            { key: 'attachments', label: t('proj.detail.attachments') },
+                          ]
+                          const LEVELS: { value: string; label: string; color: string }[] = [
+                            { value: 'none', label: t('proj.detail.none'), color: theme.textMuted },
+                            { value: 'view', label: t('proj.detail.view'), color: '#f59e0b' },
+                            { value: 'edit', label: t('proj.detail.edit'), color: theme.accent },
+                          ]
                           return (
-                            <span
-                              key={label}
-                              title={`${label}: ${level}`}
-                              style={{
-                                fontSize: 10,
-                                padding: '1px 6px',
-                                borderRadius: 4,
-                                fontWeight: 700,
-                                background: isEdit ? `${theme.accent}20` : `${theme.warning}15`,
-                                color: isEdit ? theme.accent : theme.warning,
-                                border: `1px solid ${isEdit ? theme.accentBorder : theme.warningBorder}`,
-                                whiteSpace: 'nowrap',
-                              }}
+                            <Modal
+                              open={!!permEditMemberId}
+                              onClose={() => { setPermEditMemberId(null); }}
+                              title={t('proj.detail.permissions2', { value: editingMember?.employee_name ?? '' })}
+                              size="sm"
                             >
-                              {label}
-                            </span>
-                          )
-                        }
-
-                        const memberCard = (m: LiveMember) => {
-                          const color = typeColor(m.member_type ?? 'technical')
-                          const initials = m.employee_name
-                            .split(' ')
-                            .map((n: string) => n[0])
-                            .join('')
-                            .slice(0, 2)
-                            .toUpperCase()
-                          const perms = m.permissions ?? {}
-                          const activeCaps = Object.entries(perms).filter(
-                            ([, v]) => v === 'edit' || v === 'view',
-                          )
-                          const totalHours = m.allocated_hours
-                          return (
-                            <div
-                              key={m.id}
-                              style={{
-                                background: theme.bgSurface,
-                                border: `1px solid ${theme.border}`,
-                                borderRadius: 10,
-                                overflow: 'hidden',
-                                display: 'flex',
-                                flexDirection: 'column',
-                              }}
-                            >
-                              {/* Top strip */}
-                              <div style={{ height: 4, background: color }} />
-                              {/* Body */}
-                              <div style={{ padding: '16px 16px 12px' }}>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '0' }}>
+                                <p
+                                  style={{
+                                    fontSize: '12px',
+                                    color: theme.textMuted,
+                                    margin: '0 0 12px',
+                                  }}
+                                >
+                                  {t('proj.detail.overrideRoleDefaultsPerTabNone')}
+                                </p>
+                                {PERM_TABS.map(({ key, label }) => {
+                                  const current = permEditDraft[key] ?? ''
+                                  return (
+                                    <div
+                                      key={key}
+                                      style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'space-between',
+                                        padding: '8px 0',
+                                        borderBottom: `1px solid ${theme.border}`,
+                                      }}
+                                    >
+                                      <span style={{ fontSize: '13px', color: theme.textPrimary }}>
+                                        {label}
+                                      </span>
+                                      <div
+                                        style={{
+                                          display: 'flex',
+                                          gap: '0',
+                                          border: `1px solid ${theme.border}`,
+                                          borderRadius: '6px',
+                                          overflow: 'hidden',
+                                        }}
+                                      >
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            { setPermEditDraft((d) => {
+                                              const n = { ...d }
+                                              Reflect.deleteProperty(n, key)
+                                              return n
+                                            }); }
+                                          }
+                                          style={{
+                                            padding: '4px 10px',
+                                            fontSize: '11px',
+                                            fontWeight: 600,
+                                            border: 'none',
+                                            cursor: 'pointer',
+                                            background: current === '' ? theme.bgCanvas : 'transparent',
+                                            color: current === '' ? theme.textPrimary : theme.textMuted,
+                                            borderInlineEnd: `1px solid ${theme.border}`,
+                                          }}
+                                        >
+                                          {t('proj.detail.default')}
+                                        </button>
+                                        {LEVELS.map((lv) => (
+                                          <button
+                                            key={lv.value}
+                                            type="button"
+                                            onClick={() =>
+                                              { setPermEditDraft((d) => ({ ...d, [key]: lv.value })); }
+                                            }
+                                            style={{
+                                              padding: '4px 10px',
+                                              fontSize: '11px',
+                                              fontWeight: 600,
+                                              border: 'none',
+                                              cursor: 'pointer',
+                                              background:
+                                                current === lv.value ? `${lv.color}20` : 'transparent',
+                                              color: current === lv.value ? lv.color : theme.textMuted,
+                                              borderInlineEnd:
+                                                lv.value !== 'edit'
+                                                  ? `1px solid ${theme.border}`
+                                                  : 'none',
+                                            }}
+                                          >
+                                            {lv.label}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  )
+                                })}
                                 <div
                                   style={{
                                     display: 'flex',
-                                    alignItems: 'flex-start',
-                                    gap: 12,
-                                    marginBottom: 12,
+                                    justifyContent: 'flex-end',
+                                    gap: '8px',
+                                    paddingTop: '14px',
                                   }}
                                 >
-                                  {/* Avatar */}
-                                  <div
-                                    style={{
-                                      width: 44,
-                                      height: 44,
-                                      borderRadius: '50%',
-                                      background: `${color}18`,
-                                      border: `2px solid ${color}30`,
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      justifyContent: 'center',
-                                      fontSize: 16,
-                                      fontWeight: 800,
-                                      color,
-                                      flexShrink: 0,
-                                      letterSpacing: '-0.5px',
-                                    }}
+                                  <Button variant="ghost" onClick={() => { setPermEditMemberId(null); }}>
+                                    {t('proj.detail.cancel')}
+                                  </Button>
+                                  <Button
+                                    variant="primary"
+                                    loading={permSaving}
+                                    onClick={(...args: Parameters<typeof handleSavePerms>) => void handleSavePerms(...args)}
                                   >
-                                    {initials}
-                                  </div>
-                                  {/* Info */}
-                                  <div style={{ flex: 1, minWidth: 0 }}>
+                                    {t('proj.detail.savePermissions')}
+                                  </Button>
+                                </div>
+                              </div>
+                            </Modal>
+                          )
+                        })()}
+
+                        {/* Team register — card grid */}
+                        {teamLoading && (
+                          <div
+                            style={{
+                              color: theme.textMuted,
+                              fontSize: '13px',
+                              padding: '24px 0',
+                              textAlign: 'center',
+                            }}
+                          >
+                            {t('proj.detail.loadingTeam')}
+                          </div>
+                        )}
+                        {!teamLoading && liveTeam.length === 0 && (
+                          <div
+                            style={{
+                              color: theme.textMuted,
+                              fontSize: '13px',
+                              padding: '48px 0',
+                              textAlign: 'center',
+                              background: theme.bgSurface,
+                              border: `1px solid ${theme.border}`,
+                              borderRadius: 10,
+                            }}
+                          >
+                            {t('proj.detail.noTeamMembersYet')}
+                          </div>
+                        )}
+                        {!teamLoading &&
+                          liveTeam.length > 0 &&
+                          (() => {
+                            const PERM_LABELS: Record<string, string> = {
+                              overview: 'OV',
+                              client_documents: 'CD',
+                              rfq_lines: 'PE',
+                              bidding: 'BD',
+                              contracts: 'CT',
+                              engineering: t('proj.detail.eng'),
+                              execution: 'EX',
+                              procurement: 'PR',
+                              cost_control: 'CC',
+                              variation_orders: 'VO',
+                              meetings: t('proj.detail.mom'),
+                              attachments: t('proj.detail.att'),
+                            }
+                            const capChip = (label: string, level: string) => {
+                              const isEdit = level === 'edit'
+                              return (
+                                <span
+                                  key={label}
+                                  title={`${label}: ${level}`}
+                                  style={{
+                                    fontSize: 10,
+                                    padding: '1px 6px',
+                                    borderRadius: 4,
+                                    fontWeight: 700,
+                                    background: isEdit ? `${theme.accent}20` : `${theme.warning}15`,
+                                    color: isEdit ? theme.accent : theme.warning,
+                                    border: `1px solid ${isEdit ? theme.accentBorder : theme.warningBorder}`,
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  {label}
+                                </span>
+                              )
+                            }
+
+                            const memberCard = (m: LiveMember) => {
+                              const color = typeColor(m.member_type ?? 'technical')
+                              const initials = m.employee_name
+                                .split(' ')
+                                .map((n: string) => n[0])
+                                .join('')
+                                .slice(0, 2)
+                                .toUpperCase()
+                              const perms = m.permissions ?? {}
+                              const activeCaps = Object.entries(perms).filter(
+                                ([, v]) => v === 'edit' || v === 'view',
+                              )
+                              const totalHours = m.allocated_hours
+                              return (
+                                <div
+                                  key={m.id}
+                                  style={{
+                                    background: theme.bgSurface,
+                                    border: `1px solid ${theme.border}`,
+                                    borderRadius: 10,
+                                    overflow: 'hidden',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                  }}
+                                >
+                                  {/* Top strip */}
+                                  <div style={{ height: 4, background: color }} />
+                                  {/* Body */}
+                                  <div style={{ padding: '16px 16px 12px' }}>
                                     <div
                                       style={{
-                                        fontSize: 14,
-                                        fontWeight: 700,
-                                        color: theme.textPrimary,
-                                        marginBottom: 2,
-                                        overflow: 'hidden',
-                                        textOverflow: 'ellipsis',
-                                        whiteSpace: 'nowrap',
-                                      }}
-                                    >
-                                      {m.employee_name}
-                                    </div>
-                                    <div
-                                      style={{
-                                        fontSize: 12,
-                                        color: theme.textSecondary,
-                                        overflow: 'hidden',
-                                        textOverflow: 'ellipsis',
-                                        whiteSpace: 'nowrap',
-                                      }}
-                                    >
-                                      {m.job_title ?? (
-                                        <span style={{ color: theme.textMuted }}>{t('proj.detail.noTitle')}</span>
-                                      )}
-                                    </div>
-                                    <div
-                                      style={{
-                                        marginTop: 6,
                                         display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 8,
+                                        alignItems: 'flex-start',
+                                        gap: 12,
+                                        marginBottom: 12,
                                       }}
                                     >
-                                      {typeTag(m.member_type ?? 'technical')}
-                                      {totalHours != null && (
-                                        <span
+                                      {/* Avatar */}
+                                      <div
+                                        style={{
+                                          width: 44,
+                                          height: 44,
+                                          borderRadius: '50%',
+                                          background: `${color}18`,
+                                          border: `2px solid ${color}30`,
+                                          display: 'flex',
+                                          alignItems: 'center',
+                                          justifyContent: 'center',
+                                          fontSize: 16,
+                                          fontWeight: 800,
+                                          color,
+                                          flexShrink: 0,
+                                          letterSpacing: '-0.5px',
+                                        }}
+                                      >
+                                        {initials}
+                                      </div>
+                                      {/* Info */}
+                                      <div style={{ flex: 1, minWidth: 0 }}>
+                                        <div
                                           style={{
-                                            fontSize: 11,
-                                            color: theme.textMuted,
+                                            fontSize: 14,
+                                            fontWeight: 700,
+                                            color: theme.textPrimary,
+                                            marginBottom: 2,
+                                            overflow: 'hidden',
+                                            textOverflow: 'ellipsis',
+                                            whiteSpace: 'nowrap',
+                                          }}
+                                        >
+                                          {m.employee_name}
+                                        </div>
+                                        <div
+                                          style={{
+                                            fontSize: 12,
+                                            color: theme.textSecondary,
+                                            overflow: 'hidden',
+                                            textOverflow: 'ellipsis',
+                                            whiteSpace: 'nowrap',
+                                          }}
+                                        >
+                                          {m.job_title ?? (
+                                            <span style={{ color: theme.textMuted }}>{t('proj.detail.noTitle')}</span>
+                                          )}
+                                        </div>
+                                        <div
+                                          style={{
+                                            marginTop: 6,
                                             display: 'flex',
                                             alignItems: 'center',
-                                            gap: 3,
+                                            gap: 8,
+                                          }}
+                                        >
+                                          {typeTag(m.member_type ?? 'technical')}
+                                          {totalHours != null && (
+                                            <span
+                                              style={{
+                                                fontSize: 11,
+                                                color: theme.textMuted,
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                gap: 3,
+                                              }}
+                                            >
+                                              <svg
+                                                width="11"
+                                                height="11"
+                                                viewBox="0 0 24 24"
+                                                fill="none"
+                                                stroke="currentColor"
+                                                strokeWidth="2"
+                                              >
+                                                <circle cx="12" cy="12" r="10" />
+                                                <polyline points="12 6 12 12 16 14" />
+                                              </svg>
+                                              {totalHours}h
+                                            </span>
+                                          )}
+                                        </div>
+                                      </div>
+                                    </div>
+
+                                    {/* Capability chips */}
+                                    {activeCaps.length > 0 ? (
+                                      <div
+                                        style={{
+                                          display: 'flex',
+                                          flexWrap: 'wrap',
+                                          gap: 4,
+                                          paddingTop: 10,
+                                          borderTop: `1px solid ${theme.border}`,
+                                        }}
+                                      >
+                                        {activeCaps.map(([k, v]) =>
+                                          capChip(PERM_LABELS[k] ?? k.slice(0, 3).toUpperCase(), v),
+                                        )}
+                                      </div>
+                                    ) : (
+                                      <div
+                                        style={{
+                                          paddingTop: 10,
+                                          borderTop: `1px solid ${theme.border}`,
+                                          fontSize: 11,
+                                          color: theme.textMuted,
+                                        }}
+                                      >
+                                        {t('proj.detail.roleDefaultsApply')}
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  {/* Footer actions */}
+                                  {canEdit.team && (
+                                    <div
+                                      style={{
+                                        padding: '8px 12px',
+                                        borderTop: `1px solid ${theme.border}`,
+                                        display: 'flex',
+                                        justifyContent: 'flex-end',
+                                        gap: 6,
+                                        background: theme.bgCanvas,
+                                      }}
+                                    >
+                                      <button
+                                        onClick={() => {
+                                          setPermEditMemberId(m.id)
+                                          setPermEditDraft(m.permissions ?? {})
+                                        }}
+                                        title={t('proj.detail.editPermissions')}
+                                        style={{
+                                          fontSize: 11,
+                                          padding: '4px 10px',
+                                          borderRadius: 5,
+                                          border: `1px solid ${theme.border}`,
+                                          background: 'transparent',
+                                          color: theme.textSecondary,
+                                          cursor: 'pointer',
+                                          display: 'flex',
+                                          alignItems: 'center',
+                                          gap: 4,
+                                          fontWeight: 500,
+                                        }}
+                                      >
+                                        <svg
+                                          width="11"
+                                          height="11"
+                                          viewBox="0 0 24 24"
+                                          fill="none"
+                                          stroke="currentColor"
+                                          strokeWidth="2"
+                                        >
+                                          <circle cx="7.5" cy="15.5" r="4.5" />
+                                          <path d="M21 2l-9.6 9.6" />
+                                          <path d="M15.5 7.5L17 6l2.5 2.5L18 10" />
+                                        </svg>
+                                        {t('proj.detail.permissions')}
+                                      </button>
+                                      {confirmRemoveId === m.id ? (
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                                          <span style={{ fontSize: 10, color: theme.textMuted }}>
+                                            {t('proj.detail.remove')}
+                                          </span>
+                                          <button
+                                            onClick={() => void handleRemoveMember(m.id)}
+                                            style={{
+                                              fontSize: 11,
+                                              padding: '4px 8px',
+                                              borderRadius: 5,
+                                              background: theme.danger,
+                                              color: '#fff',
+                                              border: 'none',
+                                              cursor: 'pointer',
+                                              fontWeight: 600,
+                                            }}
+                                          >
+                                            {t('proj.detail.yes')}
+                                          </button>
+                                          <button
+                                            onClick={() => { setConfirmRemoveId(null); }}
+                                            style={{
+                                              fontSize: 11,
+                                              padding: '4px 8px',
+                                              borderRadius: 5,
+                                              background: 'transparent',
+                                              color: theme.textMuted,
+                                              border: `1px solid ${theme.border}`,
+                                              cursor: 'pointer',
+                                            }}
+                                          >
+                                            {t('proj.detail.no')}
+                                          </button>
+                                        </div>
+                                      ) : (
+                                        <button
+                                          onClick={() => { setConfirmRemoveId(m.id); }}
+                                          title={t('proj.detail.remove2')}
+                                          style={{
+                                            fontSize: 11,
+                                            padding: '4px 10px',
+                                            borderRadius: 5,
+                                            border: `1px solid ${theme.dangerBorder}`,
+                                            background: theme.dangerBg,
+                                            color: theme.danger,
+                                            cursor: 'pointer',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: 4,
                                           }}
                                         >
                                           <svg
@@ -4616,1399 +4837,1284 @@ export default function ProjectDetail() {
                                             stroke="currentColor"
                                             strokeWidth="2"
                                           >
-                                            <circle cx="12" cy="12" r="10" />
-                                            <polyline points="12 6 12 12 16 14" />
+                                            <line x1="18" y1="6" x2="6" y2="18" />
+                                            <line x1="6" y1="6" x2="18" y2="18" />
                                           </svg>
-                                          {totalHours}h
-                                        </span>
+                                          {t('proj.detail.remove2')}
+                                        </button>
                                       )}
                                     </div>
-                                  </div>
-                                </div>
-
-                                {/* Capability chips */}
-                                {activeCaps.length > 0 ? (
-                                  <div
-                                    style={{
-                                      display: 'flex',
-                                      flexWrap: 'wrap',
-                                      gap: 4,
-                                      paddingTop: 10,
-                                      borderTop: `1px solid ${theme.border}`,
-                                    }}
-                                  >
-                                    {activeCaps.map(([k, v]) =>
-                                      capChip(PERM_LABELS[k] ?? k.slice(0, 3).toUpperCase(), v),
-                                    )}
-                                  </div>
-                                ) : (
-                                  <div
-                                    style={{
-                                      paddingTop: 10,
-                                      borderTop: `1px solid ${theme.border}`,
-                                      fontSize: 11,
-                                      color: theme.textMuted,
-                                    }}
-                                  >
-                                    {t('proj.detail.roleDefaultsApply')}
-                                  </div>
-                                )}
-                              </div>
-
-                              {/* Footer actions */}
-                              {canEdit.team && (
-                                <div
-                                  style={{
-                                    padding: '8px 12px',
-                                    borderTop: `1px solid ${theme.border}`,
-                                    display: 'flex',
-                                    justifyContent: 'flex-end',
-                                    gap: 6,
-                                    background: theme.bgCanvas,
-                                  }}
-                                >
-                                  <button
-                                    onClick={() => {
-                                      setPermEditMemberId(m.id)
-                                      setPermEditDraft(m.permissions ?? {})
-                                    }}
-                                    title={t('proj.detail.editPermissions')}
-                                    style={{
-                                      fontSize: 11,
-                                      padding: '4px 10px',
-                                      borderRadius: 5,
-                                      border: `1px solid ${theme.border}`,
-                                      background: 'transparent',
-                                      color: theme.textSecondary,
-                                      cursor: 'pointer',
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      gap: 4,
-                                      fontWeight: 500,
-                                    }}
-                                  >
-                                    <svg
-                                      width="11"
-                                      height="11"
-                                      viewBox="0 0 24 24"
-                                      fill="none"
-                                      stroke="currentColor"
-                                      strokeWidth="2"
-                                    >
-                                      <circle cx="7.5" cy="15.5" r="4.5" />
-                                      <path d="M21 2l-9.6 9.6" />
-                                      <path d="M15.5 7.5L17 6l2.5 2.5L18 10" />
-                                    </svg>
-                                    {t('proj.detail.permissions')}
-                                  </button>
-                                  {confirmRemoveId === m.id ? (
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                                      <span style={{ fontSize: 10, color: theme.textMuted }}>
-                                        {t('proj.detail.remove')}
-                                      </span>
-                                      <button
-                                        onClick={() => void handleRemoveMember(m.id)}
-                                        style={{
-                                          fontSize: 11,
-                                          padding: '4px 8px',
-                                          borderRadius: 5,
-                                          background: theme.danger,
-                                          color: '#fff',
-                                          border: 'none',
-                                          cursor: 'pointer',
-                                          fontWeight: 600,
-                                        }}
-                                      >
-                                        {t('proj.detail.yes')}
-                                      </button>
-                                      <button
-                                        onClick={() => { setConfirmRemoveId(null); }}
-                                        style={{
-                                          fontSize: 11,
-                                          padding: '4px 8px',
-                                          borderRadius: 5,
-                                          background: 'transparent',
-                                          color: theme.textMuted,
-                                          border: `1px solid ${theme.border}`,
-                                          cursor: 'pointer',
-                                        }}
-                                      >
-                                        {t('proj.detail.no')}
-                                      </button>
-                                    </div>
-                                  ) : (
-                                    <button
-                                      onClick={() => { setConfirmRemoveId(m.id); }}
-                                      title={t('proj.detail.remove2')}
-                                      style={{
-                                        fontSize: 11,
-                                        padding: '4px 10px',
-                                        borderRadius: 5,
-                                        border: `1px solid ${theme.dangerBorder}`,
-                                        background: theme.dangerBg,
-                                        color: theme.danger,
-                                        cursor: 'pointer',
-                                        display: 'flex',
-                                        alignItems: 'center',
-                                        gap: 4,
-                                      }}
-                                    >
-                                      <svg
-                                        width="11"
-                                        height="11"
-                                        viewBox="0 0 24 24"
-                                        fill="none"
-                                        stroke="currentColor"
-                                        strokeWidth="2"
-                                      >
-                                        <line x1="18" y1="6" x2="6" y2="18" />
-                                        <line x1="6" y1="6" x2="18" y2="18" />
-                                      </svg>
-                                      {t('proj.detail.remove2')}
-                                    </button>
                                   )}
                                 </div>
-                              )}
-                            </div>
-                          )
-                        }
-
-                        return (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
-                            {(['technical', 'commercial', 'both'] as const).map((type) => {
-                              const group = liveTeam.filter(
-                                (m) => (m.member_type ?? 'technical') === type,
                               )
-                              if (group.length === 0) return null
-                              const typeLabel =
-                                type === 'commercial'
-                                  ? t('proj.detail.commercialTeam')
-                                  : type === 'both'
-                                    ? t('proj.detail.crossFunctional')
-                                    : t('proj.detail.technicalTeam')
-                              const totalH = group.reduce((s, m) => s + (m.allocated_hours ?? 0), 0)
-                              return (
-                                <div key={type}>
-                                  <div
-                                    style={{
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      gap: 10,
-                                      marginBottom: 14,
-                                    }}
-                                  >
-                                    <span
-                                      style={{
-                                        width: 10,
-                                        height: 10,
-                                        borderRadius: '50%',
-                                        background: typeColor(type),
-                                        display: 'inline-block',
-                                        flexShrink: 0,
-                                      }}
-                                    />
-                                    <span
-                                      style={{
-                                        fontSize: 12,
-                                        fontWeight: 700,
-                                        color: typeColor(type),
-                                        textTransform: 'uppercase',
-                                        letterSpacing: '0.06em',
-                                      }}
-                                    >
-                                      {typeLabel}
-                                    </span>
-                                    <span style={{ fontSize: 11, color: theme.textMuted }}>{t('proj.detail.member', { count: group.length })}</span>
-                                    {totalH > 0 && (
-                                      <span style={{ fontSize: 11, color: theme.textMuted }}>{t('proj.detail.hAllocated', { totalH })}</span>
-                                    )}
-                                  </div>
-                                  <div
-                                    style={{
-                                      display: 'grid',
-                                      gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
-                                      gap: 12,
-                                    }}
-                                  >
-                                    {group.map(memberCard)}
-                                  </div>
-                                </div>
-                              )
-                            })}
-                          </div>
-                        )
-                      })()}
-                  </div>
-                )
-              })()}
+                            }
 
-            {tab === 'cost_control' && id && (
-              <CostControlTab
-                projectId={id}
-                th={theme as unknown as Record<string, string>}
-                isEditable={canEdit.costControl}
-                isAdmin={canEdit.costControl}
-                topSlot={
-                  <OtherCurrencyBudgets
-                    isAdmin={isAdmin}
-                    summaries={otherCostSummaries}
-                    budgets={budgetsArr}
-                    showForm={showAddBudgetForm}
-                    currency={addBudgetCcy}
-                    amount={addBudgetAmount}
-                    saving={addingBudget}
-                    onOpenForm={() => {
-                      setShowAddBudgetForm(true)
-                    }}
-                    onCancelForm={() => {
-                      setShowAddBudgetForm(false)
-                      setAddBudgetCcy('')
-                      setAddBudgetAmount('')
-                    }}
-                    onCurrencyChange={setAddBudgetCcy}
-                    onAmountChange={setAddBudgetAmount}
-                    onSave={() => {
-                      void addProjectBudget({
-                        variables: {
-                          projectId: id,
-                          currencyCode: addBudgetCcy,
-                          amount: Number(addBudgetAmount),
-                        },
-                      })
-                    }}
-                    onRemove={(budgetId) => {
-                      void removeProjectBudget({ variables: { id: budgetId } })
-                    }}
-                  />
-                }
-                costCodes={ccCodesData?.projectCostCodes ?? []}
-                summary={ccSummaryData?.projectCostSummary ?? null}
-                onCreateCostCode={(v) => void createCostCode({ variables: v as CreateCostCodeMutationVariables })}
-                onUpdateCostCode={(v) => void updateCostCode({ variables: v as UpdateCostCodeMutationVariables })}
-                onDeleteCostCode={(id) => void deleteCostCode({ variables: { id } })}
-                projectAnalyticAccountId={p.analyticAccountId ?? null}
-                projectAnalyticAccountName={p.analyticAccountName ?? null}
-                committedCosts={ccCommittedData?.projectCommittedCosts ?? []}
-                subcontracts={ccSubData?.projectSubcontracts ?? []}
-                laborEntries={ccLaborData?.projectLaborEntries ?? []}
-                equipmentLog={ccEquipData?.projectEquipmentLog ?? []}
-                cashFlow={ccCashData?.projectCashFlow ?? []}
-                costForecast={ccForecastData?.projectCostForecast ?? []}
-                clientBillings={ccBillingData?.projectClientBillings ?? []}
-                onCreateCommitted={(v) => void createCommittedM({ variables: v as CreateCommittedCostMutationVariables })}
-                onUpdateCommitted={(v) => void updateCommittedM({ variables: v as UpdateCommittedCostMutationVariables })}
-                onDeleteCommitted={(cid) => void deleteCommittedM({ variables: { id: cid } })}
-                onSyncPO={(v) => void syncPOCommitM({ variables: v as SyncPoCommitmentsMutationVariables })}
-                onCreateSub={(v) => void createSubM({ variables: v as CreateSubcontractMutationVariables })}
-                onUpdateSub={(v) => void updateSubM({ variables: v as UpdateSubcontractMutationVariables })}
-                onDeleteSub={(sid) => void deleteSubM({ variables: { id: sid } })}
-                onCreateLabor={(v) => void createLaborM({ variables: v as CreateLaborEntryMutationVariables })}
-                onUpdateLabor={(v) => void updateLaborM({ variables: v as UpdateLaborEntryMutationVariables })}
-                onDeleteLabor={(lid) => void deleteLaborM({ variables: { id: lid } })}
-                onCreateEquip={(v) => void createEquipM({ variables: v as CreateEquipmentLogMutationVariables })}
-                onUpdateEquip={(v) => void updateEquipM({ variables: v as UpdateEquipmentLogMutationVariables })}
-                onDeleteEquip={(eid) => void deleteEquipM({ variables: { id: eid } })}
-                onUpsertCash={(v) => void upsertCashM({ variables: v as UpsertCashFlowPeriodMutationVariables })}
-                onUpsertForecast={(v) => void upsertForecastM({ variables: v as UpsertCostForecastMutationVariables })}
-                onCreateBilling={(v) => void createBillingM({ variables: v as CreateClientBillingMutationVariables })}
-                onUpdateBilling={(v) => void updateBillingM({ variables: v as UpdateClientBillingMutationVariables })}
-                onDeleteBilling={(bid) => void deleteBillingM({ variables: { id: bid } })}
-              />
-            )}
-
-            {/* ── Procurement tab (Purchase Orders + Manufacturing Requests) ── */}
-            {tab === 'procurement' &&
-              (() => {
-                const mrs = (mrData?.manufacturingRequests ?? []) as Record<string, unknown>[]
-                const mrStatusVariant: Record<
-                  string,
-                  'neutral' | 'warning' | 'info' | 'success' | 'danger'
-                > = {
-                  draft: 'neutral',
-                  pending_approval: 'warning',
-                  approved: 'info',
-                  in_production: 'info',
-                  completed: 'success',
-                  cancelled: 'danger',
-                }
-                const storeOuts = (miData?.materialIssues ?? []) as Record<string, unknown>[]
-                const projectRequisitions = reqListData?.requisitions ?? []
-                // The Purchase Orders status filter: one chip per status that occurs (rejected included), a remembered status that no
-                // PO carries any more is dropped, and nothing ticked shows every PO.
-                const poStatusOf = (po: Record<string, unknown>) => String(po.status ?? '')
-                const poOptions = statusOptions(
-                  recentPos,
-                  poStatusOf,
-                  PO_STATUS_ORDER,
-                  getPOStatusLabel,
-                )
-                const poSelected = effectiveSelection(poStatusFilter, poOptions)
-                const shownPos = filterByStatus(recentPos, poStatusOf, poSelected)
-                // The same name and colour the filter chip and the PO page use for the status (the row used to print the raw word).
-                const poStatusBadge = (po: Record<string, unknown>) => {
-                  const status = poStatusOf(po)
-                  return status ? (
-                    <Badge variant={getPOStatusVariant(status)}>{getPOStatusLabel(status)}</Badge>
-                  ) : (
-                    <Badge variant="neutral">—</Badge>
-                  )
-                }
-                const subNav: { key: typeof procSection; label: string; count: number }[] = [
-                  { key: 'purchase_orders', label: t('proj.detail.purchaseOrders'), count: recentPos.length },
-                  ...(canSeeRequisitions
-                    ? [
-                        {
-                          key: 'requisitions' as const,
-                          label: t('proj.detail.requisitions'),
-                          count: projectRequisitions.length,
-                        },
-                      ]
-                    : []),
-                  { key: 'manufacturing', label: t('proj.detail.manufacturingRequests'), count: mrs.length },
-                  { key: 'store_out', label: t('proj.detail.storeOut'), count: storeOuts.length },
-                ]
-                return (
-                  <div>
-                    {/* Sub-nav */}
-                    <div
-                      style={{
-                        display: 'flex',
-                        gap: '0',
-                        borderBottom: `1px solid ${theme.border}`,
-                        marginBottom: '24px',
-                      }}
-                    >
-                      {subNav.map((s) => (
-                        <button
-                          key={s.key}
-                          onClick={() => { setProcSection(s.key); }}
-                          style={{
-                            padding: '8px 20px',
-                            border: 'none',
-                            background: 'none',
-                            cursor: 'pointer',
-                            fontSize: '13px',
-                            fontWeight: procSection === s.key ? 600 : 400,
-                            color: procSection === s.key ? theme.accent : theme.textSecondary,
-                            borderBottom: `2px solid ${procSection === s.key ? theme.accent : 'transparent'}`,
-                            marginBottom: '-1px',
-                          }}
-                        >
-                          {s.label}
-                          {s.count > 0 && (
-                            <span style={{ marginInlineStart: '5px', fontSize: '11px', opacity: 0.75 }}>
-                              ({s.count})
-                            </span>
-                          )}
-                        </button>
-                      ))}
-                    </div>
-
-                    {/* Purchase Orders */}
-                    {procSection === 'purchase_orders' && (
-                      <div>
-                        <div
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            marginBottom: '16px',
-                          }}
-                        >
-                          <span style={{ fontSize: '13px', color: theme.textMuted }}>
-                            {t('proj.detail.purchaseOrder2', { count: recentPos.length })}
-                            {poSelected.length > 0 && (
-                              <span
-                                data-testid="po-showing-of"
-                                style={{ marginInlineStart: '8px' }}
-                              >
-                                {t('proj.detail.showingOf', {
-                                  shown: shownPos.length,
-                                  total: recentPos.length,
-                                })}
-                              </span>
-                            )}
-                          </span>
-                          {canEdit.procurement && (
-                            <Button
-                              variant="primary"
-                              size="sm"
-                              onClick={() =>
-                                { navigate(`/procurement/requisitions/new?projectId=${id}`); }
-                              }
-                            >
-                              {t('proj.detail.newRequisition')}
-                            </Button>
-                          )}
-                        </div>
-                        <StatusFilterChips
-                          options={poOptions}
-                          selected={poSelected}
-                          total={recentPos.length}
-                          onToggle={(value) => {
-                            setPoStatusFilter(toggleStatus(poSelected, value))
-                          }}
-                          onClear={() => {
-                            setPoStatusFilter([])
-                          }}
-                        />
-                        {recentPos.length === 0 && (
-                          <div
-                            style={{
-                              color: theme.textMuted,
-                              fontSize: '13px',
-                              textAlign: 'center',
-                              padding: '24px 0',
-                            }}
-                          >
-                            {t('proj.detail.noPurchaseOrdersForThisProject')}
-                          </div>
-                        )}
-                        {shownPos.length > 0 &&
-                          (isPhone ? (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                              {shownPos.map((po, i) => (
-                                <div
-                                  key={String(po.id ?? i)}
-                                  onClick={() => { navigate(`/procurement/purchase-orders/${String(po.id)}`); }}
-                                  style={{
-                                    display: 'flex',
-                                    justifyContent: 'space-between',
-                                    alignItems: 'center',
-                                    background: theme.bgSurface,
-                                    border: `1px solid ${theme.border}`,
-                                    borderRadius: '8px',
-                                    padding: '10px 14px',
-                                    cursor: 'pointer',
-                                  }}
-                                  onMouseEnter={(e) =>
-                                    (e.currentTarget.style.borderColor = theme.accent)
-                                  }
-                                  onMouseLeave={(e) =>
-                                    (e.currentTarget.style.borderColor = theme.border)
-                                  }
-                                >
-                                  <div>
-                                    <div
-                                      style={{
-                                        fontWeight: 500,
-                                        color: theme.textPrimary,
-                                        fontSize: '13px',
-                                      }}
-                                    >
-                                      {String(po.po_number ?? '—')}
-                                    </div>
-                                    <div style={{ fontSize: '11px', color: theme.textMuted }}>
-                                      {String(po.vendor_name ?? '')}
-                                    </div>
-                                  </div>
-                                  <div style={{ textAlign: 'end' }}>
-                                    <div style={{ fontWeight: 600, fontSize: '13px' }}>
-                                      {poAmountLines(po).length === 0
-                                        ? '—'
-                                        : poAmountLines(po).map((l) => (
-                                            <span key={l.currency} style={{ display: 'block' }}>
-                                              {formatCurrency(l.amount, l.currency)}
-                                            </span>
-                                          ))}
-                                    </div>
-                                    {poStatusBadge(po)}
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <div
-                              style={{
-                                background: theme.bgSurface,
-                                border: `1px solid ${theme.border}`,
-                                borderRadius: '10px',
-                                overflow: 'hidden',
-                              }}
-                            >
-                              <div
-                                style={{
-                                  display: 'grid',
-                                  gridTemplateColumns: '180px 1fr 140px 110px 32px',
-                                  padding: '8px 16px',
-                                  borderBottom: `1px solid ${theme.border}`,
-                                  background: theme.bgCanvas,
-                                }}
-                              >
-                                {[t('proj.detail.poNumber'), t('proj.detail.vendor'), t('proj.detail.amount'), t('proj.detail.status'), ''].map((h, i) => (
-                                  <div
-                                    key={i}
-                                    style={{
-                                      fontSize: '11px',
-                                      fontWeight: 600,
-                                      color: theme.textMuted,
-                                      textTransform: 'uppercase',
-                                      letterSpacing: '0.05em',
-                                    }}
-                                  >
-                                    {h}
-                                  </div>
-                                ))}
-                              </div>
-                              {shownPos.map((po, i) => (
-                                <div
-                                  key={String(po.id ?? i)}
-                                  onClick={() => { navigate(`/procurement/purchase-orders/${String(po.id)}`); }}
-                                  style={{
-                                    display: 'grid',
-                                    gridTemplateColumns: '180px 1fr 140px 110px 32px',
-                                    alignItems: 'center',
-                                    padding: '10px 16px',
-                                    borderBottom:
-                                      i < shownPos.length - 1
-                                        ? `1px solid ${theme.border}`
-                                        : 'none',
-                                    cursor: 'pointer',
-                                  }}
-                                  onMouseEnter={(e) =>
-                                    (e.currentTarget.style.background = theme.bgCanvas)
-                                  }
-                                  onMouseLeave={(e) =>
-                                    (e.currentTarget.style.background = 'transparent')
-                                  }
-                                >
-                                  <div
-                                    style={{
-                                      fontFamily: 'monospace',
-                                      fontSize: '13px',
-                                      fontWeight: 600,
-                                      color: theme.accent,
-                                    }}
-                                  >
-                                    {String(po.po_number ?? '—')}
-                                  </div>
-                                  <div style={{ fontSize: '13px', color: theme.textPrimary }}>
-                                    {String(po.vendor_name ?? '—')}
-                                  </div>
-                                  <div
-                                    style={{
-                                      fontSize: '13px',
-                                      fontWeight: 600,
-                                      color: theme.textPrimary,
-                                      fontVariantNumeric: 'tabular-nums',
-                                    }}
-                                  >
-                                    {poAmountLines(po).length === 0
-                                      ? '—'
-                                      : poAmountLines(po).map((l) => (
-                                          <span key={l.currency} style={{ display: 'block' }}>
-                                            {formatCurrency(l.amount, l.currency)}
-                                          </span>
-                                        ))}
-                                  </div>
-                                  <div>
-                                    {poStatusBadge(po)}
-                                  </div>
-                                  <div
-                                    style={{
-                                      color: theme.textMuted,
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      justifyContent: 'center',
-                                    }}
-                                  >
-                                    <svg
-                                      width="14"
-                                      height="14"
-                                      viewBox="0 0 24 24"
-                                      fill="none"
-                                      stroke="currentColor"
-                                      strokeWidth="2"
-                                    >
-                                      <path d="M9 18l6-6-6-6" />
-                                    </svg>
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          ))}
-                      </div>
-                    )}
-
-                    {/* Requisitions of this project */}
-                    {procSection === 'requisitions' && canSeeRequisitions && (
-                      <ProjectRequisitionsList
-                        requisitions={projectRequisitions}
-                        canCreate={canEdit.procurement}
-                        onNew={() => {
-                          navigate(`/procurement/requisitions/new?projectId=${id}`)
-                        }}
-                        onOpen={(reqId) => {
-                          navigate(`/procurement/requisitions/${reqId}`)
-                        }}
-                        isPhone={isPhone}
-                        selectedStatuses={reqStatusFilter}
-                        onSelectedStatusesChange={setReqStatusFilter}
-                      />
-                    )}
-
-                    {/* Manufacturing Requests */}
-                    {procSection === 'manufacturing' && (
-                      <div>
-                        <div
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            marginBottom: '16px',
-                          }}
-                        >
-                          <span style={{ fontSize: '13px', color: theme.textMuted }}>{t('proj.detail.request', { count: mrs.length })}</span>
-                          {canEdit.procurement && (
-                            <Button variant="primary" size="sm" onClick={() => { setShowMRForm(true); }}>
-                              {t('proj.detail.newRequest')}
-                            </Button>
-                          )}
-                        </div>
-                        {mrs.length === 0 && (
-                          <div
-                            style={{
-                              color: theme.textMuted,
-                              fontSize: '13px',
-                              textAlign: 'center',
-                              padding: '24px 0',
-                            }}
-                          >
-                            {t('proj.detail.noManufacturingRequestsYet')}
-                          </div>
-                        )}
-                        {mrs.length > 0 &&
-                          (isPhone ? (
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                              {mrs.map((mr) => (
-                                <div
-                                  key={String(mr.id)}
-                                  onClick={() => { navigate(`/manufacturing/requests/${String(mr.id)}`); }}
-                                  style={{
-                                    display: 'flex',
-                                    justifyContent: 'space-between',
-                                    alignItems: 'center',
-                                    background: theme.bgSurface,
-                                    border: `1px solid ${theme.border}`,
-                                    borderRadius: '8px',
-                                    padding: '12px 14px',
-                                    cursor: 'pointer',
-                                  }}
-                                  onMouseEnter={(e) =>
-                                    (e.currentTarget.style.borderColor = theme.accent)
-                                  }
-                                  onMouseLeave={(e) =>
-                                    (e.currentTarget.style.borderColor = theme.border)
-                                  }
-                                >
-                                  <div>
-                                    <div
-                                      style={{
-                                        fontWeight: 600,
-                                        color: theme.accent,
-                                        fontFamily: 'monospace',
-                                        fontSize: '13px',
-                                      }}
-                                    >
-                                      {String(mr.requestNumber ?? '—')}
-                                    </div>
-                                    <div style={{ fontSize: '11px', color: theme.textMuted }}>{t('proj.detail.qty2', { string: String(mr.productName ?? ''), string2: String(mr.qtyRequested ?? 0) })}</div>
-                                  </div>
-                                  <Badge
-                                    variant={mrStatusVariant[String(mr.status)] ?? 'neutral'}
-                                  >
-                                    {String(mr.status).replace(/_/g, ' ')}
-                                  </Badge>
-                                </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <div
-                              style={{
-                                background: theme.bgSurface,
-                                border: `1px solid ${theme.border}`,
-                                borderRadius: '10px',
-                                overflow: 'hidden',
-                              }}
-                            >
-                              <div
-                                style={{
-                                  display: 'grid',
-                                  gridTemplateColumns: '160px 1fr 80px 130px 120px 32px',
-                                  padding: '8px 16px',
-                                  borderBottom: `1px solid ${theme.border}`,
-                                  background: theme.bgCanvas,
-                                }}
-                              >
-                                {[t('proj.detail.request2'), t('proj.detail.product'), t('proj.detail.qty'), t('proj.detail.requiredDate'), t('proj.detail.status'), ''].map(
-                                  (h, i) => (
-                                    <div
-                                      key={i}
-                                      style={{
-                                        fontSize: '11px',
-                                        fontWeight: 600,
-                                        color: theme.textMuted,
-                                        textTransform: 'uppercase',
-                                        letterSpacing: '0.05em',
-                                      }}
-                                    >
-                                      {h}
-                                    </div>
-                                  ),
-                                )}
-                              </div>
-                              {mrs.map((mr, i) => (
-                                <div
-                                  key={String(mr.id)}
-                                  onClick={() => { navigate(`/manufacturing/requests/${String(mr.id)}`); }}
-                                  style={{
-                                    display: 'grid',
-                                    gridTemplateColumns: '160px 1fr 80px 130px 120px 32px',
-                                    alignItems: 'center',
-                                    padding: '10px 16px',
-                                    borderBottom:
-                                      i < mrs.length - 1 ? `1px solid ${theme.border}` : 'none',
-                                    cursor: 'pointer',
-                                  }}
-                                  onMouseEnter={(e) =>
-                                    (e.currentTarget.style.background = theme.bgCanvas)
-                                  }
-                                  onMouseLeave={(e) =>
-                                    (e.currentTarget.style.background = 'transparent')
-                                  }
-                                >
-                                  <div
-                                    style={{
-                                      fontFamily: 'monospace',
-                                      fontSize: '13px',
-                                      fontWeight: 600,
-                                      color: theme.accent,
-                                    }}
-                                  >
-                                    {String(mr.requestNumber ?? '—')}
-                                  </div>
-                                  <div style={{ fontSize: '13px', color: theme.textPrimary }}>
-                                    {String(mr.productName ?? '—')}
-                                  </div>
-                                  <div style={{ fontSize: '13px', color: theme.textMuted }}>
-                                    {String(mr.qtyRequested ?? 0)}
-                                  </div>
-                                  <div style={{ fontSize: '13px', color: theme.textMuted }}>
-                                    {mr.requiredDate
-                                      ? String(mr.requiredDate).slice(0, 10)
-                                      : '—'}
-                                  </div>
-                                  <div>
-                                    <Badge
-                                      variant={mrStatusVariant[String(mr.status)] ?? 'neutral'}
-                                    >
-                                      {String(mr.status).replace(/_/g, ' ')}
-                                    </Badge>
-                                  </div>
-                                  <div
-                                    style={{
-                                      color: theme.textMuted,
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      justifyContent: 'center',
-                                    }}
-                                  >
-                                    <svg
-                                      width="14"
-                                      height="14"
-                                      viewBox="0 0 24 24"
-                                      fill="none"
-                                      stroke="currentColor"
-                                      strokeWidth="2"
-                                    >
-                                      <path d="M9 18l6-6-6-6" />
-                                    </svg>
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          ))}
-                      </div>
-                    )}
-
-                    {/* Store Out — read-only summary, managed via Inventory > Store Out */}
-                    {procSection === 'store_out' && (
-                      <div>
-                        <div
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                            marginBottom: '16px',
-                          }}
-                        >
-                          <span style={{ fontSize: '13px', color: theme.textMuted }}>{t('proj.detail.storeOutLinkedToThisProject', { count: storeOuts.length })}</span>
-                          <div style={{ display: 'flex', gap: '8px' }}>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => { navigate('/inventory/material-returns'); }}
-                            >
-                              {t('proj.detail.returnUnusedMaterial')}
-                            </Button>
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              onClick={() => { navigate(`/inventory/store-out?projectId=${id}`); }}
-                            >
-                              {t('proj.detail.manageInStoreOutModule')}
-                            </Button>
-                          </div>
-                        </div>
-                        {storeOuts.length === 0 && (
-                          <div
-                            style={{
-                              color: theme.textMuted,
-                              fontSize: '13px',
-                              textAlign: 'center',
-                              padding: '32px 0',
-                            }}
-                          >
-                            {t('proj.detail.noStoreOutsForThisProject')}{' '}
-                            <button
-                              onClick={() => { navigate('/inventory/store-out'); }}
-                              style={{
-                                background: 'none',
-                                border: 'none',
-                                cursor: 'pointer',
-                                color: theme.accent,
-                                fontSize: '13px',
-                                textDecoration: 'underline',
-                              }}
-                            >
-                              {t('proj.detail.goToStoreOut')}
-                            </button>{' '}
-                            {t('proj.detail.toCreateOne')}
-                          </div>
-                        )}
-                        {storeOuts.length > 0 && (
-                          <div
-                            style={{
-                              background: theme.bgSurface,
-                              border: `1px solid ${theme.border}`,
-                              borderRadius: '10px',
-                              overflow: 'hidden',
-                            }}
-                          >
-                            <div
-                              style={{
-                                display: 'grid',
-                                gridTemplateColumns: '160px 1fr 130px 120px 100px',
-                                padding: '8px 16px',
-                                background: theme.bgCanvas,
-                                borderBottom: `1px solid ${theme.border}`,
-                              }}
-                            >
-                              {[t('proj.detail.issue2'), t('proj.detail.description'), t('proj.detail.date'), t('proj.detail.totalCost'), t('proj.detail.status')].map(
-                                (h, i) => (
-                                  <div
-                                    key={i}
-                                    style={{
-                                      fontSize: '11px',
-                                      fontWeight: 600,
-                                      color: theme.textMuted,
-                                      textTransform: 'uppercase',
-                                      letterSpacing: '0.05em',
-                                    }}
-                                  >
-                                    {h}
-                                  </div>
-                                ),
-                              )}
-                            </div>
-                            {storeOuts.map((si, i) => {
-                              const siLines = si.lines as Record<string, unknown>[]
-                              const totalCost = siLines.reduce(
-                                (sum, l) => sum + parseFloat(String(l.totalCost ?? '0')),
-                                0,
-                              )
-                              const statusVariant: Record<
-                                string,
-                                'neutral' | 'warning' | 'success' | 'danger'
-                              > = { draft: 'warning', issued: 'success', cancelled: 'danger' }
-                              return (
-                                <div
-                                  key={String(si.id)}
-                                  style={{
-                                    display: 'grid',
-                                    gridTemplateColumns: '160px 1fr 130px 120px 100px',
-                                    alignItems: 'center',
-                                    padding: '10px 16px',
-                                    borderBottom:
-                                      i < storeOuts.length - 1
-                                        ? `1px solid ${theme.border}`
-                                        : 'none',
-                                    cursor: 'pointer',
-                                  }}
-                                  onClick={() => { navigate('/inventory/store-out'); }}
-                                  onMouseEnter={(e) =>
-                                    (e.currentTarget.style.background = theme.bgCanvas)
-                                  }
-                                  onMouseLeave={(e) =>
-                                    (e.currentTarget.style.background = 'transparent')
-                                  }
-                                >
-                                  <div
-                                    style={{
-                                      fontFamily: 'monospace',
-                                      fontSize: '13px',
-                                      fontWeight: 600,
-                                      color: theme.accent,
-                                    }}
-                                  >
-                                    {String(si.issueNumber ?? '—')}
-                                  </div>
-                                  <div style={{ fontSize: '13px', color: theme.textPrimary }}>
-                                    {si.poNumber
-                                      ? `PO: ${String(si.poNumber)}`
-                                      : si.notes
-                                        ? String(si.notes).slice(0, 40)
-                                        : t('proj.detail.manualIssue')}
-                                  </div>
-                                  <div style={{ fontSize: '12px', color: theme.textMuted }}>
-                                    {String(si.issueDate ?? '').slice(0, 10)}
-                                  </div>
-                                  <div
-                                    style={{
-                                      fontSize: '13px',
-                                      fontWeight: 600,
-                                      fontVariantNumeric: 'tabular-nums',
-                                    }}
-                                  >
-                                    {totalCost > 0
-                                      ? totalCost.toLocaleString('en-US', {
-                                          minimumFractionDigits: 2,
-                                        })
-                                      : '—'}
-                                  </div>
-                                  <div>
-                                    <Badge
-                                      variant={statusVariant[String(si.status)] ?? 'neutral'}
-                                    >
-                                      {String(si.status)}
-                                    </Badge>
-                                  </div>
-                                </div>
-                              )
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )
-              })()}
-
-            {/* ── Bidding tab ── */}
-            {tab === 'bidding' && id && (
-              <BiddingTab
-                projectId={id}
-                isEditable={isRfqPhase || canEdit.bidding}
-                isAdmin={isAdmin}
-                canApprove={canApprove.bidding}
-                viewerRole={projectRole}
-                theme={theme}
-                teamMembers={liveTeam.map((m) => ({ id: m.employee_id, name: m.employee_name }))}
-                simpleBidMode={simpleBidMode}
-                deliverables={bidDeliverableData?.bidDeliverables ?? []}
-                creatingDeliverable={creatingDeliverable}
-                onCreateDeliverable={(v) => void createBidDeliverable({ variables: v })}
-                onUpdateDeliverable={(v) => void updateBidDeliverable({ variables: v })}
-                onDeleteDeliverable={(id2) => void deleteBidDeliverable({ variables: { id: id2 } })}
-                onUploadDeliverableFile={(deliverableId, fileId, title) =>
-                  void uploadBidDeliverableFile({ variables: { deliverableId, fileId, title } })
-                }
-                onDeleteDeliverableFile={(attachmentId, deliverableId) =>
-                  void deleteBidDeliverableFile({ variables: { attachmentId, deliverableId } })
-                }
-                packageFiles={bidPackageFilesData?.bidPackageFiles ?? []}
-                onUploadPackageFile={(bidType, fileId, title) =>
-                  void uploadBidPackageFile({
-                    variables: { projectId: id, bidType, fileId, title },
-                  })
-                }
-                onDeletePackageFile={(attachmentId) =>
-                  void deleteBidPackageFile({ variables: { attachmentId, projectId: id } })
-                }
-                costItems={bidCostData?.bidCostItems ?? []}
-                savingCosts={savingCosts}
-                onSaveCosts={(items) =>
-                  void upsertBidCostItems({ variables: { projectId: id, items } })
-                }
-                quotations={bidQuotationsData?.bidSupplierQuotations ?? []}
-                onCreateQuotation={(v) => void createBidSupplierQuotation({ variables: v })}
-                onUpdateQuotation={(v) => void updateBidSupplierQuotation({ variables: v })}
-                onDeleteQuotation={(id2) =>
-                  void deleteBidSupplierQuotation({ variables: { id: id2 } })
-                }
-                summary={bidSummaryData?.bidCommercialSummary ?? null}
-                savingSummary={savingSummary}
-                onUpdateSummary={(v) =>
-                  void updateBidCommercialSummary({ variables: { projectId: id, ...v } })
-                }
-                submittingBid={submittingBid}
-                onSubmitBid={() => void submitBidForApproval({ variables: { projectId: id } })}
-                approvingBid={approvingBid}
-                onApproveBid={() => void approveBid({ variables: { projectId: id } })}
-                rejectingBid={rejectingBid}
-                onRejectBid={(reason) => void rejectBid({ variables: { projectId: id, reason } })}
-                revisingBid={revisingBid}
-                onReviseBid={(changeSummary) =>
-                  void reviseBidM({ variables: { projectId: id, changeSummary } })
-                }
-              />
-            )}
-
-            {/* ── Client Documents ── */}
-            {tab === 'client_documents' && (
-              <ClientDocumentsTab projectId={id ?? ''} theme={theme} isAdmin={canEdit.clientDocs} />
-            )}
-            {tab === 'execution' && id && (
-              <ExecutionTab
-                projectId={id}
-                theme={theme as unknown as Record<string, string>}
-                isEditable={canEdit.execution}
-                isAdmin={isAdmin}
-                rfis={rfiData?.projectRFIs ?? []}
-                siteInstructions={siData?.projectSiteInstructions ?? []}
-                itps={itpData?.projectITPs ?? []}
-                inspectionRequests={irData?.projectInspectionRequests ?? []}
-                ncrs={ncrData?.projectNCRs ?? []}
-                hseRecords={hseData?.projectHSERecords ?? []}
-                dailyReports={(dailyReportData?.projectDailyReports ?? []) as unknown as DailyReportRow[]}
-                drawings={drawingsData?.projectDrawings ?? []}
-                rfqLines={rfqLinesData?.rfqLines ?? []}
-                team={liveTeam}
-                onCreateRFI={(v) => void createProjectRFI({ variables: ({ projectId: id, ...v }) as CreateProjectRfiMutationVariables })}
-                onUpdateRFI={(v) => void updateProjectRFI({ variables: v as UpdateProjectRfiMutationVariables })}
-                onRespondRFI={(v) => void respondToRFI({ variables: v as RespondToRfiMutationVariables })}
-                onDeleteRFI={(rfId) => void deleteProjectRFI({ variables: { id: rfId } })}
-                onUploadRFIFile={(v) => void uploadRFIFile({ variables: v as UploadRfiFileMutationVariables })}
-                onDeleteRFIFile={(v) => void deleteRFIFile({ variables: v as DeleteRfiFileMutationVariables })}
-                onCreateSI={(v) =>
-                  void createSiteInstruction({ variables: ({ projectId: id, ...v }) as CreateSiteInstructionMutationVariables })
-                }
-                onUpdateSI={(v) => void updateSiteInstruction({ variables: v as UpdateSiteInstructionMutationVariables })}
-                onDeleteSI={(sId) => void deleteSiteInstruction({ variables: { id: sId } })}
-                onUploadSIFile={(v) => void uploadSIFile({ variables: v as UploadSiFileMutationVariables })}
-                onDeleteSIFile={(v) => void deleteSIFile({ variables: v as DeleteSiFileMutationVariables })}
-                onCreateITP={(v) => void createProjectITP({ variables: ({ projectId: id, ...v }) as CreateProjectItpMutationVariables })}
-                onUpdateITP={(v) => void updateProjectITP({ variables: v as UpdateProjectItpMutationVariables })}
-                onDeleteITP={(iId) => void deleteProjectITP({ variables: { id: iId } })}
-                onUpsertITPItems={(v) => void upsertITPItems({ variables: v as UpsertItpItemsMutationVariables })}
-                onRecordITPResult={(v) => void recordITPItemResult({ variables: v as RecordItpItemResultMutationVariables })}
-                onCreateIR={(v) =>
-                  void createInspectionRequest({ variables: ({ projectId: id, ...v }) as CreateInspectionRequestMutationVariables })
-                }
-                onUpdateIR={(v) => void updateInspectionRequest({ variables: v as UpdateInspectionRequestMutationVariables })}
-                onDeleteIR={(iId) => void deleteInspectionRequest({ variables: { id: iId } })}
-                onUploadIRFile={(v) => void uploadIRFile({ variables: v as UploadIrFileMutationVariables })}
-                onDeleteIRFile={(v) => void deleteIRFile({ variables: v as DeleteIrFileMutationVariables })}
-                onCreateNCR={(v) => void createProjectNCR({ variables: ({ projectId: id, ...v }) as CreateProjectNcrMutationVariables })}
-                onUpdateNCR={(v) => void updateProjectNCR({ variables: v as UpdateProjectNcrMutationVariables })}
-                onDeleteNCR={(nId) => void deleteProjectNCR({ variables: { id: nId } })}
-                onUploadNCRFile={(v) => void uploadNCRFile({ variables: v as UploadNcrFileMutationVariables })}
-                onDeleteNCRFile={(v) => void deleteNCRFile({ variables: v as DeleteNcrFileMutationVariables })}
-                onCreateHSE={(v) => void createHSERecord({ variables: ({ projectId: id, ...v }) as CreateHseRecordMutationVariables })}
-                onUpdateHSE={(v) => void updateHSERecord({ variables: v as UpdateHseRecordMutationVariables })}
-                onDeleteHSE={(hId) => void deleteHSERecord({ variables: { id: hId } })}
-                onUploadHSEFile={(v) => void uploadHSEFile({ variables: v as UploadHseFileMutationVariables })}
-                onDeleteHSEFile={(v) => void deleteHSEFile({ variables: v as DeleteHseFileMutationVariables })}
-                onCreateDailyReport={(v) => void createDailyReport({ variables: v as CreateDailyReportMutationVariables })}
-                onUpdateDailyReport={(v) => void updateDailyReport({ variables: v as UpdateDailyReportMutationVariables })}
-                onDeleteDailyReport={(rId) => void deleteDailyReport({ variables: { id: rId } })}
-                onUploadDailyReportFile={(v) => void uploadDailyReportFile({ variables: v as UploadDailyReportFileMutationVariables })}
-                onDeleteDailyReportFile={(v) => void deleteDailyReportFile({ variables: v as DeleteDailyReportFileMutationVariables })}
-                projectPOs={(projectPOsData?.purchaseOrders ?? [])
-                  .filter((po): po is NonNullable<typeof po> => po != null)
-                  .map((po) => ({ id: po.id, poNumber: po.po_number }))}
-                onAddMachinery={(v) => void addDailyReportMachinery({ variables: v as AddDailyReportMachineryMutationVariables })}
-                onAttachMachineryPhoto={(v) => void attachDailyReportMachineryPhoto({ variables: v as AttachDailyReportMachineryPhotoMutationVariables })}
-                onDeleteMachinery={(mId) => void deleteDailyReportMachinery({ variables: { id: mId } })}
-                ifcDocs={ifcDocsData?.engineeringDocuments ?? []}
-              />
-            )}
-            {tab === 'variation_orders' && id && (
-              <VariationOrdersTab
-                projectId={id}
-                th={theme as unknown as Record<string, string>}
-                isAdmin={canEdit.variation}
-                variationOrders={voData?.projectVariationOrders ?? []}
-                contracts={contractsData?.projectContracts ?? []}
-                onCreateVO={(v) => void createVariationOrder({ variables: v as CreateVariationOrderMutationVariables })}
-                onUpdateVO={(v) => void updateVariationOrder({ variables: v as UpdateVariationOrderMutationVariables })}
-                onDeleteVO={(voId) => void deleteVariationOrder({ variables: { id: voId } })}
-                onSubmitVO={(voId) => void submitVariationOrder({ variables: { id: voId } })}
-                onApproveVO={(voId, approvedValue, contractId) =>
-                  void approveVariationOrder({ variables: { id: voId, approvedValue, contractId } })
-                }
-                onRejectVO={(voId, reason) =>
-                  void rejectVariationOrder({ variables: { id: voId, reason } })
-                }
-                onSetVOStatus={(voId, status) =>
-                  void setVOStatus({ variables: { id: voId, status } })
-                }
-                onCreateCostItem={(v) => void createVOCostItem({ variables: v as CreateVoCostItemMutationVariables })}
-                onUpdateCostItem={(v) => void updateVOCostItem({ variables: v as UpdateVoCostItemMutationVariables })}
-                onDeleteCostItem={(itemId) => void deleteVOCostItem({ variables: { id: itemId } })}
-                onCreateCorrespondence={(v) => void createVOCorrespondence({ variables: v as CreateVoCorrespondenceMutationVariables })}
-                onDeleteCorrespondence={(corrId) =>
-                  void deleteVOCorrespondence({ variables: { id: corrId } })
-                }
-                onAddDrawing={(v) => void addVODrawing({ variables: v as AddVoDrawingMutationVariables })}
-                onRemoveDrawing={(drawId) => void removeVODrawing({ variables: { id: drawId } })}
-              />
-            )}
-            {tab === 'meetings' && (
-              <MeetingsTab
-                projectId={id ?? ''}
-                th={theme as unknown as Record<string, string>}
-                isAdmin={canEdit.meetings}
-                meetings={(momData?.projectMeetings ?? []) as MeetingType[]}
-                onCreateMeeting={(v) => void createMeeting({ variables: v as CreateMeetingMutationVariables })}
-                onUpdateMeeting={(v) => void updateMeeting({ variables: v as UpdateMeetingMutationVariables })}
-                onDeleteMeeting={(mid) => void deleteMeeting({ variables: { id: mid } })}
-                onIssueMeeting={(mid) => void issueMeeting({ variables: { id: mid } })}
-                onCloseMeeting={(mid) => void closeMeeting({ variables: { id: mid } })}
-                onCreateAction={(v) => void createMeetingAction({ variables: v as CreateMeetingActionMutationVariables })}
-                onUpdateAction={(v) => void updateMeetingAction({ variables: v as UpdateMeetingActionMutationVariables })}
-                onDeleteAction={(aid) => void deleteMeetingAction({ variables: { id: aid } })}
-              />
-            )}
-
-            {tab === 'attachments' && id && (
-              <AttachmentsTab
-                projectId={id}
-                theme={theme}
-                isAdmin={canEdit.attachments}
-                viewerRole={projectRole}
-                visibleTabs={TABS.map((tx) => tx.key)}
-                onOpenTab={setTab}
-              />
-            )}
-
-            {tab === 'history' &&
-              (() => {
-                const EVENT_LABEL: Record<string, string> = {
-                  status_change: t('proj.detail.status'),
-                  field_update: t('proj.detail.edit'),
-                  stage_create: t('proj.detail.stage2'),
-                  stage_update: t('proj.detail.stage2'),
-                  team_add: t('proj.detail.team'),
-                  team_remove: t('proj.detail.team'),
-                  rfq_phase_status: t('proj.detail.phase'),
-                  rfq_phase_notes: t('proj.detail.notes2'),
-                  rfq_phase_file: t('proj.detail.file3'),
-                  rfq_phase_file_delete: t('proj.detail.file3'),
-                }
-                const EVENT_COLOR: Record<string, string> = {
-                  status_change: theme.accent,
-                  field_update: '#8b5cf6',
-                  stage_create: '#0ea5e9',
-                  stage_update: '#0ea5e9',
-                  team_add: '#10b981',
-                  team_remove: '#ef4444',
-                  rfq_phase_status: '#f59e0b',
-                  rfq_phase_notes: '#8b5cf6',
-                  rfq_phase_file: '#10b981',
-                  rfq_phase_file_delete: '#ef4444',
-                }
-                const log =
-                  activityLog.length > 0
-                    ? activityLog
-                    : statusHistory.map((h) => ({
-                        eventType: 'status_change',
-                        actorName: h.changed_by_name ?? 'System',
-                        summary: h.from_status
-                          ? t('proj.detail.statusChangedFromTo', { from: statusWord(h.from_status), to: statusWord(h.to_status) }) +
-                            (h.reason ? t('proj.detail.reasonSuffix', { reason: String(h.reason) }) : '')
-                          : t('proj.detail.projectCreatedWithStatus', { status: statusWord(h.to_status) }),
-                        createdAt: h.created_at,
-                      }))
-                return (
-                  <div style={{ maxWidth: '700px' }}>
-                    {log.length === 0 && (
-                      <div
-                        style={{
-                          display: 'flex',
-                          flexDirection: 'column',
-                          alignItems: 'center',
-                          padding: '56px 0',
-                          gap: 12,
-                        }}
-                      >
-                        <div
-                          style={{
-                            width: 52,
-                            height: 52,
-                            borderRadius: 12,
-                            background: theme.bgSurface,
-                            border: `1px solid ${theme.border}`,
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                          }}
-                        >
-                          <svg
-                            width="22"
-                            height="22"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke={theme.textMuted}
-                            strokeWidth="1.5"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          >
-                            <circle cx="12" cy="12" r="10" />
-                            <polyline points="12 6 12 12 16 14" />
-                          </svg>
-                        </div>
-                        <div
-                          style={{ fontSize: '14px', fontWeight: 600, color: theme.textPrimary }}
-                        >
-                          {t('proj.detail.noActivityYet')}
-                        </div>
-                        <div style={{ fontSize: '13px', color: theme.textMuted }}>
-                          {t('proj.detail.projectEventsWillAppearHereAs')}
-                        </div>
-                      </div>
-                    )}
-                    {log.length > 0 && (
-                      <div style={{ position: 'relative', paddingInlineStart: '24px' }}>
-                        <div
-                          style={{
-                            position: 'absolute',
-                            insetInlineStart: '9px',
-                            top: '12px',
-                            bottom: '12px',
-                            width: '2px',
-                            background: theme.border,
-                            borderRadius: '1px',
-                          }}
-                        />
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0' }}>
-                          {log.map((entry, i) => {
-                            const e = entry as Record<string, unknown>
-                            const et = String(e.eventType ?? 'status_change')
-                            const dotColor = EVENT_COLOR[et] ?? theme.accent
-                            const evLabel = EVENT_LABEL[et] ?? t('proj.detail.event')
-                            const ts = e.createdAt
                             return (
-                              <div
-                                key={i}
-                                style={{
-                                  position: 'relative',
-                                  paddingBottom: i < log.length - 1 ? '12px' : '0',
-                                }}
-                              >
-                                <div
-                                  style={{
-                                    position: 'absolute',
-                                    insetInlineStart: '-20px',
-                                    top: '14px',
-                                    width: '10px',
-                                    height: '10px',
-                                    borderRadius: '50%',
-                                    background: dotColor,
-                                    border: `2px solid ${theme.bgCanvas}`,
-                                    zIndex: 1,
-                                  }}
-                                />
-                                <div
-                                  style={{
-                                    background: theme.bgSurface,
-                                    border: `1px solid ${theme.border}`,
-                                    borderRadius: '8px',
-                                    padding: '10px 14px',
-                                  }}
-                                >
-                                  <div
-                                    style={{
-                                      display: 'flex',
-                                      justifyContent: 'space-between',
-                                      alignItems: 'flex-start',
-                                      gap: '12px',
-                                    }}
-                                  >
-                                    <div
-                                      style={{
-                                        display: 'flex',
-                                        alignItems: 'flex-start',
-                                        gap: '8px',
-                                        minWidth: 0,
-                                      }}
-                                    >
-                                      <span
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+                                {(['technical', 'commercial', 'both'] as const).map((type) => {
+                                  const group = liveTeam.filter(
+                                    (m) => (m.member_type ?? 'technical') === type,
+                                  )
+                                  if (group.length === 0) return null
+                                  const typeLabel =
+                                    type === 'commercial'
+                                      ? t('proj.detail.commercialTeam')
+                                      : type === 'both'
+                                        ? t('proj.detail.crossFunctional')
+                                        : t('proj.detail.technicalTeam')
+                                  const totalH = group.reduce((s, m) => s + (m.allocated_hours ?? 0), 0)
+                                  return (
+                                    <div key={type}>
+                                      <div
                                         style={{
-                                          flexShrink: 0,
-                                          marginTop: '1px',
-                                          padding: '2px 7px',
-                                          borderRadius: '4px',
-                                          fontSize: '10px',
-                                          fontWeight: 700,
-                                          textTransform: 'uppercase',
-                                          letterSpacing: '0.05em',
-                                          background: dotColor + '18',
-                                          color: dotColor,
+                                          display: 'flex',
+                                          alignItems: 'center',
+                                          gap: 10,
+                                          marginBottom: 14,
                                         }}
                                       >
-                                        {evLabel}
-                                      </span>
+                                        <span
+                                          style={{
+                                            width: 10,
+                                            height: 10,
+                                            borderRadius: '50%',
+                                            background: typeColor(type),
+                                            display: 'inline-block',
+                                            flexShrink: 0,
+                                          }}
+                                        />
+                                        <span
+                                          style={{
+                                            fontSize: 12,
+                                            fontWeight: 700,
+                                            color: typeColor(type),
+                                            textTransform: 'uppercase',
+                                            letterSpacing: '0.06em',
+                                          }}
+                                        >
+                                          {typeLabel}
+                                        </span>
+                                        <span style={{ fontSize: 11, color: theme.textMuted }}>{t('proj.detail.member', { count: group.length })}</span>
+                                        {totalH > 0 && (
+                                          <span style={{ fontSize: 11, color: theme.textMuted }}>{t('proj.detail.hAllocated', { totalH })}</span>
+                                        )}
+                                      </div>
+                                      <div
+                                        style={{
+                                          display: 'grid',
+                                          gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+                                          gap: 12,
+                                        }}
+                                      >
+                                        {group.map(memberCard)}
+                                      </div>
+                                    </div>
+                                  )
+                                })}
+                              </div>
+                            )
+                          })()}
+                      </div>
+                    )
+                  })()}
+
+                {key === 'cost_control' && id && (
+                  <CostControlTab
+                    projectId={id}
+                    th={theme as unknown as Record<string, string>}
+                    isEditable={canEdit.costControl}
+                    isAdmin={canEdit.costControl}
+                    currencyEntries={costSummaryArr}
+                    budgetSlot={
+                      <OtherCurrencyBudgets
+                        isAdmin={isAdmin}
+                        summaries={otherCostSummaries}
+                        budgets={budgetsArr}
+                        showForm={showAddBudgetForm}
+                        currency={addBudgetCcy}
+                        amount={addBudgetAmount}
+                        saving={addingBudget}
+                        onOpenForm={() => {
+                          setShowAddBudgetForm(true)
+                        }}
+                        onCancelForm={() => {
+                          setShowAddBudgetForm(false)
+                          setAddBudgetCcy('')
+                          setAddBudgetAmount('')
+                        }}
+                        onCurrencyChange={setAddBudgetCcy}
+                        onAmountChange={setAddBudgetAmount}
+                        onSave={() => {
+                          void addProjectBudget({
+                            variables: {
+                              projectId: id,
+                              currencyCode: addBudgetCcy,
+                              amount: Number(addBudgetAmount),
+                            },
+                          })
+                        }}
+                        onRemove={(budgetId) => {
+                          void removeProjectBudget({ variables: { id: budgetId } })
+                        }}
+                      />
+                    }
+                    costCodes={ccCodesData?.projectCostCodes ?? []}
+                    summary={ccSummaryData?.projectCostSummary ?? null}
+                    onCreateCostCode={(v) => void createCostCode({ variables: v as CreateCostCodeMutationVariables })}
+                    onUpdateCostCode={(v) => void updateCostCode({ variables: v as UpdateCostCodeMutationVariables })}
+                    onDeleteCostCode={(id) => void deleteCostCode({ variables: { id } })}
+                    projectAnalyticAccountId={p.analyticAccountId ?? null}
+                    projectAnalyticAccountName={p.analyticAccountName ?? null}
+                    committedCosts={ccCommittedData?.projectCommittedCosts ?? []}
+                    subcontracts={ccSubData?.projectSubcontracts ?? []}
+                    laborEntries={ccLaborData?.projectLaborEntries ?? []}
+                    equipmentLog={ccEquipData?.projectEquipmentLog ?? []}
+                    cashFlow={ccCashData?.projectCashFlow ?? []}
+                    costForecast={ccForecastData?.projectCostForecast ?? []}
+                    clientBillings={ccBillingData?.projectClientBillings ?? []}
+                    onCreateCommitted={(v) => void createCommittedM({ variables: v as CreateCommittedCostMutationVariables })}
+                    onUpdateCommitted={(v) => void updateCommittedM({ variables: v as UpdateCommittedCostMutationVariables })}
+                    onDeleteCommitted={(cid) => void deleteCommittedM({ variables: { id: cid } })}
+                    onSyncPO={(v) => void syncPOCommitM({ variables: v as SyncPoCommitmentsMutationVariables })}
+                    onCreateSub={(v) => void createSubM({ variables: v as CreateSubcontractMutationVariables })}
+                    onUpdateSub={(v) => void updateSubM({ variables: v as UpdateSubcontractMutationVariables })}
+                    onDeleteSub={(sid) => void deleteSubM({ variables: { id: sid } })}
+                    onCreateLabor={(v) => void createLaborM({ variables: v as CreateLaborEntryMutationVariables })}
+                    onUpdateLabor={(v) => void updateLaborM({ variables: v as UpdateLaborEntryMutationVariables })}
+                    onDeleteLabor={(lid) => void deleteLaborM({ variables: { id: lid } })}
+                    onCreateEquip={(v) => void createEquipM({ variables: v as CreateEquipmentLogMutationVariables })}
+                    onUpdateEquip={(v) => void updateEquipM({ variables: v as UpdateEquipmentLogMutationVariables })}
+                    onDeleteEquip={(eid) => void deleteEquipM({ variables: { id: eid } })}
+                    onUpsertCash={(v) => void upsertCashM({ variables: v as UpsertCashFlowPeriodMutationVariables })}
+                    onUpsertForecast={(v) => void upsertForecastM({ variables: v as UpsertCostForecastMutationVariables })}
+                    onCreateBilling={(v) => void createBillingM({ variables: v as CreateClientBillingMutationVariables })}
+                    onUpdateBilling={(v) => void updateBillingM({ variables: v as UpdateClientBillingMutationVariables })}
+                    onDeleteBilling={(bid) => void deleteBillingM({ variables: { id: bid } })}
+                  />
+                )}
+
+                {/* ── Procurement tab (Purchase Orders + Manufacturing Requests) ── */}
+                {key === 'procurement' &&
+                  (() => {
+                    const mrs = (mrData?.manufacturingRequests ?? []) as Record<string, unknown>[]
+                    const mrStatusVariant: Record<
+                      string,
+                      'neutral' | 'warning' | 'info' | 'success' | 'danger'
+                    > = {
+                      draft: 'neutral',
+                      pending_approval: 'warning',
+                      approved: 'info',
+                      in_production: 'info',
+                      completed: 'success',
+                      cancelled: 'danger',
+                    }
+                    const storeOuts = (miData?.materialIssues ?? []) as Record<string, unknown>[]
+                    const projectRequisitions = reqListData?.requisitions ?? []
+                    // The Purchase Orders status filter: one chip per status that occurs (rejected included), a remembered status that no
+                    // PO carries any more is dropped, and nothing ticked shows every PO.
+                    const poStatusOf = (po: Record<string, unknown>) => String(po.status ?? '')
+                    const poOptions = statusOptions(
+                      recentPos,
+                      poStatusOf,
+                      PO_STATUS_ORDER,
+                      getPOStatusLabel,
+                    )
+                    const poSelected = effectiveSelection(poStatusFilter, poOptions)
+                    const shownPos = filterByStatus(recentPos, poStatusOf, poSelected)
+                    // The same name and colour the filter chip and the PO page use for the status (the row used to print the raw word).
+                    const poStatusBadge = (po: Record<string, unknown>) => {
+                      const status = poStatusOf(po)
+                      return status ? (
+                        <Badge variant={getPOStatusVariant(status)}>{getPOStatusLabel(status)}</Badge>
+                      ) : (
+                        <Badge variant="neutral">—</Badge>
+                      )
+                    }
+                    const subNav: { key: typeof procSection; label: string; count: number }[] = [
+                      { key: 'purchase_orders', label: t('proj.detail.purchaseOrders'), count: recentPos.length },
+                      ...(canSeeRequisitions
+                        ? [
+                            {
+                              key: 'requisitions' as const,
+                              label: t('proj.detail.requisitions'),
+                              count: projectRequisitions.length,
+                            },
+                          ]
+                        : []),
+                      { key: 'manufacturing', label: t('proj.detail.manufacturingRequests'), count: mrs.length },
+                      { key: 'store_out', label: t('proj.detail.storeOut'), count: storeOuts.length },
+                    ]
+                    return (
+                      <div>
+                        {/* Header: title, the section's one main action, and the totals (playbook #132) */}
+                        <ProcurementHeader
+                          pos={recentPos}
+                          requisitions={canSeeRequisitions ? projectRequisitions : null}
+                          action={
+                            !canEdit.procurement
+                              ? null
+                              : procSection === 'manufacturing'
+                                ? {
+                                    label: t('proj.detail.newRequest'),
+                                    onClick: () => {
+                                      setShowMRForm(true)
+                                    },
+                                  }
+                                : procSection === 'store_out'
+                                  ? null
+                                  : {
+                                      label: t('proj.detail.newRequisition'),
+                                      onClick: () => {
+                                        navigate(`/procurement/requisitions/new?projectId=${id}`)
+                                      },
+                                    }
+                          }
+                          isPhone={isPhone}
+                        />
+
+                        {/* Sections: Purchase Orders and Requisitions are tabs, the rarely used ones sit under "More" */}
+                        <ProjectSectionTabs
+                          items={subNav}
+                          primaryKeys={['purchase_orders', 'requisitions']}
+                          active={procSection}
+                          onChange={setProcSection}
+                        />
+
+                        {/* Purchase Orders */}
+                        {procSection === 'purchase_orders' && (
+                          <div>
+                            <div
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                marginBottom: '16px',
+                              }}
+                            >
+                              <span style={{ fontSize: '13px', color: theme.textMuted }}>
+                                {t('proj.detail.purchaseOrder2', { count: recentPos.length })}
+                                {poSelected.length > 0 && (
+                                  <span
+                                    data-testid="po-showing-of"
+                                    style={{ marginInlineStart: '8px' }}
+                                  >
+                                    {t('proj.detail.showingOf', {
+                                      shown: shownPos.length,
+                                      total: recentPos.length,
+                                    })}
+                                  </span>
+                                )}
+                              </span>
+                            </div>
+                            <StatusFilterChips
+                              options={poOptions}
+                              selected={poSelected}
+                              total={recentPos.length}
+                              onToggle={(value) => {
+                                setPoStatusFilter(toggleStatus(poSelected, value))
+                              }}
+                              onClear={() => {
+                                setPoStatusFilter([])
+                              }}
+                            />
+                            {recentPos.length === 0 && (
+                              <div
+                                style={{
+                                  color: theme.textMuted,
+                                  fontSize: '13px',
+                                  textAlign: 'center',
+                                  padding: '24px 0',
+                                }}
+                              >
+                                {t('proj.detail.noPurchaseOrdersForThisProject')}
+                              </div>
+                            )}
+                            {shownPos.length > 0 &&
+                              (isPhone ? (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                  {shownPos.map((po, i) => (
+                                    <div
+                                      key={String(po.id ?? i)}
+                                      onClick={() => { navigate(`/procurement/purchase-orders/${String(po.id)}`); }}
+                                      style={{
+                                        display: 'flex',
+                                        justifyContent: 'space-between',
+                                        alignItems: 'center',
+                                        background: theme.bgSurface,
+                                        border: `1px solid ${theme.border}`,
+                                        borderRadius: '8px',
+                                        padding: '10px 14px',
+                                        cursor: 'pointer',
+                                      }}
+                                      onMouseEnter={(e) =>
+                                        (e.currentTarget.style.borderColor = theme.accent)
+                                      }
+                                      onMouseLeave={(e) =>
+                                        (e.currentTarget.style.borderColor = theme.border)
+                                      }
+                                    >
                                       <div>
                                         <div
                                           style={{
-                                            fontSize: '13px',
-                                            color: theme.textPrimary,
                                             fontWeight: 500,
+                                            color: theme.textPrimary,
+                                            fontSize: '13px',
                                           }}
                                         >
-                                          {String(e.summary ?? '')}
+                                          {String(po.po_number ?? '—')}
                                         </div>
-                                        {!!e.actorName &&
-                                          String(e.actorName) !== 'System' && (
-                                            <div
-                                              style={{
-                                                fontSize: '11px',
-                                                color: theme.textMuted,
-                                                marginTop: '2px',
-                                              }}
-                                            >
-                                              by {String(e.actorName)}
-                                            </div>
-                                          )}
+                                        <div style={{ fontSize: '11px', color: theme.textMuted }}>
+                                          {String(po.vendor_name ?? '')}
+                                        </div>
+                                      </div>
+                                      <div style={{ textAlign: 'end' }}>
+                                        <div style={{ fontWeight: 600, fontSize: '13px' }}>
+                                          {poAmountLines(po).length === 0
+                                            ? '—'
+                                            : poAmountLines(po).map((l) => (
+                                                <span key={l.currency} style={{ display: 'block' }}>
+                                                  {formatCurrency(l.amount, l.currency)}
+                                                </span>
+                                              ))}
+                                        </div>
+                                        {poStatusBadge(po)}
                                       </div>
                                     </div>
-                                    {!!ts && (
+                                  ))}
+                                </div>
+                              ) : (
+                                <div
+                                  style={{
+                                    background: theme.bgSurface,
+                                    border: `1px solid ${theme.border}`,
+                                    borderRadius: '10px',
+                                    overflow: 'hidden',
+                                  }}
+                                >
+                                  <div
+                                    style={{
+                                      display: 'grid',
+                                      gridTemplateColumns: '180px 1fr 140px 110px 32px',
+                                      padding: '8px 16px',
+                                      borderBottom: `1px solid ${theme.border}`,
+                                      background: theme.bgCanvas,
+                                    }}
+                                  >
+                                    {[t('proj.detail.poNumber'), t('proj.detail.vendor'), t('proj.detail.amount'), t('proj.detail.status'), ''].map((h, i) => (
                                       <div
+                                        key={i}
                                         style={{
                                           fontSize: '11px',
+                                          fontWeight: 600,
                                           color: theme.textMuted,
-                                          whiteSpace: 'nowrap',
-                                          flexShrink: 0,
-                                          paddingTop: '3px',
+                                          textTransform: 'uppercase',
+                                          letterSpacing: '0.05em',
                                         }}
                                       >
-                                        {new Date(String(ts)).toLocaleString()}
+                                        {h}
                                       </div>
+                                    ))}
+                                  </div>
+                                  {shownPos.map((po, i) => (
+                                    <div
+                                      key={String(po.id ?? i)}
+                                      onClick={() => { navigate(`/procurement/purchase-orders/${String(po.id)}`); }}
+                                      style={{
+                                        display: 'grid',
+                                        gridTemplateColumns: '180px 1fr 140px 110px 32px',
+                                        alignItems: 'center',
+                                        padding: '10px 16px',
+                                        borderBottom:
+                                          i < shownPos.length - 1
+                                            ? `1px solid ${theme.border}`
+                                            : 'none',
+                                        cursor: 'pointer',
+                                      }}
+                                      onMouseEnter={(e) =>
+                                        (e.currentTarget.style.background = theme.bgCanvas)
+                                      }
+                                      onMouseLeave={(e) =>
+                                        (e.currentTarget.style.background = 'transparent')
+                                      }
+                                    >
+                                      <div
+                                        style={{
+                                          fontFamily: 'monospace',
+                                          fontSize: '13px',
+                                          fontWeight: 600,
+                                          color: theme.accent,
+                                        }}
+                                      >
+                                        {String(po.po_number ?? '—')}
+                                      </div>
+                                      <div style={{ fontSize: '13px', color: theme.textPrimary }}>
+                                        {String(po.vendor_name ?? '—')}
+                                      </div>
+                                      <div
+                                        style={{
+                                          fontSize: '13px',
+                                          fontWeight: 600,
+                                          color: theme.textPrimary,
+                                          fontVariantNumeric: 'tabular-nums',
+                                        }}
+                                      >
+                                        {poAmountLines(po).length === 0
+                                          ? '—'
+                                          : poAmountLines(po).map((l) => (
+                                              <span key={l.currency} style={{ display: 'block' }}>
+                                                {formatCurrency(l.amount, l.currency)}
+                                              </span>
+                                            ))}
+                                      </div>
+                                      <div>
+                                        {poStatusBadge(po)}
+                                      </div>
+                                      <div
+                                        style={{
+                                          color: theme.textMuted,
+                                          display: 'flex',
+                                          alignItems: 'center',
+                                          justifyContent: 'center',
+                                        }}
+                                      >
+                                        <svg
+                                          width="14"
+                                          height="14"
+                                          viewBox="0 0 24 24"
+                                          fill="none"
+                                          stroke="currentColor"
+                                          strokeWidth="2"
+                                        >
+                                          <path d="M9 18l6-6-6-6" />
+                                        </svg>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              ))}
+                          </div>
+                        )}
+
+                        {/* Requisitions of this project */}
+                        {procSection === 'requisitions' && canSeeRequisitions && (
+                          <ProjectRequisitionsList
+                            requisitions={projectRequisitions}
+                            canCreate={false}
+                            onNew={() => {
+                              navigate(`/procurement/requisitions/new?projectId=${id}`)
+                            }}
+                            onOpen={(reqId) => {
+                              navigate(`/procurement/requisitions/${reqId}`)
+                            }}
+                            isPhone={isPhone}
+                            selectedStatuses={reqStatusFilter}
+                            onSelectedStatusesChange={setReqStatusFilter}
+                          />
+                        )}
+
+                        {/* Manufacturing Requests */}
+                        {procSection === 'manufacturing' && (
+                          <div>
+                            <div
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                marginBottom: '16px',
+                              }}
+                            >
+                              <span style={{ fontSize: '13px', color: theme.textMuted }}>{t('proj.detail.request', { count: mrs.length })}</span>
+                            </div>
+                            {mrs.length === 0 && (
+                              <div
+                                style={{
+                                  color: theme.textMuted,
+                                  fontSize: '13px',
+                                  textAlign: 'center',
+                                  padding: '24px 0',
+                                }}
+                              >
+                                {t('proj.detail.noManufacturingRequestsYet')}
+                              </div>
+                            )}
+                            {mrs.length > 0 &&
+                              (isPhone ? (
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                  {mrs.map((mr) => (
+                                    <div
+                                      key={String(mr.id)}
+                                      onClick={() => { navigate(`/manufacturing/requests/${String(mr.id)}`); }}
+                                      style={{
+                                        display: 'flex',
+                                        justifyContent: 'space-between',
+                                        alignItems: 'center',
+                                        background: theme.bgSurface,
+                                        border: `1px solid ${theme.border}`,
+                                        borderRadius: '8px',
+                                        padding: '12px 14px',
+                                        cursor: 'pointer',
+                                      }}
+                                      onMouseEnter={(e) =>
+                                        (e.currentTarget.style.borderColor = theme.accent)
+                                      }
+                                      onMouseLeave={(e) =>
+                                        (e.currentTarget.style.borderColor = theme.border)
+                                      }
+                                    >
+                                      <div>
+                                        <div
+                                          style={{
+                                            fontWeight: 600,
+                                            color: theme.accent,
+                                            fontFamily: 'monospace',
+                                            fontSize: '13px',
+                                          }}
+                                        >
+                                          {String(mr.requestNumber ?? '—')}
+                                        </div>
+                                        <div style={{ fontSize: '11px', color: theme.textMuted }}>{t('proj.detail.qty2', { string: String(mr.productName ?? ''), string2: String(mr.qtyRequested ?? 0) })}</div>
+                                      </div>
+                                      <Badge
+                                        variant={mrStatusVariant[String(mr.status)] ?? 'neutral'}
+                                      >
+                                        {String(mr.status).replace(/_/g, ' ')}
+                                      </Badge>
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <div
+                                  style={{
+                                    background: theme.bgSurface,
+                                    border: `1px solid ${theme.border}`,
+                                    borderRadius: '10px',
+                                    overflow: 'hidden',
+                                  }}
+                                >
+                                  <div
+                                    style={{
+                                      display: 'grid',
+                                      gridTemplateColumns: '160px 1fr 80px 130px 120px 32px',
+                                      padding: '8px 16px',
+                                      borderBottom: `1px solid ${theme.border}`,
+                                      background: theme.bgCanvas,
+                                    }}
+                                  >
+                                    {[t('proj.detail.request2'), t('proj.detail.product'), t('proj.detail.qty'), t('proj.detail.requiredDate'), t('proj.detail.status'), ''].map(
+                                      (h, i) => (
+                                        <div
+                                          key={i}
+                                          style={{
+                                            fontSize: '11px',
+                                            fontWeight: 600,
+                                            color: theme.textMuted,
+                                            textTransform: 'uppercase',
+                                            letterSpacing: '0.05em',
+                                          }}
+                                        >
+                                          {h}
+                                        </div>
+                                      ),
                                     )}
                                   </div>
+                                  {mrs.map((mr, i) => (
+                                    <div
+                                      key={String(mr.id)}
+                                      onClick={() => { navigate(`/manufacturing/requests/${String(mr.id)}`); }}
+                                      style={{
+                                        display: 'grid',
+                                        gridTemplateColumns: '160px 1fr 80px 130px 120px 32px',
+                                        alignItems: 'center',
+                                        padding: '10px 16px',
+                                        borderBottom:
+                                          i < mrs.length - 1 ? `1px solid ${theme.border}` : 'none',
+                                        cursor: 'pointer',
+                                      }}
+                                      onMouseEnter={(e) =>
+                                        (e.currentTarget.style.background = theme.bgCanvas)
+                                      }
+                                      onMouseLeave={(e) =>
+                                        (e.currentTarget.style.background = 'transparent')
+                                      }
+                                    >
+                                      <div
+                                        style={{
+                                          fontFamily: 'monospace',
+                                          fontSize: '13px',
+                                          fontWeight: 600,
+                                          color: theme.accent,
+                                        }}
+                                      >
+                                        {String(mr.requestNumber ?? '—')}
+                                      </div>
+                                      <div style={{ fontSize: '13px', color: theme.textPrimary }}>
+                                        {String(mr.productName ?? '—')}
+                                      </div>
+                                      <div style={{ fontSize: '13px', color: theme.textMuted }}>
+                                        {String(mr.qtyRequested ?? 0)}
+                                      </div>
+                                      <div style={{ fontSize: '13px', color: theme.textMuted }}>
+                                        {mr.requiredDate
+                                          ? String(mr.requiredDate).slice(0, 10)
+                                          : '—'}
+                                      </div>
+                                      <div>
+                                        <Badge
+                                          variant={mrStatusVariant[String(mr.status)] ?? 'neutral'}
+                                        >
+                                          {String(mr.status).replace(/_/g, ' ')}
+                                        </Badge>
+                                      </div>
+                                      <div
+                                        style={{
+                                          color: theme.textMuted,
+                                          display: 'flex',
+                                          alignItems: 'center',
+                                          justifyContent: 'center',
+                                        }}
+                                      >
+                                        <svg
+                                          width="14"
+                                          height="14"
+                                          viewBox="0 0 24 24"
+                                          fill="none"
+                                          stroke="currentColor"
+                                          strokeWidth="2"
+                                        >
+                                          <path d="M9 18l6-6-6-6" />
+                                        </svg>
+                                      </div>
+                                    </div>
+                                  ))}
                                 </div>
+                              ))}
+                          </div>
+                        )}
+
+                        {/* Store Out — read-only summary, managed via Inventory > Store Out */}
+                        {procSection === 'store_out' && (
+                          <div>
+                            <div
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                marginBottom: '16px',
+                              }}
+                            >
+                              <span style={{ fontSize: '13px', color: theme.textMuted }}>{t('proj.detail.storeOutLinkedToThisProject', { count: storeOuts.length })}</span>
+                              <div style={{ display: 'flex', gap: '8px' }}>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => { navigate('/inventory/material-returns'); }}
+                                >
+                                  {t('proj.detail.returnUnusedMaterial')}
+                                </Button>
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={() => { navigate(`/inventory/store-out?projectId=${id}`); }}
+                                >
+                                  {t('proj.detail.manageInStoreOutModule')}
+                                </Button>
                               </div>
-                            )
-                          })}
-                        </div>
+                            </div>
+                            {storeOuts.length === 0 && (
+                              <div
+                                style={{
+                                  color: theme.textMuted,
+                                  fontSize: '13px',
+                                  textAlign: 'center',
+                                  padding: '32px 0',
+                                }}
+                              >
+                                {t('proj.detail.noStoreOutsForThisProject')}{' '}
+                                <button
+                                  onClick={() => { navigate('/inventory/store-out'); }}
+                                  style={{
+                                    background: 'none',
+                                    border: 'none',
+                                    cursor: 'pointer',
+                                    color: theme.accent,
+                                    fontSize: '13px',
+                                    textDecoration: 'underline',
+                                  }}
+                                >
+                                  {t('proj.detail.goToStoreOut')}
+                                </button>{' '}
+                                {t('proj.detail.toCreateOne')}
+                              </div>
+                            )}
+                            {storeOuts.length > 0 && (
+                              <div
+                                style={{
+                                  background: theme.bgSurface,
+                                  border: `1px solid ${theme.border}`,
+                                  borderRadius: '10px',
+                                  overflow: 'hidden',
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    display: 'grid',
+                                    gridTemplateColumns: '160px 1fr 130px 120px 100px',
+                                    padding: '8px 16px',
+                                    background: theme.bgCanvas,
+                                    borderBottom: `1px solid ${theme.border}`,
+                                  }}
+                                >
+                                  {[t('proj.detail.issue2'), t('proj.detail.description'), t('proj.detail.date'), t('proj.detail.totalCost'), t('proj.detail.status')].map(
+                                    (h, i) => (
+                                      <div
+                                        key={i}
+                                        style={{
+                                          fontSize: '11px',
+                                          fontWeight: 600,
+                                          color: theme.textMuted,
+                                          textTransform: 'uppercase',
+                                          letterSpacing: '0.05em',
+                                        }}
+                                      >
+                                        {h}
+                                      </div>
+                                    ),
+                                  )}
+                                </div>
+                                {storeOuts.map((si, i) => {
+                                  const siLines = si.lines as Record<string, unknown>[]
+                                  const totalCost = siLines.reduce(
+                                    (sum, l) => sum + parseFloat(String(l.totalCost ?? '0')),
+                                    0,
+                                  )
+                                  const statusVariant: Record<
+                                    string,
+                                    'neutral' | 'warning' | 'success' | 'danger'
+                                  > = { draft: 'warning', issued: 'success', cancelled: 'danger' }
+                                  return (
+                                    <div
+                                      key={String(si.id)}
+                                      style={{
+                                        display: 'grid',
+                                        gridTemplateColumns: '160px 1fr 130px 120px 100px',
+                                        alignItems: 'center',
+                                        padding: '10px 16px',
+                                        borderBottom:
+                                          i < storeOuts.length - 1
+                                            ? `1px solid ${theme.border}`
+                                            : 'none',
+                                        cursor: 'pointer',
+                                      }}
+                                      onClick={() => { navigate('/inventory/store-out'); }}
+                                      onMouseEnter={(e) =>
+                                        (e.currentTarget.style.background = theme.bgCanvas)
+                                      }
+                                      onMouseLeave={(e) =>
+                                        (e.currentTarget.style.background = 'transparent')
+                                      }
+                                    >
+                                      <div
+                                        style={{
+                                          fontFamily: 'monospace',
+                                          fontSize: '13px',
+                                          fontWeight: 600,
+                                          color: theme.accent,
+                                        }}
+                                      >
+                                        {String(si.issueNumber ?? '—')}
+                                      </div>
+                                      <div style={{ fontSize: '13px', color: theme.textPrimary }}>
+                                        {si.poNumber
+                                          ? `PO: ${String(si.poNumber)}`
+                                          : si.notes
+                                            ? String(si.notes).slice(0, 40)
+                                            : t('proj.detail.manualIssue')}
+                                      </div>
+                                      <div style={{ fontSize: '12px', color: theme.textMuted }}>
+                                        {String(si.issueDate ?? '').slice(0, 10)}
+                                      </div>
+                                      <div
+                                        style={{
+                                          fontSize: '13px',
+                                          fontWeight: 600,
+                                          fontVariantNumeric: 'tabular-nums',
+                                        }}
+                                      >
+                                        {totalCost > 0
+                                          ? totalCost.toLocaleString('en-US', {
+                                              minimumFractionDigits: 2,
+                                            })
+                                          : '—'}
+                                      </div>
+                                      <div>
+                                        <Badge
+                                          variant={statusVariant[String(si.status)] ?? 'neutral'}
+                                        >
+                                          {String(si.status)}
+                                        </Badge>
+                                      </div>
+                                    </div>
+                                  )
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
-                    )}
+                    )
+                  })()}
+
+                {/* ── Bidding tab ── */}
+                {key === 'bidding' && id && (
+                  <BiddingTab
+                    projectId={id}
+                    isEditable={isRfqPhase || canEdit.bidding}
+                    isAdmin={isAdmin}
+                    canApprove={canApprove.bidding}
+                    viewerRole={projectRole}
+                    theme={theme}
+                    teamMembers={liveTeam.map((m) => ({ id: m.employee_id, name: m.employee_name }))}
+                    simpleBidMode={simpleBidMode}
+                    deliverables={bidDeliverableData?.bidDeliverables ?? []}
+                    creatingDeliverable={creatingDeliverable}
+                    onCreateDeliverable={(v) => void createBidDeliverable({ variables: v })}
+                    onUpdateDeliverable={(v) => void updateBidDeliverable({ variables: v })}
+                    onDeleteDeliverable={(id2) => void deleteBidDeliverable({ variables: { id: id2 } })}
+                    onUploadDeliverableFile={(deliverableId, fileId, title) =>
+                      void uploadBidDeliverableFile({ variables: { deliverableId, fileId, title } })
+                    }
+                    onDeleteDeliverableFile={(attachmentId, deliverableId) =>
+                      void deleteBidDeliverableFile({ variables: { attachmentId, deliverableId } })
+                    }
+                    packageFiles={bidPackageFilesData?.bidPackageFiles ?? []}
+                    onUploadPackageFile={(bidType, fileId, title) =>
+                      void uploadBidPackageFile({
+                        variables: { projectId: id, bidType, fileId, title },
+                      })
+                    }
+                    onDeletePackageFile={(attachmentId) =>
+                      void deleteBidPackageFile({ variables: { attachmentId, projectId: id } })
+                    }
+                    costItems={bidCostData?.bidCostItems ?? []}
+                    savingCosts={savingCosts}
+                    onSaveCosts={(items) =>
+                      void upsertBidCostItems({ variables: { projectId: id, items } })
+                    }
+                    quotations={bidQuotationsData?.bidSupplierQuotations ?? []}
+                    onCreateQuotation={(v) => void createBidSupplierQuotation({ variables: v })}
+                    onUpdateQuotation={(v) => void updateBidSupplierQuotation({ variables: v })}
+                    onDeleteQuotation={(id2) =>
+                      void deleteBidSupplierQuotation({ variables: { id: id2 } })
+                    }
+                    summary={bidSummaryData?.bidCommercialSummary ?? null}
+                    savingSummary={savingSummary}
+                    onUpdateSummary={(v) =>
+                      void updateBidCommercialSummary({ variables: { projectId: id, ...v } })
+                    }
+                    submittingBid={submittingBid}
+                    onSubmitBid={() => void submitBidForApproval({ variables: { projectId: id } })}
+                    approvingBid={approvingBid}
+                    onApproveBid={() => void approveBid({ variables: { projectId: id } })}
+                    rejectingBid={rejectingBid}
+                    onRejectBid={(reason) => void rejectBid({ variables: { projectId: id, reason } })}
+                    revisingBid={revisingBid}
+                    onReviseBid={(changeSummary) =>
+                      void reviseBidM({ variables: { projectId: id, changeSummary } })
+                    }
+                  />
+                )}
+
+                {/* ── Client Documents ── */}
+                {key === 'client_documents' && (
+                  <ClientDocumentsTab projectId={id ?? ''} theme={theme} isAdmin={canEdit.clientDocs} />
+                )}
+                {key === 'execution' && id && (
+                  <ExecutionTab
+                    projectId={id}
+                    theme={theme as unknown as Record<string, string>}
+                    isEditable={canEdit.execution}
+                    isAdmin={isAdmin}
+                    rfis={rfiData?.projectRFIs ?? []}
+                    siteInstructions={siData?.projectSiteInstructions ?? []}
+                    itps={itpData?.projectITPs ?? []}
+                    inspectionRequests={irData?.projectInspectionRequests ?? []}
+                    ncrs={ncrData?.projectNCRs ?? []}
+                    hseRecords={hseData?.projectHSERecords ?? []}
+                    dailyReports={(dailyReportData?.projectDailyReports ?? []) as unknown as DailyReportRow[]}
+                    drawings={drawingsData?.projectDrawings ?? []}
+                    rfqLines={rfqLinesData?.rfqLines ?? []}
+                    team={liveTeam}
+                    onCreateRFI={(v) => void createProjectRFI({ variables: ({ projectId: id, ...v }) as CreateProjectRfiMutationVariables })}
+                    onUpdateRFI={(v) => void updateProjectRFI({ variables: v as UpdateProjectRfiMutationVariables })}
+                    onRespondRFI={(v) => void respondToRFI({ variables: v as RespondToRfiMutationVariables })}
+                    onDeleteRFI={(rfId) => void deleteProjectRFI({ variables: { id: rfId } })}
+                    onUploadRFIFile={(v) => void uploadRFIFile({ variables: v as UploadRfiFileMutationVariables })}
+                    onDeleteRFIFile={(v) => void deleteRFIFile({ variables: v as DeleteRfiFileMutationVariables })}
+                    onCreateSI={(v) =>
+                      void createSiteInstruction({ variables: ({ projectId: id, ...v }) as CreateSiteInstructionMutationVariables })
+                    }
+                    onUpdateSI={(v) => void updateSiteInstruction({ variables: v as UpdateSiteInstructionMutationVariables })}
+                    onDeleteSI={(sId) => void deleteSiteInstruction({ variables: { id: sId } })}
+                    onUploadSIFile={(v) => void uploadSIFile({ variables: v as UploadSiFileMutationVariables })}
+                    onDeleteSIFile={(v) => void deleteSIFile({ variables: v as DeleteSiFileMutationVariables })}
+                    onCreateITP={(v) => void createProjectITP({ variables: ({ projectId: id, ...v }) as CreateProjectItpMutationVariables })}
+                    onUpdateITP={(v) => void updateProjectITP({ variables: v as UpdateProjectItpMutationVariables })}
+                    onDeleteITP={(iId) => void deleteProjectITP({ variables: { id: iId } })}
+                    onUpsertITPItems={(v) => void upsertITPItems({ variables: v as UpsertItpItemsMutationVariables })}
+                    onRecordITPResult={(v) => void recordITPItemResult({ variables: v as RecordItpItemResultMutationVariables })}
+                    onCreateIR={(v) =>
+                      void createInspectionRequest({ variables: ({ projectId: id, ...v }) as CreateInspectionRequestMutationVariables })
+                    }
+                    onUpdateIR={(v) => void updateInspectionRequest({ variables: v as UpdateInspectionRequestMutationVariables })}
+                    onDeleteIR={(iId) => void deleteInspectionRequest({ variables: { id: iId } })}
+                    onUploadIRFile={(v) => void uploadIRFile({ variables: v as UploadIrFileMutationVariables })}
+                    onDeleteIRFile={(v) => void deleteIRFile({ variables: v as DeleteIrFileMutationVariables })}
+                    onCreateNCR={(v) => void createProjectNCR({ variables: ({ projectId: id, ...v }) as CreateProjectNcrMutationVariables })}
+                    onUpdateNCR={(v) => void updateProjectNCR({ variables: v as UpdateProjectNcrMutationVariables })}
+                    onDeleteNCR={(nId) => void deleteProjectNCR({ variables: { id: nId } })}
+                    onUploadNCRFile={(v) => void uploadNCRFile({ variables: v as UploadNcrFileMutationVariables })}
+                    onDeleteNCRFile={(v) => void deleteNCRFile({ variables: v as DeleteNcrFileMutationVariables })}
+                    onCreateHSE={(v) => void createHSERecord({ variables: ({ projectId: id, ...v }) as CreateHseRecordMutationVariables })}
+                    onUpdateHSE={(v) => void updateHSERecord({ variables: v as UpdateHseRecordMutationVariables })}
+                    onDeleteHSE={(hId) => void deleteHSERecord({ variables: { id: hId } })}
+                    onUploadHSEFile={(v) => void uploadHSEFile({ variables: v as UploadHseFileMutationVariables })}
+                    onDeleteHSEFile={(v) => void deleteHSEFile({ variables: v as DeleteHseFileMutationVariables })}
+                    onCreateDailyReport={(v) => void createDailyReport({ variables: v as CreateDailyReportMutationVariables })}
+                    onUpdateDailyReport={(v) => void updateDailyReport({ variables: v as UpdateDailyReportMutationVariables })}
+                    onDeleteDailyReport={(rId) => void deleteDailyReport({ variables: { id: rId } })}
+                    onUploadDailyReportFile={(v) => void uploadDailyReportFile({ variables: v as UploadDailyReportFileMutationVariables })}
+                    onDeleteDailyReportFile={(v) => void deleteDailyReportFile({ variables: v as DeleteDailyReportFileMutationVariables })}
+                    projectPOs={(projectPOsData?.purchaseOrders ?? [])
+                      .filter((po): po is NonNullable<typeof po> => po != null)
+                      .map((po) => ({ id: po.id, poNumber: po.po_number }))}
+                    onAddMachinery={(v) => void addDailyReportMachinery({ variables: v as AddDailyReportMachineryMutationVariables })}
+                    onAttachMachineryPhoto={(v) => void attachDailyReportMachineryPhoto({ variables: v as AttachDailyReportMachineryPhotoMutationVariables })}
+                    onDeleteMachinery={(mId) => void deleteDailyReportMachinery({ variables: { id: mId } })}
+                    ifcDocs={ifcDocsData?.engineeringDocuments ?? []}
+                  />
+                )}
+                {key === 'variation_orders' && id && (
+                  <VariationOrdersTab
+                    projectId={id}
+                    th={theme as unknown as Record<string, string>}
+                    isAdmin={canEdit.variation}
+                    variationOrders={voData?.projectVariationOrders ?? []}
+                    contracts={contractsData?.projectContracts ?? []}
+                    onCreateVO={(v) => void createVariationOrder({ variables: v as CreateVariationOrderMutationVariables })}
+                    onUpdateVO={(v) => void updateVariationOrder({ variables: v as UpdateVariationOrderMutationVariables })}
+                    onDeleteVO={(voId) => void deleteVariationOrder({ variables: { id: voId } })}
+                    onSubmitVO={(voId) => void submitVariationOrder({ variables: { id: voId } })}
+                    onApproveVO={(voId, approvedValue, contractId) =>
+                      void approveVariationOrder({ variables: { id: voId, approvedValue, contractId } })
+                    }
+                    onRejectVO={(voId, reason) =>
+                      void rejectVariationOrder({ variables: { id: voId, reason } })
+                    }
+                    onSetVOStatus={(voId, status) =>
+                      void setVOStatus({ variables: { id: voId, status } })
+                    }
+                    onCreateCostItem={(v) => void createVOCostItem({ variables: v as CreateVoCostItemMutationVariables })}
+                    onUpdateCostItem={(v) => void updateVOCostItem({ variables: v as UpdateVoCostItemMutationVariables })}
+                    onDeleteCostItem={(itemId) => void deleteVOCostItem({ variables: { id: itemId } })}
+                    onCreateCorrespondence={(v) => void createVOCorrespondence({ variables: v as CreateVoCorrespondenceMutationVariables })}
+                    onDeleteCorrespondence={(corrId) =>
+                      void deleteVOCorrespondence({ variables: { id: corrId } })
+                    }
+                    onAddDrawing={(v) => void addVODrawing({ variables: v as AddVoDrawingMutationVariables })}
+                    onRemoveDrawing={(drawId) => void removeVODrawing({ variables: { id: drawId } })}
+                  />
+                )}
+                {key === 'meetings' && (
+                  <MeetingsTab
+                    projectId={id ?? ''}
+                    th={theme as unknown as Record<string, string>}
+                    isAdmin={canEdit.meetings}
+                    meetings={(momData?.projectMeetings ?? []) as MeetingType[]}
+                    onCreateMeeting={(v) => void createMeeting({ variables: v as CreateMeetingMutationVariables })}
+                    onUpdateMeeting={(v) => void updateMeeting({ variables: v as UpdateMeetingMutationVariables })}
+                    onDeleteMeeting={(mid) => void deleteMeeting({ variables: { id: mid } })}
+                    onIssueMeeting={(mid) => void issueMeeting({ variables: { id: mid } })}
+                    onCloseMeeting={(mid) => void closeMeeting({ variables: { id: mid } })}
+                    onCreateAction={(v) => void createMeetingAction({ variables: v as CreateMeetingActionMutationVariables })}
+                    onUpdateAction={(v) => void updateMeetingAction({ variables: v as UpdateMeetingActionMutationVariables })}
+                    onDeleteAction={(aid) => void deleteMeetingAction({ variables: { id: aid } })}
+                  />
+                )}
+
+                {key === 'attachments' && id && (
+                  <AttachmentsTab
+                    projectId={id}
+                    theme={theme}
+                    isAdmin={canEdit.attachments}
+                    viewerRole={projectRole}
+                    visibleTabs={TABS.map((tx) => tx.key)}
+                    onOpenTab={goToTab}
+                  />
+                )}
+
+                {key === 'history' &&
+                  (() => {
+                    const EVENT_LABEL: Record<string, string> = {
+                      status_change: t('proj.detail.status'),
+                      field_update: t('proj.detail.edit'),
+                      stage_create: t('proj.detail.stage2'),
+                      stage_update: t('proj.detail.stage2'),
+                      team_add: t('proj.detail.team'),
+                      team_remove: t('proj.detail.team'),
+                      rfq_phase_status: t('proj.detail.phase'),
+                      rfq_phase_notes: t('proj.detail.notes2'),
+                      rfq_phase_file: t('proj.detail.file3'),
+                      rfq_phase_file_delete: t('proj.detail.file3'),
+                    }
+                    const EVENT_COLOR: Record<string, string> = {
+                      status_change: theme.accent,
+                      field_update: '#8b5cf6',
+                      stage_create: '#0ea5e9',
+                      stage_update: '#0ea5e9',
+                      team_add: '#10b981',
+                      team_remove: '#ef4444',
+                      rfq_phase_status: '#f59e0b',
+                      rfq_phase_notes: '#8b5cf6',
+                      rfq_phase_file: '#10b981',
+                      rfq_phase_file_delete: '#ef4444',
+                    }
+                    const log =
+                      activityLog.length > 0
+                        ? activityLog
+                        : statusHistory.map((h) => ({
+                            eventType: 'status_change',
+                            actorName: h.changed_by_name ?? 'System',
+                            summary: h.from_status
+                              ? t('proj.detail.statusChangedFromTo', { from: statusWord(h.from_status), to: statusWord(h.to_status) }) +
+                                (h.reason ? t('proj.detail.reasonSuffix', { reason: String(h.reason) }) : '')
+                              : t('proj.detail.projectCreatedWithStatus', { status: statusWord(h.to_status) }),
+                            createdAt: h.created_at,
+                          }))
+                    return (
+                      <div style={{ maxWidth: '700px' }}>
+                        {log.length === 0 && (
+                          <div
+                            style={{
+                              display: 'flex',
+                              flexDirection: 'column',
+                              alignItems: 'center',
+                              padding: '56px 0',
+                              gap: 12,
+                            }}
+                          >
+                            <div
+                              style={{
+                                width: 52,
+                                height: 52,
+                                borderRadius: 12,
+                                background: theme.bgSurface,
+                                border: `1px solid ${theme.border}`,
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                              }}
+                            >
+                              <svg
+                                width="22"
+                                height="22"
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke={theme.textMuted}
+                                strokeWidth="1.5"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              >
+                                <circle cx="12" cy="12" r="10" />
+                                <polyline points="12 6 12 12 16 14" />
+                              </svg>
+                            </div>
+                            <div
+                              style={{ fontSize: '14px', fontWeight: 600, color: theme.textPrimary }}
+                            >
+                              {t('proj.detail.noActivityYet')}
+                            </div>
+                            <div style={{ fontSize: '13px', color: theme.textMuted }}>
+                              {t('proj.detail.projectEventsWillAppearHereAs')}
+                            </div>
+                          </div>
+                        )}
+                        {log.length > 0 && (
+                          <div style={{ position: 'relative', paddingInlineStart: '24px' }}>
+                            <div
+                              style={{
+                                position: 'absolute',
+                                insetInlineStart: '9px',
+                                top: '12px',
+                                bottom: '12px',
+                                width: '2px',
+                                background: theme.border,
+                                borderRadius: '1px',
+                              }}
+                            />
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0' }}>
+                              {log.map((entry, i) => {
+                                const e = entry as Record<string, unknown>
+                                const et = String(e.eventType ?? 'status_change')
+                                const dotColor = EVENT_COLOR[et] ?? theme.accent
+                                const evLabel = EVENT_LABEL[et] ?? t('proj.detail.event')
+                                const ts = e.createdAt
+                                return (
+                                  <div
+                                    key={i}
+                                    style={{
+                                      position: 'relative',
+                                      paddingBottom: i < log.length - 1 ? '12px' : '0',
+                                    }}
+                                  >
+                                    <div
+                                      style={{
+                                        position: 'absolute',
+                                        insetInlineStart: '-20px',
+                                        top: '14px',
+                                        width: '10px',
+                                        height: '10px',
+                                        borderRadius: '50%',
+                                        background: dotColor,
+                                        border: `2px solid ${theme.bgCanvas}`,
+                                        zIndex: 1,
+                                      }}
+                                    />
+                                    <div
+                                      style={{
+                                        background: theme.bgSurface,
+                                        border: `1px solid ${theme.border}`,
+                                        borderRadius: '8px',
+                                        padding: '10px 14px',
+                                      }}
+                                    >
+                                      <div
+                                        style={{
+                                          display: 'flex',
+                                          justifyContent: 'space-between',
+                                          alignItems: 'flex-start',
+                                          gap: '12px',
+                                        }}
+                                      >
+                                        <div
+                                          style={{
+                                            display: 'flex',
+                                            alignItems: 'flex-start',
+                                            gap: '8px',
+                                            minWidth: 0,
+                                          }}
+                                        >
+                                          <span
+                                            style={{
+                                              flexShrink: 0,
+                                              marginTop: '1px',
+                                              padding: '2px 7px',
+                                              borderRadius: '4px',
+                                              fontSize: '10px',
+                                              fontWeight: 700,
+                                              textTransform: 'uppercase',
+                                              letterSpacing: '0.05em',
+                                              background: dotColor + '18',
+                                              color: dotColor,
+                                            }}
+                                          >
+                                            {evLabel}
+                                          </span>
+                                          <div>
+                                            <div
+                                              style={{
+                                                fontSize: '13px',
+                                                color: theme.textPrimary,
+                                                fontWeight: 500,
+                                              }}
+                                            >
+                                              {String(e.summary ?? '')}
+                                            </div>
+                                            {!!e.actorName &&
+                                              String(e.actorName) !== 'System' && (
+                                                <div
+                                                  style={{
+                                                    fontSize: '11px',
+                                                    color: theme.textMuted,
+                                                    marginTop: '2px',
+                                                  }}
+                                                >
+                                                  by {String(e.actorName)}
+                                                </div>
+                                              )}
+                                          </div>
+                                        </div>
+                                        {!!ts && (
+                                          <div
+                                            style={{
+                                              fontSize: '11px',
+                                              color: theme.textMuted,
+                                              whiteSpace: 'nowrap',
+                                              flexShrink: 0,
+                                              paddingTop: '3px',
+                                            }}
+                                          >
+                                            {new Date(String(ts)).toLocaleString()}
+                                          </div>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })()}
+              </>
+            )
+            const modalTabInfo = modalTab ? TABS.find((tx) => tx.key === modalTab) : undefined
+            return (
+              <>
+                {modalTabInfo && modalTab === tab ? (
+                  <div
+                    role="status"
+                    data-testid="tab-in-window-note"
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '12px',
+                      minHeight: '240px',
+                      color: theme.textSecondary,
+                      textAlign: 'center',
+                      border: `1px dashed ${theme.border}`,
+                      borderRadius: '12px',
+                    }}
+                  >
+                    <span>{t('proj.detail.tabInWindow', { name: modalTabInfo.label })}</span>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setModalTab(null)
+                      }}
+                    >
+                      {t('proj.detail.tabInWindowClose')}
+                    </Button>
                   </div>
-                )
-              })()}
-          </>
-        )}
+                ) : (
+                  renderTab(tab)
+                )}
+                <ProjectTabModal
+                  open={modalTabInfo !== undefined}
+                  title={modalTabInfo?.label ?? ''}
+                  onClose={() => {
+                    setModalTab(null)
+                  }}
+                >
+                  {modalTabInfo ? renderTab(modalTabInfo.key) : null}
+                </ProjectTabModal>
+              </>
+            )
+          })()}
       </div>
 
       <StageEditDrawer
@@ -8260,6 +8366,9 @@ export function BiddingTab({
   const { t } = useTranslation()
   const addToast = useToastStore((s) => s.addToast)
   const [bidSub, setBidSub] = React.useState<BidPackageKind>('technical')
+  const { isPhone } = useBreakpoint()
+  // The bid file a person asked to delete; nothing is removed until they confirm (it used to go at once).
+  const [pkgDelete, setPkgDelete] = React.useState<BidPackageFile | null>(null)
   // Technical members read their own bid work but not commercial pricing/margins (Commercial Bid and
   // Cost Analysis; the server also refuses Cost Analysis to them).
   const canSeeCommercialBid = isAdmin || viewerRole !== 'technical'
@@ -8434,40 +8543,171 @@ export function BiddingTab({
     )
   }
 
-  // Heading and "none yet" wording of each file area (the same upload zone serves all four).
-  const packageHeading: Record<BidPackageKind, string> = {
-    technical: t('proj.detail.technicalBidPackage'),
-    commercial: t('proj.detail.commercialBidPackage'),
-    cost_analysis: t('proj.detail.costAnalysisPackage'),
-    clarifications: t('proj.detail.clarificationsPackage'),
+  const bidAreaName = (k: BidPackageKind): string =>
+    k === 'technical'
+      ? t('proj.detail.technicalBid')
+      : k === 'commercial'
+        ? t('proj.detail.commercialBid')
+        : k === 'cost_analysis'
+          ? t('proj.detail.costAnalysis')
+          : t('proj.detail.clarificationsBid')
+
+  const openPkgPicker = (bidType: BidPackageKind) => {
+    pkgFileRef.current?.setAttribute('data-pkg-bidtype', bidType)
+    pkgFileRef.current?.click()
   }
 
+  // One file area (all four use it): what belongs here, the drop zone, then the files. A file row has Download on it and Delete in its menu.
   function renderPackageUploadZone(bidType: BidPackageKind) {
     const files = packageFiles.filter((f) => f.bidType === bidType)
-    const label = packageHeading[bidType]
+    const columns = isPhone
+      ? '38px minmax(0, 1fr) auto'
+      : '22px 38px minmax(0, 1fr) 84px 110px auto'
     return (
-      <div
-        style={{
-          border: `1px solid ${theme.border}`,
-          borderRadius: 10,
-          padding: '12px 14px',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 8,
-          background: theme.bgSurface,
-        }}
-      >
+      <div>
         <div
           style={{
-            fontSize: '12px',
-            fontWeight: 700,
-            color: theme.textMuted,
-            textTransform: 'uppercase',
-            letterSpacing: '0.04em',
+            display: 'flex',
+            gap: 8,
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            fontSize: '12.5px',
+            color: theme.textSecondary,
+            marginBottom: 10,
           }}
-        >{t('proj.detail.zip', { label })}</div>
-        {files.length > 0 ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        >
+          <span>{t(`proj.detail.bidAreaHint.${bidType}`)}</span>
+          {BID_PACKAGE_KINDS_HIDDEN_FROM_TECHNICAL.includes(bidType) && (
+            <span
+              data-testid="bid-hidden-tag"
+              style={{
+                background: `${theme.warning}20`,
+                color: theme.warning,
+                borderRadius: 10,
+                padding: '2px 9px',
+                fontSize: '11.5px',
+                fontWeight: 600,
+              }}
+            >
+              {t('proj.detail.bidHiddenFromTechnical')}
+            </span>
+          )}
+        </div>
+        {isEditable && (
+          <div
+            role="button"
+            tabIndex={0}
+            data-testid="bid-drop-zone"
+            onClick={() => {
+              openPkgPicker(bidType)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                openPkgPicker(bidType)
+              }
+            }}
+            onDragOver={(e) => {
+              e.preventDefault()
+            }}
+            onDrop={(e) => {
+              e.preventDefault()
+              const file = e.dataTransfer.files[0]
+              if (file) void handlePkgFileUpload(bidType, file)
+            }}
+            style={{
+              border: `2px dashed ${theme.borderStrong}`,
+              borderRadius: 12,
+              padding: '14px',
+              textAlign: 'center',
+              cursor: 'pointer',
+              fontSize: '13px',
+              color: theme.textSecondary,
+              background: theme.bgSurface,
+              marginBottom: 12,
+            }}
+          >
+            {uploadingPkgType === bidType ? (
+              <div>
+                {t('proj.detail.bidUploading')}
+                <div
+                  style={{
+                    height: 6,
+                    borderRadius: 3,
+                    background: theme.border,
+                    overflow: 'hidden',
+                    maxWidth: 320,
+                    margin: '6px auto 0',
+                  }}
+                >
+                  <div
+                    style={{
+                      height: '100%',
+                      background: theme.accentSolid,
+                      width: `${pkgUploadProgress}%`,
+                      transition: 'width 0.3s',
+                    }}
+                  />
+                </div>
+              </div>
+            ) : (
+              <Trans
+                i18nKey="proj.detail.bidDropAny"
+                values={{ t: t('proj.detail.browse') }}
+                components={[<span style={{ color: theme.accentSolid, fontWeight: 600 }} />]}
+              />
+            )}
+          </div>
+        )}
+        {files.length === 0 ? (
+          <div
+            style={{
+              background: theme.bgSurface,
+              border: `1px solid ${theme.border}`,
+              borderRadius: 12,
+              padding: '28px 16px',
+              textAlign: 'center',
+              fontSize: '13px',
+              color: theme.textSecondary,
+            }}
+          >
+            {t('proj.detail.noBidPackageUploadedYet', {
+              bidType: t(`proj.detail.bidFileArea.${bidType}`),
+            })}
+          </div>
+        ) : (
+          <div
+            style={{
+              background: theme.bgSurface,
+              border: `1px solid ${theme.border}`,
+              borderRadius: 12,
+              overflow: 'hidden',
+            }}
+          >
+            {!isPhone && (
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: columns,
+                  gap: 10,
+                  alignItems: 'center',
+                  padding: '8px 14px',
+                  background: theme.bgCanvas,
+                  fontSize: '10.5px',
+                  fontWeight: 600,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.05em',
+                  color: theme.textSecondary,
+                }}
+              >
+                <span />
+                <span />
+                <span>{t('proj.detail.bidColFile')}</span>
+                <span style={{ textAlign: 'end' }}>{t('proj.detail.bidColSize')}</span>
+                <span style={{ textAlign: 'end' }}>{t('proj.detail.bidColAdded')}</span>
+                <span />
+              </div>
+            )}
             {files.map((f) => {
               const isArchive =
                 f.mimeType.includes('zip') ||
@@ -8475,41 +8715,65 @@ export function BiddingTab({
                 f.mimeType.includes('7z')
               const isExpanded = expandedPkgFileId === f.id
               const zipState = pkgZipCache[f.id]
+              const added = new Date(f.createdAt).toLocaleDateString('en-GB', {
+                day: '2-digit',
+                month: 'short',
+                year: 'numeric',
+              })
               return (
-                <div key={f.id}>
+                <div key={f.id} data-testid={`bid-file-${f.id}`}>
                   <div
                     style={{
-                      display: 'flex',
-                      alignItems: 'center',
+                      display: 'grid',
+                      gridTemplateColumns: columns,
                       gap: 10,
-                      padding: '10px 12px',
-                      borderRadius: isExpanded ? '8px 8px 0 0' : 8,
-                      border: `1px solid ${theme.border}`,
-                      borderBottom: isExpanded ? 'none' : `1px solid ${theme.border}`,
-                      background: theme.bgCanvas,
+                      alignItems: 'center',
+                      padding: '10px 14px',
+                      borderTop: `1px solid ${theme.border}`,
                     }}
                   >
-                    {isArchive && (
-                      <button
-                        onClick={() => void toggleZipExpand(f)}
-                        title={t('proj.detail.viewContents')}
-                        style={{
-                          background: 'none',
-                          border: 'none',
-                          cursor: 'pointer',
-                          color: theme.textMuted,
-                          fontSize: '10px',
-                          padding: '2px',
-                          flexShrink: 0,
-                        }}
-                      >
-                        {isExpanded ? '▼' : '▶'}
-                      </button>
+                    {!isPhone && (
+                      <span>
+                        {isArchive && (
+                          <button
+                            type="button"
+                            aria-expanded={isExpanded}
+                            aria-label={`${t('proj.detail.viewContents')}: ${f.title ?? f.filename}`}
+                            onClick={() => void toggleZipExpand(f)}
+                            style={{
+                              background: 'none',
+                              border: 'none',
+                              cursor: 'pointer',
+                              color: theme.textSecondary,
+                              width: 22,
+                              height: 22,
+                              fontSize: '11px',
+                            }}
+                          >
+                            {isExpanded ? '▾' : '▸'}
+                          </button>
+                        )}
+                      </span>
                     )}
-                    <FileTypeIcon mime={f.mimeType} />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div
+                    <span
+                      style={{
+                        width: 34,
+                        height: 34,
+                        borderRadius: 9,
+                        background: theme.bgCanvas,
+                        display: 'grid',
+                        placeItems: 'center',
+                      }}
+                    >
+                      <FileTypeIcon mime={f.mimeType} />
+                    </span>
+                    <span
+                      style={{ minWidth: 0, cursor: isArchive ? 'pointer' : 'default' }}
+                      onClick={isArchive ? () => void toggleZipExpand(f) : undefined}
+                    >
+                      <span
                         style={{
+                          display: 'block',
                           fontSize: '13px',
                           fontWeight: 600,
                           color: theme.textPrimary,
@@ -8519,77 +8783,99 @@ export function BiddingTab({
                         }}
                       >
                         {f.title ?? f.filename}
-                      </div>
-                      <div style={{ fontSize: '11px', color: theme.textMuted }}>
-                        {f.sizeBytes != null ? `${formatBytes(f.sizeBytes)} · ` : ''}
-                        {new Date(f.createdAt).toLocaleDateString('en-GB', {
-                          day: '2-digit',
-                          month: 'short',
-                          year: 'numeric',
-                        })}
-                      </div>
-                    </div>
-                    {f.downloadUrl && (
-                      <a
-                        href={f.downloadUrl}
-                        download={f.filename}
+                      </span>
+                      <span
+                        style={{ display: 'block', fontSize: '12px', color: theme.textSecondary }}
+                      >
+                        {f.filename}
+                        {isPhone &&
+                          ` · ${f.sizeBytes != null ? formatBytes(f.sizeBytes) + ' · ' : ''}${added}`}
+                      </span>
+                    </span>
+                    {!isPhone && (
+                      <span
                         style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 4,
-                          padding: '5px 10px',
-                          borderRadius: 6,
-                          border: `1px solid ${theme.border}`,
-                          background: theme.bgSurface,
+                          textAlign: 'end',
+                          fontSize: '12.5px',
                           color: theme.textSecondary,
-                          fontSize: '11px',
-                          fontWeight: 600,
-                          textDecoration: 'none',
-                          flexShrink: 0,
-                          whiteSpace: 'nowrap',
+                          fontVariantNumeric: 'tabular-nums',
                         }}
                       >
-                        {t('proj.detail.download')}
-                      </a>
+                        {f.sizeBytes != null ? formatBytes(f.sizeBytes) : '—'}
+                      </span>
                     )}
-                    {isEditable && (
-                      <button
-                        onClick={() => { onDeletePackageFile(f.id); }}
-                        title={t('proj.detail.delete')}
-                        style={{
-                          background: 'none',
-                          border: 'none',
-                          cursor: 'pointer',
-                          color: '#ef4444',
-                          fontSize: '16px',
-                          lineHeight: 1,
-                          padding: '2px 4px',
-                          flexShrink: 0,
-                        }}
+                    {!isPhone && (
+                      <span
+                        style={{ textAlign: 'end', fontSize: '12.5px', color: theme.textSecondary }}
                       >
-                        ×
-                      </button>
+                        {added}
+                      </span>
                     )}
+                    <span
+                      style={{
+                        display: 'flex',
+                        gap: 6,
+                        alignItems: 'center',
+                        justifyContent: 'flex-end',
+                      }}
+                    >
+                      {f.downloadUrl && (
+                        <a
+                          href={f.downloadUrl}
+                          download={f.filename}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            minHeight: 30,
+                            padding: '4px 12px',
+                            borderRadius: 8,
+                            border: `1px solid ${theme.borderStrong}`,
+                            background: theme.bgSurface,
+                            color: theme.textPrimary,
+                            fontSize: '12px',
+                            fontWeight: 600,
+                            textDecoration: 'none',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {t('proj.detail.download')}
+                        </a>
+                      )}
+                      {isEditable && (
+                        <RowMenu
+                          ariaLabel={t('proj.detail.bidFileActions', {
+                            name: f.title ?? f.filename,
+                          })}
+                          items={[
+                            {
+                              label: t('proj.detail.delete'),
+                              tone: 'danger',
+                              onClick: () => {
+                                setPkgDelete(f)
+                              },
+                            },
+                          ]}
+                        />
+                      )}
+                    </span>
                   </div>
                   {isExpanded && (
                     <div
                       style={{
-                        border: `1px solid ${theme.border}`,
-                        borderTop: 'none',
-                        borderRadius: '0 0 8px 8px',
-                        padding: '10px 12px 10px 16px',
-                        background: theme.bgSurface,
+                        background: theme.bgCanvas,
+                        borderTop: `1px solid ${theme.border}`,
+                        padding: isPhone ? '8px 14px 10px' : '8px 14px 10px 76px',
                         maxHeight: '260px',
                         overflowY: 'auto',
                       }}
                     >
                       {zipState === 'loading' && (
-                        <div style={{ fontSize: '12px', color: theme.textMuted }}>
+                        <div style={{ fontSize: '12px', color: theme.textSecondary }}>
                           {t('proj.detail.readingArchive')}
                         </div>
                       )}
                       {zipState === 'error' && (
-                        <div style={{ fontSize: '12px', color: '#ef4444' }}>
+                        <div style={{ fontSize: '12px', color: theme.danger }}>
                           {t('proj.detail.couldnTReadThisArchiveS')}
                         </div>
                       )}
@@ -8599,7 +8885,7 @@ export function BiddingTab({
                         (zipState.length > 0 ? (
                           zipState.map((node) => renderZipNode(f.id, node, 0))
                         ) : (
-                          <div style={{ fontSize: '12px', color: theme.textMuted }}>
+                          <div style={{ fontSize: '12px', color: theme.textSecondary }}>
                             {t('proj.detail.archiveAppearsToBeEmpty')}
                           </div>
                         ))}
@@ -8609,63 +8895,16 @@ export function BiddingTab({
               )
             })}
           </div>
-        ) : (
-          <div style={{ fontSize: '12px', color: theme.textMuted }}>
-            {t('proj.detail.noBidPackageUploadedYet', {
-              bidType: t(`proj.detail.bidFileArea.${bidType}`),
-            })}
-          </div>
-        )}
-        {isEditable && (
-          <div
-            onClick={() => {
-              pkgFileRef.current?.setAttribute('data-pkg-bidtype', bidType)
-              pkgFileRef.current?.click()
-            }}
-            onDragOver={(e) => { e.preventDefault(); }}
-            onDrop={(e) => {
-              e.preventDefault()
-              const file = e.dataTransfer.files[0]
-              if (file) void handlePkgFileUpload(bidType, file)
-            }}
-            style={{
-              border: `2px dashed ${theme.border}`,
-              borderRadius: 8,
-              padding: '10px',
-              textAlign: 'center',
-              cursor: 'pointer',
-              fontSize: '12px',
-              color: theme.textMuted,
-            }}
-          >
-            {uploadingPkgType === bidType ? (
-              <div
-                style={{
-                  width: '100%',
-                  height: 4,
-                  background: theme.border,
-                  borderRadius: 999,
-                  overflow: 'hidden',
-                  margin: '4px 0',
-                }}
-              >
-                <div
-                  style={{
-                    height: '100%',
-                    background: theme.accent,
-                    width: `${pkgUploadProgress}%`,
-                    transition: 'width 0.3s',
-                  }}
-                />
-              </div>
-            ) : (
-              <><Trans i18nKey="proj.detail.dropZipHereOr" values={{ t: t('proj.detail.browse') }} components={[<span style={{ color: theme.accent }} />]} /></>
-            )}
-          </div>
         )}
       </div>
     )
   }
+
+  // The figures at the top count the areas this viewer may open, and the Upload button belongs to the open area when that area is a
+  // file area (in the full bid mode only Cost Analysis and Clarifications are).
+  const visibleKinds = visibleBidPackageKinds(canSeeCommercialBid)
+  const bidSummary = summariseBidFiles(packageFiles, visibleKinds)
+  const openAreaIsFiles = simpleBidMode || bidSub === 'cost_analysis' || bidSub === 'clarifications'
 
   const approvedCount = deliverables.filter((d) => d.status === 'approved').length
   const totalCount = deliverables.filter((d) => d.status !== 'na').length
@@ -8854,42 +9093,33 @@ export function BiddingTab({
 
   return (
     <div>
-      {/* Sub-nav */}
-      <div
-        style={{
-          display: 'flex',
-          gap: 0,
-          marginBottom: 20,
-          borderBottom: `1px solid ${theme.border}`,
-        }}
-      >
-        {visibleBidPackageKinds(canSeeCommercialBid).map((s) => (
-          <button
-            key={s}
-            onClick={() => {
-              setBidSub(s)
-            }}
-            style={{
-              padding: '8px 24px',
-              border: 'none',
-              background: 'none',
-              cursor: 'pointer',
-              fontSize: '13px',
-              fontWeight: 600,
-              color: bidSub === s ? theme.accent : theme.textMuted,
-              borderBottom: bidSub === s ? `2px solid ${theme.accent}` : '2px solid transparent',
-              marginBottom: '-1px',
-            }}
-          >
-            {s === 'technical'
-              ? t('proj.detail.technicalBid')
-              : s === 'commercial'
-                ? t('proj.detail.commercialBid')
-                : s === 'cost_analysis'
-                  ? t('proj.detail.costAnalysis')
-                  : t('proj.detail.clarificationsBid')}
-          </button>
-        ))}
+      <BiddingHeader
+        summary={bidSummary}
+        emptyNames={bidSummary.emptyKinds.map((k) => bidAreaName(k as BidPackageKind))}
+        action={
+          isEditable && openAreaIsFiles
+            ? {
+                label: t('proj.detail.bidUploadTo', { area: bidAreaName(bidSub) }),
+                onClick: () => {
+                  openPkgPicker(bidSub)
+                },
+              }
+            : null
+        }
+        isPhone={isPhone}
+      />
+      <div style={{ marginTop: 16 }}>
+        <ProjectSectionTabs<BidPackageKind>
+          items={visibleKinds.map((k) => ({
+            key: k,
+            label: bidAreaName(k),
+            count: packageFiles.filter((f) => f.bidType === k).length,
+          }))}
+          primaryKeys={visibleKinds}
+          active={bidSub}
+          onChange={setBidSub}
+          ariaLabel={t('proj.detail.bidAreasLabel')}
+        />
       </div>
 
       {/* Shared hidden input for bid package uploads — used by every file area (Technical, Commercial, Cost Analysis, Clarifications) */}
@@ -10798,6 +11028,43 @@ export function BiddingTab({
           {renderPackageUploadZone('clarifications')}
         </div>
       )}
+
+      {/* Bid file delete: nothing is removed until it is confirmed */}
+      <Modal
+        open={pkgDelete !== null}
+        onClose={() => {
+          setPkgDelete(null)
+        }}
+        title={t('proj.detail.bidDeleteTitle')}
+        size="sm"
+        footer={
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+            <ActionButton
+              variant="outline"
+              onClick={() => {
+                setPkgDelete(null)
+              }}
+            >
+              {t('proj.detail.cancel')}
+            </ActionButton>
+            <ActionButton
+              variant="danger"
+              onClick={() => {
+                if (pkgDelete) onDeletePackageFile(pkgDelete.id)
+                setPkgDelete(null)
+              }}
+            >
+              {t('proj.detail.delete')}
+            </ActionButton>
+          </div>
+        }
+      >
+        <div style={{ fontSize: '13px', color: theme.textSecondary }}>
+          {t('proj.detail.bidDeleteBody', {
+            name: pkgDelete ? (pkgDelete.title ?? pkgDelete.filename) : '',
+          })}
+        </div>
+      </Modal>
 
       {/* Bid package ZIP entry preview */}
       <Modal
@@ -21067,6 +21334,8 @@ interface ContractMgmtProps {
   invoices: InvoiceSummary[]
   theme: ReturnType<typeof useTheme>['theme']
   isAdmin: boolean
+  /** Whether the caller may open an invoice (the invoice page needs projects.invoices.view): rows are links only then. */
+  canOpenInvoices?: boolean
   onReachMilestone: (contractId: string, milestoneId: string) => void
   onCreateMilestone: (contractId: string, input: Record<string, unknown>) => void
   onUpdateMilestone: (id: string, input: Record<string, unknown>) => void
@@ -21142,10 +21411,23 @@ function invoiceStatusBadge(status: string) {
   )
 }
 
+// The order the invoice status chips come in (the invoice's life); a status this list does not know is put last, never dropped.
+const INVOICE_STATUS_ORDER = [
+  'draft',
+  'review',
+  'approved',
+  'issued',
+  'sent',
+  'partial',
+  'paid',
+  'overdue',
+  'void',
+  'cancelled',
+]
 const CURRENCIES = ['USD', 'SAR', 'AED', 'EUR', 'GBP', 'QAR', 'KWD', 'BHD', 'OMR', 'EGP']
 
-function ContractManagementTab({
-  projectId: _projectId,
+export function ContractManagementTab({
+  projectId,
   projectName,
   projectClientName,
   projectCurrency,
@@ -21153,6 +21435,7 @@ function ContractManagementTab({
   invoices,
   theme,
   isAdmin,
+  canOpenInvoices = false,
   onReachMilestone,
   onCreateMilestone,
   onUpdateMilestone,
@@ -21163,6 +21446,12 @@ function ContractManagementTab({
 }: ContractMgmtProps) {
   const { t } = useTranslation()
   const th = theme as unknown as Record<string, string>
+  const { isPhone } = useBreakpoint()
+  const navigate = useNavigate()
+  // The contract's own sections are tabs under its card (playbook #136); the card, the forms and the buttons are as they were.
+  const [section, setSection] = React.useState<'milestones' | 'invoices' | 'revisions'>(
+    'milestones',
+  )
   const [selectedContractId, setSelectedContractId] = React.useState<string | null>(
     contracts[0]?.id ?? null,
   )
@@ -21236,6 +21525,21 @@ function ContractManagementTab({
   const fmt = (n: number, ccy?: string) =>
     n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) +
     (ccy ? ` ${ccy}` : '')
+
+  // Status chips over the contract's invoices, remembered for the browser tab per project and contract; a remembered status no
+  // invoice carries any more is dropped before anything is drawn (playbook #126).
+  const [invStatusSel, setInvStatusSel] = useStatusFilter(
+    `project-contract-inv:${projectId}:${selectedContractId ?? ''}`,
+  )
+  const invStatusOf = (i: { status: string }) => i.status
+  const invOptions = statusOptions(
+    contractInvoices,
+    invStatusOf,
+    INVOICE_STATUS_ORDER,
+    execStatusLabel,
+  )
+  const invSelected = effectiveSelection(invStatusSel, invOptions)
+  const shownInvoices = filterByStatus(contractInvoices, invStatusOf, invSelected)
 
   const openCreateMilestone = (contractId: string) => {
     setMilestoneModal({ mode: 'create', contractId })
@@ -21693,59 +21997,56 @@ function ContractManagementTab({
 
   return (
     <div style={{ padding: '24px 0' }}>
-      {/* Contract selector tabs + New Contract button */}
-      <div
-        style={{
-          display: 'flex',
-          gap: '6px',
-          marginBottom: '20px',
-          overflowX: 'auto',
-          paddingBottom: '4px',
-          alignItems: 'center',
-        }}
-      >
-        {contracts.map((c) => (
-          <button
-            key={c.id}
-            onClick={() => {
-              setSelectedContractId(c.id)
-            }}
-            style={{
-              padding: '8px 16px',
-              borderRadius: '8px',
-              border: `1px solid ${c.id === selectedContractId ? th.accent : th.border}`,
-              background: c.id === selectedContractId ? th.accent : 'transparent',
-              color: c.id === selectedContractId ? '#fff' : th.textPrimary,
-              fontWeight: 600,
-              fontSize: '13px',
-              cursor: 'pointer',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {c.contractNumber}
-          </button>
-        ))}
-        {isAdmin && (
-          <button
-            onClick={openCreateContract}
-            style={{
-              marginInlineStart: 'auto',
-              padding: '8px 16px',
-              background: th.accent,
-              color: '#fff',
-              border: 'none',
-              borderRadius: '8px',
-              fontWeight: 600,
-              fontSize: '13px',
-              cursor: 'pointer',
-              whiteSpace: 'nowrap',
-              flexShrink: 0,
-            }}
-          >
-            {t('proj.detail.newContract')}
-          </button>
-        )}
-      </div>
+      <ContractHeader
+        contracts={contracts}
+        onNew={isAdmin ? openCreateContract : null}
+        isPhone={isPhone}
+      />
+
+      {contracts.length > 0 && (
+        <div
+          role="group"
+          aria-label={t('proj.detail.contractPickerLabel')}
+          style={{
+            display: 'flex',
+            gap: '6px',
+            marginBottom: '20px',
+            overflowX: 'auto',
+            paddingBottom: '4px',
+          }}
+        >
+          {contracts.map((c) => {
+            const on = c.id === selectedContractId
+            return (
+              <button
+                key={c.id}
+                aria-pressed={on}
+                onClick={() => {
+                  setSelectedContractId(c.id)
+                }}
+                style={{
+                  padding: '7px 14px',
+                  borderRadius: '10px',
+                  border: `1px solid ${on ? th.accent : th.border}`,
+                  background: on ? th.accentBg : th.bgSurface,
+                  color: on ? th.accentSolid : th.textPrimary,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                  textAlign: 'start',
+                  fontFamily: 'inherit',
+                }}
+              >
+                <span style={{ display: 'block', fontWeight: 600, fontSize: '13px' }}>
+                  {c.contractNumber}
+                </span>
+                <span style={{ display: 'block', fontSize: '11px', color: th.textSecondary }}>
+                  {c.contractName} · {execStatusLabel(c.status)}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      )}
 
       {selectedContract && (
         <>
@@ -21906,8 +22207,41 @@ function ContractManagementTab({
             </div>
           </div>
 
+          <ProjectSectionTabs
+            items={[
+              {
+                key: 'milestones',
+                label: t('proj.detail.milestones'),
+                count: selectedContract.milestones.length,
+              },
+              { key: 'invoices', label: t('proj.detail.invoices'), count: contractInvoices.length },
+              {
+                key: 'revisions',
+                label: t('proj.detail.contractRevisions'),
+                count: selectedContract.revisions.length,
+              },
+            ]}
+            primaryKeys={['milestones', 'invoices', 'revisions']}
+            active={section}
+            onChange={setSection}
+            ariaLabel={t('proj.detail.contractSectionsLabel')}
+          />
+
           {/* Revision history */}
-          {selectedContract.revisions.length > 0 && (
+          {section === 'revisions' && selectedContract.revisions.length === 0 && (
+            <div
+              data-testid="no-revisions"
+              style={{
+                textAlign: 'center',
+                padding: '28px 0',
+                color: th.textMuted,
+                fontSize: '13px',
+              }}
+            >
+              {t('proj.detail.noRevisionsYet')}
+            </div>
+          )}
+          {section === 'revisions' && selectedContract.revisions.length > 0 && (
             <div
               style={{
                 background: th.bgSurface,
@@ -21948,6 +22282,7 @@ function ContractManagementTab({
           {/* Milestones */}
           <div
             style={{
+              display: section === 'milestones' ? 'block' : 'none',
               background: th.bgSurface,
               border: `1px solid ${th.border}`,
               borderRadius: '12px',
@@ -22064,7 +22399,7 @@ function ContractManagementTab({
                   header: t('proj.detail.actions'),
                   mobileAction: true,
                   render: (ms) => (
-                    <div style={{ display: 'flex', gap: '6px' }}>
+                    <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
                       {isAdmin && ms.status !== 'reached' && (
                         <button
                           onClick={() => {
@@ -22085,38 +22420,24 @@ function ContractManagementTab({
                         </button>
                       )}
                       {isAdmin && (
-                        <button
-                          onClick={() => { openEditMilestone(selectedContract.id, ms); }}
-                          style={{
-                            fontSize: '11px',
-                            padding: '3px 8px',
-                            borderRadius: '4px',
-                            border: `1px solid ${th.border}`,
-                            background: 'transparent',
-                            color: th.textSecondary,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          {t('proj.detail.edit')}
-                        </button>
-                      )}
-                      {isAdmin && (
-                        <button
-                          onClick={() => {
-                            if (window.confirm(t('proj.detail.deleteThisMilestone'))) onDeleteMilestone(ms.id)
-                          }}
-                          style={{
-                            fontSize: '11px',
-                            padding: '3px 8px',
-                            borderRadius: '4px',
-                            border: '1px solid #fca5a5',
-                            background: 'transparent',
-                            color: '#ef4444',
-                            cursor: 'pointer',
-                          }}
-                        >
-                          {t('proj.detail.del')}
-                        </button>
+                        <RowMenu
+                          ariaLabel={t('proj.detail.contractRowActions', { name: ms.name })}
+                          items={[
+                            {
+                              label: t('proj.detail.edit'),
+                              onClick: () => {
+                                openEditMilestone(selectedContract.id, ms)
+                              },
+                            },
+                            {
+                              label: t('proj.detail.delete'),
+                              tone: 'danger',
+                              onClick: () => {
+                                if (window.confirm(t('proj.detail.deleteThisMilestone'))) onDeleteMilestone(ms.id)
+                              },
+                            },
+                          ]}
+                        />
                       )}
                     </div>
                   ),
@@ -22136,6 +22457,7 @@ function ContractManagementTab({
           {/* Invoices */}
           <div
             style={{
+              display: section === 'invoices' ? 'block' : 'none',
               background: th.bgSurface,
               border: `1px solid ${th.border}`,
               borderRadius: '12px',
@@ -22152,6 +22474,17 @@ function ContractManagementTab({
             >
               {t('proj.detail.invoices')}
             </h3>
+            <StatusFilterChips
+              options={invOptions}
+              selected={invSelected}
+              total={contractInvoices.length}
+              onToggle={(value) => {
+                setInvStatusSel(toggleStatus(invSelected, value))
+              }}
+              onClear={() => {
+                setInvStatusSel([])
+              }}
+            />
             {contractInvoices.length === 0 ? (
               <div
                 style={{
@@ -22237,8 +22570,15 @@ function ContractManagementTab({
                     ),
                   },
                 ]}
-                data={contractInvoices}
+                data={shownInvoices}
                 rowKey="id"
+                onRowClick={
+                  canOpenInvoices
+                    ? (inv) => {
+                        navigate(`/projects/invoices/${inv.id}`)
+                      }
+                    : undefined
+                }
               />
             )}
           </div>
@@ -22699,48 +23039,6 @@ function execBadge(val: string, th: Record<string, string>) {
   )
 }
 
-function execSectionHeader(
-  label: string,
-  count: number,
-  onAdd: (() => void) | null,
-  isEditable: boolean,
-  th: Record<string, string>,
-) {
-  const { t } = useTranslation()
-  return (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        marginBottom: '12px',
-      }}
-    >
-      <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 600, color: th.textPrimary }}>
-        {label}{' '}
-        <span style={{ fontSize: '12px', fontWeight: 400, color: th.textMuted }}>({count})</span>
-      </h3>
-      {isEditable && onAdd && (
-        <button
-          onClick={onAdd}
-          style={{
-            padding: '5px 14px',
-            borderRadius: '6px',
-            border: 'none',
-            background: th.accent,
-            color: '#fff',
-            fontSize: '12px',
-            fontWeight: 600,
-            cursor: 'pointer',
-          }}
-        >
-          {t('proj.detail.add2')}
-        </button>
-      )}
-    </div>
-  )
-}
-
 function execFileList(
   files: ExecFile[],
   onDelete: ((attachId: string) => void) | null,
@@ -22959,6 +23257,19 @@ const QA_SUB_TABS = [
   { key: 'irs', get label() { return i18n.t('proj.detail.inspectionRequests', { defaultValue: "Inspection Requests" }) } },
   { key: 'ncrs', get label() { return i18n.t('proj.detail.ncrs', { defaultValue: "NCRs" }) } },
 ]
+// The order the Execution lists' status chips come in; a status this list does not know is put last, never dropped.
+const EXEC_STATUS_ORDER = [
+  'open',
+  'pending',
+  'responded',
+  'acknowledged',
+  'pending_close',
+  'accepted',
+  'accepted_with_punch',
+  'rejected',
+  'resubmit',
+  'closed',
+]
 const HSE_TYPES = ['all', 'toolbox_talk', 'incident', 'observation', 'ptw']
 
 const DISCIPLINE_OPTIONS = ['civil', 'structural', 'mechanical', 'electrical', 'instrumentation']
@@ -23088,7 +23399,7 @@ function dailyReportRowToForm(r: DailyReportRow): DailyReportForm {
   }
 }
 
-function ExecutionTab({
+export function ExecutionTab({
   projectId,
   theme: th,
   isEditable,
@@ -23153,6 +23464,17 @@ function ExecutionTab({
   const [qaSub, setQaSub] = React.useState('itps')
   const [hseType, setHseType] = React.useState('all')
   const [expandedId, setExpandedId] = React.useState<string | null>(null)
+
+  // ── Execution tab frame (playbook #134): the records that are opened, the search text, and the status filters (remembered for the browser tab)
+  const { isPhone } = useBreakpoint()
+  const [openRecs, setOpenRecs] = React.useState<Record<string, boolean>>({})
+  const [execQuery, setExecQuery] = React.useState('')
+  const [rfiStatusSel, setRfiStatusSel] = useStatusFilter(`project-exec-rfis:${projectId}`)
+  const [siStatusSel, setSiStatusSel] = useStatusFilter(`project-exec-si:${projectId}`)
+  const [itpStatusSel, setItpStatusSel] = useStatusFilter(`project-exec-itps:${projectId}`)
+  const [irStatusSel, setIrStatusSel] = useStatusFilter(`project-exec-irs:${projectId}`)
+  const [ncrStatusSel, setNcrStatusSel] = useStatusFilter(`project-exec-ncrs:${projectId}`)
+  const [hseStatusSel, setHseStatusSel] = useStatusFilter(`project-exec-hse:${projectId}`)
 
   // ── RFI modal state
   const [rfiModal, setRfiModal] = React.useState<{
@@ -23335,27 +23657,6 @@ function ExecutionTab({
   })
   const [machineryPhoto, setMachineryPhoto] = React.useState<File | null>(null)
   const [machineryUploading, setMachineryUploading] = React.useState(false)
-
-  const navBtn = (key: string, label: string, activeKey: string, setKey: (k: string) => void) => (
-    <button
-      key={key}
-      onClick={() => { setKey(key); }}
-      style={{
-        padding: '8px 16px',
-        border: 'none',
-        background: 'none',
-        cursor: 'pointer',
-        fontSize: '13px',
-        fontWeight: activeKey === key ? 600 : 400,
-        color: activeKey === key ? th.accent : th.textSecondary,
-        borderBottom: `2px solid ${activeKey === key ? th.accent : 'transparent'}`,
-        marginBottom: '-1px',
-        whiteSpace: 'nowrap',
-      }}
-    >
-      {label}
-    </button>
-  )
 
   const modalOverlay = (
     children: React.ReactNode,
@@ -24210,6 +24511,120 @@ function ExecutionTab({
   const filteredHSE =
     hseType === 'all' ? hseRecords : hseRecords.filter((r) => r.recordType === hseType)
 
+  // A record is one line; its header opens it (the whole record, with its forms and files, is the body). The body is hidden, not
+  // removed, so a half-typed upload or edit is never thrown away by closing it.
+  const isRecOpen = (id: string) => Boolean(openRecs[id])
+  const toggleRec = (id: string) => {
+    setOpenRecs((o) => ({ ...o, [id]: !o[id] }))
+  }
+  const recHead = (id: string) => ({
+    role: 'button' as const,
+    tabIndex: 0,
+    'aria-expanded': isRecOpen(id),
+    onClick: () => {
+      toggleRec(id)
+    },
+    // only the header itself answers Enter and Space; a button or a select inside it keeps its own keys
+    onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => {
+      if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault()
+        toggleRec(id)
+      }
+    },
+  })
+  const recChevron = (open: boolean) => (
+    <span aria-hidden="true" style={{ fontSize: '10px', color: th.textMuted, flexShrink: 0 }}>
+      {open ? '▴' : '▾'}
+    </span>
+  )
+  const recTitle = (text: string) => (
+    <span
+      style={{
+        fontSize: '13px',
+        fontWeight: 600,
+        color: th.textPrimary,
+        flex: '1 1 180px',
+        minWidth: 0,
+        overflowWrap: 'anywhere',
+      }}
+    >
+      {text}
+    </span>
+  )
+  const recExtras = (answered: boolean, files: number) => (
+    <>
+      {answered && (
+        <span style={{ fontSize: '11px', fontWeight: 600, color: th.success }}>
+          ✓ {t('proj.detail.execAnswered')}
+        </span>
+      )}
+      {files > 0 && (
+        <span
+          aria-label={t('proj.detail.execFilesAria', { n: files })}
+          style={{ fontSize: '11px', color: th.textMuted }}
+        >
+          📎 {files}
+        </span>
+      )}
+    </>
+  )
+
+  // Status chips + search for each record list. A remembered status that no record carries any more is dropped before anything is
+  // drawn (playbook #126), so a stale filter never hides every row.
+  const byStatus = (r: { status: string }) => r.status
+  const rfiOptions = statusOptions(rfis, byStatus, EXEC_STATUS_ORDER, execStatusLabel)
+  const rfiSelected = effectiveSelection(rfiStatusSel, rfiOptions)
+  const shownRfis = filterByStatus(rfis, byStatus, rfiSelected).filter((r) =>
+    matchesQuery(execQuery, r.rfiNumber, r.subject),
+  )
+  const siOptions = statusOptions(siteInstructions, byStatus, EXEC_STATUS_ORDER, execStatusLabel)
+  const siSelected = effectiveSelection(siStatusSel, siOptions)
+  const shownSis = filterByStatus(siteInstructions, byStatus, siSelected).filter((r) =>
+    matchesQuery(execQuery, r.siNumber, r.subject),
+  )
+  const itpOptions = statusOptions(itps, byStatus, EXEC_STATUS_ORDER, execStatusLabel)
+  const itpSelected = effectiveSelection(itpStatusSel, itpOptions)
+  const shownItps = filterByStatus(itps, byStatus, itpSelected).filter((r) =>
+    matchesQuery(execQuery, r.title, r.workPackage),
+  )
+  const irOptions = statusOptions(inspectionRequests, byStatus, EXEC_STATUS_ORDER, execStatusLabel)
+  const irSelected = effectiveSelection(irStatusSel, irOptions)
+  const shownIrs = filterByStatus(inspectionRequests, byStatus, irSelected).filter((r) =>
+    matchesQuery(execQuery, r.irNumber, r.title),
+  )
+  const ncrOptions = statusOptions(ncrs, byStatus, EXEC_STATUS_ORDER, execStatusLabel)
+  const ncrSelected = effectiveSelection(ncrStatusSel, ncrOptions)
+  const shownNcrs = filterByStatus(ncrs, byStatus, ncrSelected).filter((r) =>
+    matchesQuery(execQuery, r.ncrNumber, r.title),
+  )
+  const hseOptions = statusOptions(filteredHSE, byStatus, EXEC_STATUS_ORDER, execStatusLabel)
+  const hseSelected = effectiveSelection(hseStatusSel, hseOptions)
+  const shownHse = filterByStatus(filteredHSE, byStatus, hseSelected).filter((r) =>
+    matchesQuery(execQuery, r.title, r.location),
+  )
+  const execBar = (
+    options: StatusOption[],
+    selected: string[],
+    setSelected: (next: string[]) => void,
+    total: number,
+    shown: number,
+  ) => (
+    <ExecutionListBar
+      options={options}
+      selected={selected}
+      total={total}
+      shown={shown}
+      onToggle={(value) => {
+        setSelected(toggleStatus(selected, value))
+      }}
+      onClear={() => {
+        setSelected([])
+      }}
+      query={execQuery}
+      onQuery={setExecQuery}
+    />
+  )
+
   const itpItemColumns: Column<ITPItemRow>[] = [
     {
       key: 'activity',
@@ -24312,20 +24727,47 @@ function ExecutionTab({
       : []),
   ]
 
+  // Header (the open section's one main action, and the totals) and the section tabs: the shared project-tab frame, playbook #134
+  const execSummary = summariseExecution({ rfis, ncrs, inspectionRequests, dailyReports })
+  const execCounts: Record<string, number> = {
+    ifc_drawings: ifcDocs.length,
+    rfis: rfis.length,
+    site_instructions: siteInstructions.length,
+    qa_qc: itps.length + inspectionRequests.length + ncrs.length,
+    hse: hseRecords.length,
+    daily_reports: dailyReports.length,
+  }
+  const execTabItems = EXEC_SUB_TABS.map((tx) => ({
+    key: tx.key,
+    label: tx.label,
+    count: execCounts[tx.key] ?? 0,
+  }))
+  const execKey = sub === 'qa_qc' ? qaSub : sub
+  const execActions: Record<string, { label: string; onClick: () => void }> = {
+    rfis: { label: t('proj.detail.execNewRfi'), onClick: openRfiCreate },
+    site_instructions: { label: t('proj.detail.execNewSi'), onClick: openSICreate },
+    itps: { label: t('proj.detail.execNewItp'), onClick: openITPCreate },
+    irs: { label: t('proj.detail.execNewIr'), onClick: openIRCreate },
+    ncrs: { label: t('proj.detail.execNewNcr'), onClick: openNCRCreate },
+    hse: { label: t('proj.detail.execNewHse'), onClick: openHSECreate },
+    daily_reports: { label: t('proj.detail.newReport'), onClick: openDailyReportCreate },
+  }
+  // the IFC Drawing Register is read-only here (its drawings are made on the engineering tab), so it has no main action
+  const execAction = isEditable ? (execActions[execKey] ?? null) : null
+
   return (
     <div style={{ padding: '0 0 40px' }}>
-      {/* Sub-navigation */}
-      <div
-        style={{
-          display: 'flex',
-          gap: '0',
-          borderBottom: `1px solid ${th.border}`,
-          marginBottom: '24px',
-          flexWrap: 'wrap',
+      <ExecutionHeader summary={execSummary} action={execAction} isPhone={isPhone} />
+      <ProjectSectionTabs
+        items={execTabItems}
+        primaryKeys={EXEC_SUB_TABS.map((tx) => tx.key)}
+        active={sub}
+        onChange={(key) => {
+          setSub(key)
+          setExecQuery('')
         }}
-      >
-        {EXEC_SUB_TABS.map((tx) => navBtn(tx.key, tx.label, sub, setSub))}
-      </div>
+        ariaLabel={t('proj.detail.execution')}
+      />
 
       {/* ── IFC Drawing Register ── */}
       {sub === 'ifc_drawings' &&
@@ -24628,13 +25070,7 @@ function ExecutionTab({
       {/* ── RFIs ── */}
       {sub === 'rfis' && (
         <div>
-          {execSectionHeader(
-            t('proj.detail.requestsForInformation'),
-            rfis.length,
-            isEditable ? openRfiCreate : null,
-            isEditable,
-            th,
-          )}
+          {execBar(rfiOptions, rfiSelected, setRfiStatusSel, rfis.length, shownRfis.length)}
           {rfis.length === 0 && (
             <div
               style={{
@@ -24648,7 +25084,7 @@ function ExecutionTab({
             </div>
           )}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {rfis.map((r) => (
+            {shownRfis.map((r) => (
               <div
                 key={r.id}
                 style={{
@@ -24660,15 +25096,19 @@ function ExecutionTab({
               >
                 {/* Card header */}
                 <div
+                  {...recHead(r.id)}
                   style={{
+                    cursor: 'pointer',
                     display: 'flex',
                     alignItems: 'center',
                     gap: 10,
                     padding: '10px 16px',
                     background: th.bgSurface,
-                    borderBottom: `1px solid ${th.border}`,
+                    borderBottom: isRecOpen(r.id) ? `1px solid ${th.border}` : 'none',
+                    flexWrap: 'wrap',
                   }}
                 >
+                  {recChevron(isRecOpen(r.id))}
                   <span
                     style={{
                       fontSize: '11px',
@@ -24679,6 +25119,8 @@ function ExecutionTab({
                     }}
                   >{t('proj.detail.rfi', { rfiNumber: r.rfiNumber })}</span>
                   {execBadge(r.status, th)}
+                  {recTitle(r.subject)}
+                  {recExtras(Boolean(r.response), r.files.length)}
                   <div
                     style={{
                       marginInlineStart: 'auto',
@@ -24699,22 +25141,12 @@ function ExecutionTab({
                 <div
                   style={{
                     padding: '14px 16px',
-                    display: 'flex',
+                    display: isRecOpen(r.id) ? 'flex' : 'none',
                     flexDirection: 'column',
                     gap: 10,
                   }}
                 >
                   <div>
-                    <div
-                      style={{
-                        fontSize: '14px',
-                        fontWeight: 700,
-                        color: th.textPrimary,
-                        marginBottom: 4,
-                      }}
-                    >
-                      {r.subject}
-                    </div>
                     {r.description && (
                       <div style={{ fontSize: '13px', color: th.textSecondary, lineHeight: 1.5 }}>
                         {r.description}
@@ -24833,7 +25265,7 @@ function ExecutionTab({
                 {isEditable && (
                   <div
                     style={{
-                      display: 'flex',
+                      display: isRecOpen(r.id) ? 'flex' : 'none',
                       alignItems: 'center',
                       gap: 8,
                       padding: '10px 16px',
@@ -24929,13 +25361,7 @@ function ExecutionTab({
       {/* ── Site Instructions ── */}
       {sub === 'site_instructions' && (
         <div>
-          {execSectionHeader(
-            t('proj.detail.siteInstructions'),
-            siteInstructions.length,
-            isEditable ? openSICreate : null,
-            isEditable,
-            th,
-          )}
+          {execBar(siOptions, siSelected, setSiStatusSel, siteInstructions.length, shownSis.length)}
           {siteInstructions.length === 0 && (
             <div
               style={{
@@ -24949,7 +25375,7 @@ function ExecutionTab({
             </div>
           )}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {siteInstructions.map((r) => (
+            {shownSis.map((r) => (
               <div
                 key={r.id}
                 style={{
@@ -24960,15 +25386,19 @@ function ExecutionTab({
                 }}
               >
                 <div
+                  {...recHead(r.id)}
                   style={{
+                    cursor: 'pointer',
                     display: 'flex',
                     alignItems: 'center',
                     gap: 10,
                     padding: '10px 16px',
                     background: th.bgSurface,
-                    borderBottom: `1px solid ${th.border}`,
+                    borderBottom: isRecOpen(r.id) ? `1px solid ${th.border}` : 'none',
+                    flexWrap: 'wrap',
                   }}
                 >
+                  {recChevron(isRecOpen(r.id))}
                   <span
                     style={{
                       fontSize: '11px',
@@ -24996,6 +25426,8 @@ function ExecutionTab({
                       {t('proj.detail.voPotential')}
                     </span>
                   )}
+                  {recTitle(r.subject)}
+                  {recExtras(false, r.files.length)}
                   <div
                     style={{
                       marginInlineStart: 'auto',
@@ -25012,22 +25444,12 @@ function ExecutionTab({
                 <div
                   style={{
                     padding: '14px 16px',
-                    display: 'flex',
+                    display: isRecOpen(r.id) ? 'flex' : 'none',
                     flexDirection: 'column',
                     gap: 10,
                   }}
                 >
                   <div>
-                    <div
-                      style={{
-                        fontSize: '14px',
-                        fontWeight: 700,
-                        color: th.textPrimary,
-                        marginBottom: 4,
-                      }}
-                    >
-                      {r.subject}
-                    </div>
                     {r.description && (
                       <div style={{ fontSize: '13px', color: th.textSecondary, lineHeight: 1.5 }}>
                         {r.description}
@@ -25099,7 +25521,7 @@ function ExecutionTab({
                 {isEditable && (
                   <div
                     style={{
-                      display: 'flex',
+                      display: isRecOpen(r.id) ? 'flex' : 'none',
                       alignItems: 'center',
                       gap: 8,
                       padding: '10px 16px',
@@ -25190,26 +25612,35 @@ function ExecutionTab({
       {sub === 'qa_qc' && (
         <div>
           <div
-            style={{
-              display: 'flex',
-              gap: '0',
-              borderBottom: `1px solid ${th.border}`,
-              marginBottom: '20px',
-            }}
+            role="group"
+            aria-label={t('proj.detail.execQaFilterLabel')}
+            style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '14px' }}
           >
-            {QA_SUB_TABS.map((tx) => navBtn(tx.key, tx.label, qaSub, setQaSub))}
+            {QA_SUB_TABS.map((tx) => (
+              <ChipButton
+                key={tx.key}
+                selected={qaSub === tx.key}
+                onClick={() => {
+                  setQaSub(tx.key)
+                  setExecQuery('')
+                }}
+              >
+                {tx.label}{' '}
+                <span style={{ fontSize: '12px', fontWeight: 500, color: th.textSecondary }}>
+                  {tx.key === 'itps'
+                    ? itps.length
+                    : tx.key === 'irs'
+                      ? inspectionRequests.length
+                      : ncrs.length}
+                </span>
+              </ChipButton>
+            ))}
           </div>
 
           {/* ITPs */}
           {qaSub === 'itps' && (
             <div>
-              {execSectionHeader(
-                t('proj.detail.inspectionTestPlans'),
-                itps.length,
-                isEditable ? openITPCreate : null,
-                isEditable,
-                th,
-              )}
+              {execBar(itpOptions, itpSelected, setItpStatusSel, itps.length, shownItps.length)}
               {itps.length === 0 && (
                 <div
                   style={{
@@ -25223,7 +25654,7 @@ function ExecutionTab({
                 </div>
               )}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                {itps.map((r) => (
+                {shownItps.map((r) => (
                   <div
                     key={r.id}
                     style={{
@@ -25414,12 +25845,12 @@ function ExecutionTab({
           {/* Inspection Requests */}
           {qaSub === 'irs' && (
             <div>
-              {execSectionHeader(
-                t('proj.detail.inspectionRequests'),
+              {execBar(
+                irOptions,
+                irSelected,
+                setIrStatusSel,
                 inspectionRequests.length,
-                isEditable ? openIRCreate : null,
-                isEditable,
-                th,
+                shownIrs.length,
               )}
               {inspectionRequests.length === 0 && (
                 <div
@@ -25434,7 +25865,7 @@ function ExecutionTab({
                 </div>
               )}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                {inspectionRequests.map((r) => (
+                {shownIrs.map((r) => (
                   <div
                     key={r.id}
                     style={{
@@ -25445,15 +25876,19 @@ function ExecutionTab({
                     }}
                   >
                     <div
+                      {...recHead(r.id)}
                       style={{
+                        cursor: 'pointer',
                         display: 'flex',
                         alignItems: 'center',
                         gap: 10,
                         padding: '10px 16px',
                         background: th.bgSurface,
-                        borderBottom: `1px solid ${th.border}`,
+                        borderBottom: isRecOpen(r.id) ? `1px solid ${th.border}` : 'none',
+                        flexWrap: 'wrap',
                       }}
                     >
+                      {recChevron(isRecOpen(r.id))}
                       <span
                         style={{
                           fontSize: '11px',
@@ -25467,6 +25902,8 @@ function ExecutionTab({
                       </span>
                       {execBadge(r.status, th)}
                       {r.result && execBadge(r.result, th)}
+                      {recTitle(r.title)}
+                      {recExtras(false, r.files.length)}
                       <div
                         style={{
                           marginInlineStart: 'auto',
@@ -25483,22 +25920,12 @@ function ExecutionTab({
                     <div
                       style={{
                         padding: '14px 16px',
-                        display: 'flex',
+                        display: isRecOpen(r.id) ? 'flex' : 'none',
                         flexDirection: 'column',
                         gap: 10,
                       }}
                     >
                       <div>
-                        <div
-                          style={{
-                            fontSize: '14px',
-                            fontWeight: 700,
-                            color: th.textPrimary,
-                            marginBottom: 4,
-                          }}
-                        >
-                          {r.title}
-                        </div>
                         <div
                           style={{
                             display: 'flex',
@@ -25580,7 +26007,7 @@ function ExecutionTab({
                     {isEditable && (
                       <div
                         style={{
-                          display: 'flex',
+                          display: isRecOpen(r.id) ? 'flex' : 'none',
                           alignItems: 'center',
                           gap: 8,
                           padding: '10px 16px',
@@ -25660,13 +26087,7 @@ function ExecutionTab({
           {/* NCRs */}
           {qaSub === 'ncrs' && (
             <div>
-              {execSectionHeader(
-                t('proj.detail.nonConformanceReports'),
-                ncrs.length,
-                isEditable ? openNCRCreate : null,
-                isEditable,
-                th,
-              )}
+              {execBar(ncrOptions, ncrSelected, setNcrStatusSel, ncrs.length, shownNcrs.length)}
               {ncrs.length === 0 && (
                 <div
                   style={{
@@ -25680,7 +26101,7 @@ function ExecutionTab({
                 </div>
               )}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                {ncrs.map((r) => (
+                {shownNcrs.map((r) => (
                   <div
                     key={r.id}
                     style={{
@@ -25691,15 +26112,19 @@ function ExecutionTab({
                     }}
                   >
                     <div
+                      {...recHead(r.id)}
                       style={{
+                        cursor: 'pointer',
                         display: 'flex',
                         alignItems: 'center',
                         gap: 10,
                         padding: '10px 16px',
                         background: th.bgSurface,
-                        borderBottom: `1px solid ${th.border}`,
+                        borderBottom: isRecOpen(r.id) ? `1px solid ${th.border}` : 'none',
+                        flexWrap: 'wrap',
                       }}
                     >
+                      {recChevron(isRecOpen(r.id))}
                       <span
                         style={{
                           fontSize: '11px',
@@ -25711,6 +26136,8 @@ function ExecutionTab({
                       >{t('proj.detail.ncr', { ncrNumber: r.ncrNumber })}</span>
                       {execBadge(r.severity, th)}
                       {execBadge(r.status, th)}
+                      {recTitle(r.title)}
+                      {recExtras(false, r.files.length)}
                       <div
                         style={{
                           marginInlineStart: 'auto',
@@ -25730,22 +26157,12 @@ function ExecutionTab({
                     <div
                       style={{
                         padding: '14px 16px',
-                        display: 'flex',
+                        display: isRecOpen(r.id) ? 'flex' : 'none',
                         flexDirection: 'column',
                         gap: 10,
                       }}
                     >
                       <div>
-                        <div
-                          style={{
-                            fontSize: '14px',
-                            fontWeight: 700,
-                            color: th.textPrimary,
-                            marginBottom: 4,
-                          }}
-                        >
-                          {r.title}
-                        </div>
                         {r.description && (
                           <div
                             style={{ fontSize: '13px', color: th.textSecondary, lineHeight: 1.5 }}
@@ -25832,7 +26249,7 @@ function ExecutionTab({
                     {isEditable && (
                       <div
                         style={{
-                          display: 'flex',
+                          display: isRecOpen(r.id) ? 'flex' : 'none',
                           alignItems: 'center',
                           gap: 8,
                           padding: '10px 16px',
@@ -25924,14 +26341,6 @@ function ExecutionTab({
               gap: '8px',
             }}
           >
-            <div>
-              <div style={{ fontSize: '15px', fontWeight: 700, color: th.textPrimary }}>
-                {t('proj.detail.hseRecords')}{' '}
-                <span style={{ fontSize: '13px', fontWeight: 400, color: th.textMuted }}>
-                  ({filteredHSE.length})
-                </span>
-              </div>
-            </div>
             <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', alignItems: 'center' }}>
               {HSE_TYPES.map((tx) => (
                 <button
@@ -25953,26 +26362,9 @@ function ExecutionTab({
                     : tx.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())}
                 </button>
               ))}
-              {isEditable && (
-                <button
-                  onClick={openHSECreate}
-                  style={{
-                    padding: '5px 16px',
-                    borderRadius: '6px',
-                    border: 'none',
-                    background: th.accent,
-                    color: '#fff',
-                    fontSize: '12px',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    marginInlineStart: '4px',
-                  }}
-                >
-                  {t('proj.detail.add2')}
-                </button>
-              )}
             </div>
           </div>
+          {execBar(hseOptions, hseSelected, setHseStatusSel, filteredHSE.length, shownHse.length)}
           {filteredHSE.length === 0 && (
             <div
               style={{
@@ -25986,7 +26378,7 @@ function ExecutionTab({
             </div>
           )}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {filteredHSE.map((r) => (
+            {shownHse.map((r) => (
               <div
                 key={r.id}
                 style={{
@@ -25997,16 +26389,19 @@ function ExecutionTab({
                 }}
               >
                 <div
+                  {...recHead(r.id)}
                   style={{
+                    cursor: 'pointer',
                     display: 'flex',
                     alignItems: 'center',
                     gap: 10,
                     padding: '10px 16px',
                     background: th.bgSurface,
-                    borderBottom: `1px solid ${th.border}`,
+                    borderBottom: isRecOpen(r.id) ? `1px solid ${th.border}` : 'none',
                     flexWrap: 'wrap',
                   }}
                 >
+                  {recChevron(isRecOpen(r.id))}
                   {execBadge(r.recordType, th)}
                   {r.severity && execBadge(r.severity, th)}
                   {r.recordType === 'ptw' && r.ptwStatus && isEditable
@@ -26045,6 +26440,9 @@ function ExecutionTab({
                         return (
                           <select
                             value={r.ptwStatus}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                            }}
                             onChange={(e) => { onUpdateHSE(hsePayload({ ptwStatus: e.target.value })); }}
                             style={{
                               padding: '2px 8px',
@@ -26068,6 +26466,8 @@ function ExecutionTab({
                       })()
                     : r.ptwStatus && execBadge(r.ptwStatus, th)}
                   {execBadge(r.status, th)}
+                  {recTitle(r.title)}
+                  {recExtras(false, r.files.length)}
                   <div
                     style={{
                       marginInlineStart: 'auto',
@@ -26085,22 +26485,12 @@ function ExecutionTab({
                 <div
                   style={{
                     padding: '14px 16px',
-                    display: 'flex',
+                    display: isRecOpen(r.id) ? 'flex' : 'none',
                     flexDirection: 'column',
                     gap: 10,
                   }}
                 >
                   <div>
-                    <div
-                      style={{
-                        fontSize: '14px',
-                        fontWeight: 700,
-                        color: th.textPrimary,
-                        marginBottom: 4,
-                      }}
-                    >
-                      {r.title}
-                    </div>
                     <div
                       style={{
                         display: 'flex',
@@ -26207,7 +26597,7 @@ function ExecutionTab({
                 {isEditable && (
                   <div
                     style={{
-                      display: 'flex',
+                      display: isRecOpen(r.id) ? 'flex' : 'none',
                       alignItems: 'center',
                       gap: 8,
                       padding: '10px 16px',
@@ -26312,40 +26702,6 @@ function ExecutionTab({
 
       {sub === 'daily_reports' && (
         <div>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              marginBottom: '16px',
-              flexWrap: 'wrap',
-              gap: '8px',
-            }}
-          >
-            <div style={{ fontSize: '15px', fontWeight: 700, color: th.textPrimary }}>
-              {t('proj.detail.dailyReports')}{' '}
-              <span style={{ fontSize: '13px', fontWeight: 400, color: th.textMuted }}>
-                ({dailyReports.length})
-              </span>
-            </div>
-            {isEditable && (
-              <button
-                onClick={openDailyReportCreate}
-                style={{
-                  padding: '5px 16px',
-                  borderRadius: '6px',
-                  border: 'none',
-                  background: th.accent,
-                  color: '#fff',
-                  fontSize: '12px',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                {t('proj.detail.newReport')}
-              </button>
-            )}
-          </div>
           {dailyReports.length === 0 && (
             <div
               style={{ textAlign: 'center', padding: '40px', color: th.textMuted, fontSize: '13px' }}
@@ -30959,8 +31315,11 @@ interface CostControlProps {
   th: Record<string, string>
   isEditable: boolean
   isAdmin: boolean
-  // Shown above the sub-sections (the project's "Other Currency Budgets" card).
-  topSlot?: React.ReactNode
+  // Shown at the top of the Budget section (the project's "Other Currency Budgets" card, administrators only).
+  budgetSlot?: React.ReactNode
+  // The project header's cost summary, one entry per currency (budget and ledger cost in it): what the figures at the top show for a
+  // currency other than the project's main one (playbook #137).
+  currencyEntries?: CurrencyCostEntry[]
   costCodes: CCCostCode[]
   summary: CCSummary | null
   projectAnalyticAccountId: string | null
@@ -31003,6 +31362,8 @@ export function CostControlTab(props: CostControlProps) {
     th,
     isEditable,
     isAdmin,
+    budgetSlot,
+    currencyEntries,
     costCodes,
     summary,
     projectAnalyticAccountId,
@@ -31037,17 +31398,20 @@ export function CostControlTab(props: CostControlProps) {
     onDeleteBilling,
   } = props
 
-  type CCSection =
-    | 'overview'
-    | 'budget'
-    | 'committed'
-    | 'subcontract'
-    | 'labor'
-    | 'equipment'
-    | 'cash'
-    | 'forecast'
-    | 'billing'
+  type CCSection = CostSection
   const [section, setSection] = React.useState<CCSection>('overview')
+  const { isPhone } = useBreakpoint()
+
+  // The currency the tab is showing. The project's main currency to begin with; a switch appears in the header when there is cost in
+  // more than one. A chosen currency that is no longer on offer (a refetch dropped it) falls back to the main one.
+  const [chosenCurrency, setChosenCurrency] = React.useState<string | null>(null)
+  const mainCurrency = summary?.currencyCode ?? 'USD'
+  const currencyList = ccAvailableCurrencies(summary, currencyEntries ?? [])
+  const currency = effectiveCurrency(chosenCurrency, currencyList, mainCurrency)
+  const isMainCurrency = currency === mainCurrency
+  const headFigures = summary
+    ? headerFigures(currency, summary, currencyEntries ?? [], committedCosts)
+    : null
 
   // Committed is filled from the purchase orders by "Sync PO", which nobody had to press for the other tiles and which
   // left Committed at 0 until someone knew to. Opening the tab now brings it up to date once (the sync is an idempotent
@@ -31072,16 +31436,53 @@ export function CostControlTab(props: CostControlProps) {
     sequence: '0',
   })
 
-  const nav: { key: CCSection; label: string }[] = [
-    { key: 'overview', label: t('proj.detail.overview') },
-    { key: 'budget', label: t('proj.detail.budget') },
-    { key: 'committed', label: t('proj.detail.committed') },
-    { key: 'subcontract', label: t('proj.detail.subcontracts') },
-    { key: 'labor', label: t('proj.detail.labor') },
-    { key: 'equipment', label: t('proj.detail.equipment') },
-    { key: 'cash', label: t('proj.detail.cashFlow') },
-    { key: 'forecast', label: t('proj.detail.forecast') },
-    { key: 'billing', label: t('proj.detail.clientBilling') },
+  // Commitments carry a currency of their own, so their tab counts the ones in the chosen currency; every other list is recorded in the
+  // main currency and has nothing to count in another one.
+  const committedInCurrency = committedCosts.filter((c) => c.currencyCode === currency)
+  // Status chips over the commitments in the chosen currency, remembered for the browser tab per project and currency; a remembered
+  // status that no commitment carries any more is dropped before anything is drawn (playbook #126).
+  const [commStatusSel, setCommStatusSel] = useStatusFilter(
+    `project-cc-committed:${projectId}:${currency}`,
+  )
+  const commStatusOf = (c: { status: string }) => c.status
+  const commOptions = statusOptions(
+    committedInCurrency,
+    commStatusOf,
+    COMMITTED_STATUS_ORDER,
+    execStatusLabel,
+  )
+  const commSelected = effectiveSelection(commStatusSel, commOptions)
+  const shownCommitted = filterByStatus(committedInCurrency, commStatusOf, commSelected)
+  const nav: { key: CCSection; label: string; count: number }[] = [
+    { key: 'overview', label: t('proj.detail.overview'), count: 0 },
+    { key: 'budget', label: t('proj.detail.budget'), count: isMainCurrency ? costCodes.length : 0 },
+    { key: 'committed', label: t('proj.detail.committed'), count: committedInCurrency.length },
+    {
+      key: 'subcontract',
+      label: t('proj.detail.subcontracts'),
+      count: isMainCurrency ? subcontracts.length : 0,
+    },
+    {
+      key: 'billing',
+      label: t('proj.detail.clientBilling'),
+      count: isMainCurrency ? clientBillings.length : 0,
+    },
+    {
+      key: 'labor',
+      label: t('proj.detail.labor'),
+      count: isMainCurrency ? laborEntries.length : 0,
+    },
+    {
+      key: 'equipment',
+      label: t('proj.detail.equipment'),
+      count: isMainCurrency ? equipmentLog.length : 0,
+    },
+    { key: 'cash', label: t('proj.detail.cashFlow'), count: isMainCurrency ? cashFlow.length : 0 },
+    {
+      key: 'forecast',
+      label: t('proj.detail.forecast'),
+      count: isMainCurrency ? costForecast.length : 0,
+    },
   ]
 
   const card = {
@@ -31148,7 +31549,7 @@ export function CostControlTab(props: CostControlProps) {
       ))}
     </select>
   )
-  const ccCcy = summary?.currencyCode ?? 'USD'
+  const ccCcy = currency
   const fmt = (n: number) =>
     n >= 1000000
       ? `${ccCcy} ${(n / 1000000).toFixed(2)}M`
@@ -31156,7 +31557,17 @@ export function CostControlTab(props: CostControlProps) {
         ? `${ccCcy} ${(n / 1000).toFixed(1)}K`
         : `${ccCcy} ${n.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`
   const pct = (n: number) => `${Math.min(100, Math.max(0, n)).toFixed(1)}%`
-  const varColor = (v: number) => (v >= 0 ? '#22c55e' : '#ef4444')
+  const varColor = (v: number) => (v >= 0 ? th.success : th.danger)
+  // Most of this tab is recorded in the project's main currency (cost codes, subcontracts, labor, equipment, cash flow, forecasts and
+  // client billing carry no currency of their own), so another currency says so instead of showing a list under the wrong label.
+  const mainOnlyNote = (what: string) => (
+    <div
+      data-testid="cc-main-only-note"
+      style={{ ...card, color: th.textSecondary, fontSize: '13px' }}
+    >
+      {t('proj.detail.ccMainOnlyNote', { what, currency: mainCurrency })}
+    </div>
+  )
 
   const catColors: Record<string, string> = {
     labor: '#3b82f6',
@@ -31234,19 +31645,12 @@ export function CostControlTab(props: CostControlProps) {
           {t('proj.detail.noCostDataYetAddCost')}
         </div>
       )
-    const topTiles = [
-      { label: t('proj.detail.totalBudget'), value: fmt(s.totalBudget), color: th.textPrimary },
-      { label: t('proj.detail.committed'), value: fmt(s.totalCommitted), color: '#f59e0b' },
-      { label: t('proj.detail.actualCost'), value: fmt(s.totalActual), color: '#3b82f6' },
+    if (!isMainCurrency) return mainOnlyNote(t('proj.detail.ccOverviewWhat'))
+    const forecastTiles = [
       {
         label: t('proj.detail.forecastEac'),
         value: fmt(s.totalForecastEAC),
-        color: s.totalForecastEAC > s.totalBudget ? '#ef4444' : '#22c55e',
-      },
-      {
-        label: t('proj.detail.remaining'),
-        value: fmt(s.totalRemaining),
-        color: s.totalRemaining < 0 ? '#ef4444' : '#22c55e',
+        color: s.totalForecastEAC > s.totalBudget ? th.danger : th.success,
       },
       { label: t('proj.detail.variance'), value: fmt(s.totalVariance), color: varColor(s.totalVariance) },
     ]
@@ -31263,107 +31667,39 @@ export function CostControlTab(props: CostControlProps) {
     ]
     return (
       <div>
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill,minmax(150px,1fr))',
-            gap: '10px',
-            marginBottom: '16px',
-          }}
-        >
-          {topTiles.map((tx) => (
-            <div key={tx.label} style={{ ...card, marginBottom: 0, textAlign: 'center' }}>
-              <div
-                style={{
-                  fontSize: '10px',
-                  color: th.textSecondary,
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.04em',
-                  marginBottom: '4px',
-                }}
-              >
-                {tx.label}
-              </div>
-              <div style={{ fontSize: '20px', fontWeight: 700, color: tx.color }}>
-                {tx.value}
-              </div>
-            </div>
-          ))}
-        </div>
-        {/* Budget consumption bar */}
-        <div style={{ ...card, marginBottom: '16px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
-            <span style={{ fontSize: '13px', fontWeight: 600, color: th.textPrimary }}>
-              {t('proj.detail.budgetConsumption')}
-            </span>
-            <span
-              style={{
-                fontSize: '13px',
-                color: s.percentConsumed > 100 ? '#ef4444' : th.textSecondary,
-              }}
-            >
-              {pct(s.percentConsumed)}
-            </span>
-          </div>
+        {s.totalBudget > 0 ? (
           <div
             style={{
-              background: th.border,
-              borderRadius: '4px',
-              height: '14px',
-              overflow: 'hidden',
-              display: 'flex',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill,minmax(150px,1fr))',
+              gap: '10px',
+              marginBottom: '16px',
             }}
           >
-            <div
-              style={{
-                width: `${Math.min(100, (s.totalActual / s.totalBudget) * 100)}%`,
-                background: '#3b82f6',
-                height: '100%',
-              }}
-            />
-            <div
-              style={{
-                width: `${Math.min(100 - (s.totalActual / s.totalBudget) * 100, (s.totalCommitted / s.totalBudget) * 100)}%`,
-                background: '#f59e0b',
-                height: '100%',
-              }}
-            />
+            {forecastTiles.map((tx) => (
+              <div key={tx.label} style={{ ...card, marginBottom: 0, textAlign: 'center' }}>
+                <div
+                  style={{
+                    fontSize: '10px',
+                    color: th.textSecondary,
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.04em',
+                    marginBottom: '4px',
+                  }}
+                >
+                  {tx.label}
+                </div>
+                <div style={{ fontSize: '20px', fontWeight: 700, color: tx.color }}>{tx.value}</div>
+              </div>
+            ))}
           </div>
+        ) : (
           <div
-            style={{
-              display: 'flex',
-              gap: '12px',
-              marginTop: '6px',
-              fontSize: '11px',
-              color: th.textSecondary,
-            }}
+            style={{ ...card, marginBottom: '16px', color: th.textSecondary, fontSize: '13px' }}
           >
-            <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-              <span
-                style={{
-                  width: '10px',
-                  height: '10px',
-                  background: '#3b82f6',
-                  display: 'inline-block',
-                  borderRadius: '2px',
-                }}
-              />{' '}
-              {t('proj.detail.actual')}
-            </span>
-            <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-              <span
-                style={{
-                  width: '10px',
-                  height: '10px',
-                  background: '#f59e0b',
-                  display: 'inline-block',
-                  borderRadius: '2px',
-                }}
-              />{' '}
-              {t('proj.detail.committed')}
-            </span>
+            {t('proj.detail.ccNoBudgetForecast', { currency: ccCcy })}
           </div>
-        </div>
+        )}
         {/* Category breakdown */}
         {s.byCategory.length > 0 && (
           <div style={card}>
@@ -31475,38 +31811,20 @@ export function CostControlTab(props: CostControlProps) {
   }
 
   // ── Budget (Cost Codes) ───────────────────────────────────────────────────
+  const openCreateCode = () => {
+    setCodeModal({ open: true, mode: 'create', item: {} })
+    setCodeForm({
+      analyticAccountId: projectAnalyticAccountId ?? '',
+      code: '',
+      name: '',
+      category: 'labor',
+      budgetAmount: '0',
+      sequence: '0',
+    })
+  }
   const renderBudget = () => (
     <div>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          marginBottom: '16px',
-        }}
-      >
-        <div style={{ fontSize: '15px', fontWeight: 600, color: th.textPrimary }}>
-          {t('proj.detail.costCodesBudget')}
-        </div>
-        {isEditable && (
-          <button
-            style={btn()}
-            onClick={() => {
-              setCodeModal({ open: true, mode: 'create', item: {} })
-              setCodeForm({
-                analyticAccountId: projectAnalyticAccountId ?? '',
-                code: '',
-                name: '',
-                category: 'labor',
-                budgetAmount: '0',
-                sequence: '0',
-              })
-            }}
-          >
-            {t('proj.detail.costCode')}
-          </button>
-        )}
-      </div>
+      {budgetSlot}
       <div style={{ border: `1px solid ${th.border}`, borderRadius: '8px', overflowX: 'auto' }}>
         <div style={{ minWidth: '720px' }}>
           <div
@@ -32011,48 +32329,56 @@ export function CostControlTab(props: CostControlProps) {
       </div>
     )
   }
-  const secHeader = (title: string, entity: CCEntity, extra?: React.ReactNode) => (
-    <div
-      style={{
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        marginBottom: '16px',
-      }}
-    >
-      <div style={{ fontSize: '15px', fontWeight: 600, color: th.textPrimary }}>{title}</div>
-      <div style={{ display: 'flex', gap: '8px' }}>
-        {extra}
-        {isEditable && (
-          <button style={btn()} onClick={() => { openRow(entity, 'create'); }}>
-            {t('proj.detail.add2')}
-          </button>
-        )}
-      </div>
-    </div>
-  )
+  // The open section's one main action (the same right as the buttons it replaces: cost control edit). Entries are recorded in the main
+  // currency, so another currency has no action: a new row there would be filed under the main one and not show in that view.
+  const addLabel = t('proj.detail.add2')
+  const ENTITY_ACTION: Partial<Record<CCSection, CCEntity>> = {
+    committed: 'committed',
+    subcontract: 'subcontract',
+    billing: 'billing',
+    labor: 'labor',
+    equipment: 'equipment',
+    cash: 'cash',
+    forecast: 'forecast',
+  }
+  const headerAction: { label: string; onClick: () => void } | null = (() => {
+    if (!isEditable || !isMainCurrency) return null
+    if (section === 'budget') return { label: t('proj.detail.costCode'), onClick: openCreateCode }
+    const entity = ENTITY_ACTION[section]
+    if (!entity) return null
+    return {
+      label: addLabel,
+      onClick: () => {
+        openRow(entity, 'create')
+      },
+    }
+  })()
+  const headerSecondary: { label: string; onClick: () => void } | null =
+    isEditable && section === 'committed'
+      ? {
+          label: t('proj.detail.syncPos'),
+          onClick: () => {
+            onSyncPO({ projectId })
+          },
+        }
+      : null
   const dstr = (d: string | null) => (d ? String(d).slice(0, 10) : '—')
 
   const renderCommitted = () => (
     <div>
-      {secHeader(
-        t('proj.detail.committedCosts'),
-        'committed',
-        isEditable ? (
-          <button
-            style={btn({
-              background: th.bgSurface,
-              color: th.textSecondary,
-              border: `1px solid ${th.border}`,
-            })}
-            onClick={() => { onSyncPO({ projectId }); }}
-          >
-            {t('proj.detail.syncPos')}
-          </button>
-        ) : null,
-      )}
+      <StatusFilterChips
+        options={commOptions}
+        selected={commSelected}
+        total={committedInCurrency.length}
+        onToggle={(value) => {
+          setCommStatusSel(toggleStatus(commSelected, value))
+        }}
+        onClear={() => {
+          setCommStatusSel([])
+        }}
+      />
       {dataTable<CCCommitted>(
-        committedCosts,
+        shownCommitted,
         [
           { h: t('proj.detail.reference2'), w: '120px', render: (r) => r.referenceNumber ?? '—' },
           { h: t('proj.detail.description'), w: '1fr', render: (r) => r.description },
@@ -32068,7 +32394,6 @@ export function CostControlTab(props: CostControlProps) {
   )
   const renderSub = () => (
     <div>
-      {secHeader(t('proj.detail.subcontracts'), 'subcontract')}
       {dataTable<CCSubcontract>(
         subcontracts,
         [
@@ -32091,7 +32416,6 @@ export function CostControlTab(props: CostControlProps) {
   )
   const renderLabor = () => (
     <div>
-      {secHeader(t('proj.detail.laborEntries'), 'labor')}
       {dataTable<CCLabor>(
         laborEntries,
         [
@@ -32109,7 +32433,6 @@ export function CostControlTab(props: CostControlProps) {
   )
   const renderEquip = () => (
     <div>
-      {secHeader(t('proj.detail.equipmentLog'), 'equipment')}
       {dataTable<CCEquipment>(
         equipmentLog,
         [
@@ -32127,7 +32450,6 @@ export function CostControlTab(props: CostControlProps) {
   )
   const renderCash = () => (
     <div>
-      {secHeader(t('proj.detail.cashFlow'), 'cash')}
       {dataTable<CCCashFlow>(
         [...cashFlow].sort((a, b) => a.periodYear - b.periodYear || a.periodMonth - b.periodMonth),
         [
@@ -32148,7 +32470,6 @@ export function CostControlTab(props: CostControlProps) {
   )
   const renderForecast = () => (
     <div>
-      {secHeader(t('proj.detail.costForecast'), 'forecast')}
       {dataTable<CCForecast>(
         costForecast,
         [
@@ -32164,7 +32485,6 @@ export function CostControlTab(props: CostControlProps) {
   )
   const renderBilling = () => (
     <div>
-      {secHeader(t('proj.detail.clientBilling'), 'billing')}
       {dataTable<CCBilling>(
         clientBillings,
         [
@@ -32188,47 +32508,43 @@ export function CostControlTab(props: CostControlProps) {
 
   return (
     <div style={{ fontFamily: 'system-ui,sans-serif', color: th.textPrimary }}>
-      {props.topSlot}
-      {/* Sub-nav */}
-      <div
-        style={{
-          display: 'flex',
-          gap: '2px',
-          borderBottom: `1px solid ${th.border}`,
-          marginBottom: '20px',
-          overflowX: 'auto',
-        }}
-      >
-        {nav.map((n) => (
-          <button
-            key={n.key}
-            onClick={() => { setSection(n.key); }}
-            style={{
-              padding: '8px 14px',
-              border: 'none',
-              cursor: 'pointer',
-              fontSize: '12px',
-              fontWeight: section === n.key ? 600 : 400,
-              color: section === n.key ? th.accent : th.textSecondary,
-              background: 'transparent',
-              borderBottom: `2px solid ${section === n.key ? th.accent : 'transparent'}`,
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {n.label}
-          </button>
-        ))}
+      <CostControlHeader
+        figures={headFigures}
+        currencies={currencyList}
+        currency={currency}
+        onCurrency={setChosenCurrency}
+        action={headerAction}
+        secondary={headerSecondary}
+        isPhone={isPhone}
+      />
+      <div style={{ marginTop: '16px' }}>
+        <ProjectSectionTabs<CCSection>
+          items={nav}
+          primaryKeys={CC_PRIMARY_KEYS}
+          active={section}
+          onChange={setSection}
+          ariaLabel={t('proj.detail.ccSectionsLabel')}
+        />
       </div>
 
       {section === 'overview' && renderOverview()}
-      {section === 'budget' && renderBudget()}
+      {section === 'budget' && !isMainCurrency && (
+        <div>
+          {budgetSlot}
+          {mainOnlyNote(t('proj.detail.ccBudgetWhat'))}
+        </div>
+      )}
+      {!isMainCurrency &&
+        !CC_OTHER_CURRENCY_SECTIONS.includes(section) &&
+        mainOnlyNote(nav.find((n) => n.key === section)?.label ?? '')}
+      {section === 'budget' && isMainCurrency && renderBudget()}
       {section === 'committed' && renderCommitted()}
-      {section === 'subcontract' && renderSub()}
-      {section === 'labor' && renderLabor()}
-      {section === 'equipment' && renderEquip()}
-      {section === 'cash' && renderCash()}
-      {section === 'forecast' && renderForecast()}
-      {section === 'billing' && renderBilling()}
+      {isMainCurrency && section === 'subcontract' && renderSub()}
+      {isMainCurrency && section === 'labor' && renderLabor()}
+      {isMainCurrency && section === 'equipment' && renderEquip()}
+      {isMainCurrency && section === 'cash' && renderCash()}
+      {isMainCurrency && section === 'forecast' && renderForecast()}
+      {isMainCurrency && section === 'billing' && renderBilling()}
 
       {/* Cost Code Modal */}
       {codeModal.open && (
@@ -32477,7 +32793,8 @@ interface VariationOrdersProps {
   onRemoveDrawing: (id: string) => void
 }
 
-function VariationOrdersTab(props: VariationOrdersProps) {
+// Exported only so the tab can be rendered in tests (__tests__/VariationOrdersTab.test.tsx).
+export function VariationOrdersTab(props: VariationOrdersProps) {
   const { t } = useTranslation()
   const {
     projectId,
@@ -32507,6 +32824,25 @@ function VariationOrdersTab(props: VariationOrdersProps) {
   const [section, setSection] = React.useState<VOSection>('register')
   const [expandedVO, setExpandedVO] = React.useState<Set<string>>(new Set())
   const [subTab, setSubTab] = React.useState<Record<string, VOSubTab>>({})
+  const { isPhone } = useBreakpoint()
+
+  // The currency the header figures and the Analysis show: the one most VOs are in to begin with, a switch for the others when the
+  // VOs span more than one. The register always lists every VO in its own currency (playbook #138).
+  const [chosenVoCurrency, setChosenVoCurrency] = React.useState<string | null>(null)
+  const voCurrencyList = voCurrencies(variationOrders)
+  const voCcy = effectiveVoCurrency(chosenVoCurrency, voCurrencyList)
+  const voSummary = summariseVOs(variationOrders, voCcy)
+
+  // Status chips and a search over the register, remembered for the browser tab per project; a remembered status that no VO carries
+  // any more is dropped before anything is drawn (playbook #126).
+  const [voStatusSel, setVoStatusSel] = useStatusFilter(`project-vo-register:${projectId}`)
+  const [voQuery, setVoQuery] = React.useState('')
+  const voStatusOf = (v: { status: string }) => v.status
+  const voOptions = statusOptions(variationOrders, voStatusOf, VO_STATUS_ORDER, execStatusLabel)
+  const voSelected = effectiveSelection(voStatusSel, voOptions)
+  const shownVOs = filterByStatus(variationOrders, voStatusOf, voSelected).filter((v) =>
+    matchesQuery(voQuery, v.voNumber, v.title, v.clientRef),
+  )
 
   const [voModal, setVOModal] = React.useState<{
     open: boolean
@@ -32535,8 +32871,9 @@ function VariationOrdersTab(props: VariationOrdersProps) {
     voId: string
     voNumber: string
     voValue: number
+    currencyCode: string
     contractId: string
-  }>({ open: false, voId: '', voNumber: '', voValue: 0, contractId: '' })
+  }>({ open: false, voId: '', voNumber: '', voValue: 0, currencyCode: '', contractId: '' })
   const [approvedValue, setApprovedValue] = React.useState('')
 
   const [rejectModal, setRejectModal] = React.useState<{
@@ -32722,13 +33059,13 @@ function VariationOrdersTab(props: VariationOrdersProps) {
   )
 
   const STATUS_COLOR: Record<string, string> = {
-    draft: '#94a3b8',
-    submitted: '#f59e0b',
-    under_review: '#3b82f6',
-    approved: '#22c55e',
-    rejected: '#ef4444',
-    partial: '#8b5cf6',
-    on_hold: '#f97316',
+    draft: th.textSecondary,
+    submitted: th.warning,
+    under_review: th.accentSolid,
+    approved: th.success,
+    rejected: th.danger,
+    partial: th.accentSolid,
+    on_hold: th.warning,
   }
   const CHANGE_TYPE_LABEL: Record<string, string> = {
     additional_work: t('proj.detail.additionalWork'),
@@ -32823,73 +33160,70 @@ function VariationOrdersTab(props: VariationOrdersProps) {
   // elsewhere in this sweep, since there's no single project-level VO
   // currency to default to here.
   const renderAnalysis = () => {
-    const voCcyCounts = new Map<string, number>()
-    for (const v of variationOrders) voCcyCounts.set(v.currencyCode, (voCcyCounts.get(v.currencyCode) ?? 0) + 1)
-    const voCcy = [...voCcyCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'USD'
-    const vosInCcy = variationOrders.filter((v) => v.currencyCode === voCcy)
-    const approved = vosInCcy.filter((v) => v.status === 'approved')
-    const pending = vosInCcy.filter((v) => ['submitted', 'under_review'].includes(v.status))
-    const rejected = vosInCcy.filter((v) => v.status === 'rejected')
-    const draft = vosInCcy.filter((v) => v.status === 'draft')
-    const totalApproved = approved.reduce((s, v) => s + (v.approvedValue ?? v.voValue), 0)
-    const totalPending = pending.reduce((s, v) => s + v.voValue, 0)
-    const totalRejected = rejected.reduce((s, v) => s + v.voValue, 0)
-    const totalDraft = draft.reduce((s, v) => s + v.voValue, 0)
-    const totalSchedule = approved.reduce((s, v) => s + v.scheduleImpactDays, 0)
-    const grandTotal = vosInCcy.reduce((s, v) => s + v.voValue, 0)
-
-    const byChangeType = Object.entries(
-      vosInCcy.reduce<Record<string, number>>((acc, v) => {
-        const k = v.changeType
-        acc[k] = (acc[k] ?? 0) + v.voValue
-        return acc
-      }, {}),
-    ).sort((a, b) => b[1] - a[1])
-
-    const byInitiator = Object.entries(
-      vosInCcy.reduce<Record<string, number>>((acc, v) => {
-        const k = v.initiatedBy
-        acc[k] = (acc[k] ?? 0) + v.voValue
-        return acc
-      }, {}),
-    ).sort((a, b) => b[1] - a[1])
-
+    const s = voSummary
+    const statusRows = [
+      {
+        label: t('proj.detail.approved3', { length: s.approved.count }),
+        value: s.approved.value,
+        color: th.success,
+      },
+      {
+        label: t('proj.detail.pending4', { length: s.pending.count }),
+        value: s.pending.value,
+        color: th.warning,
+      },
+      {
+        label: t('proj.detail.draft2', { length: s.draft.count }),
+        value: s.draft.value,
+        color: th.textSecondary,
+      },
+      {
+        label: t('proj.detail.rejected2', { length: s.rejected.count }),
+        value: s.rejected.value,
+        color: th.danger,
+      },
+    ]
+    const groupCard = (title: string, rows: [string, number][], labelOf: (k: string) => string) => (
+      <div style={card}>
+        <div
+          style={{ fontSize: '12px', fontWeight: 600, color: th.textPrimary, marginBottom: '8px' }}
+        >
+          {title}
+        </div>
+        {rows.map(([k, v]) => (
+          <div
+            key={k}
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              padding: '4px 0',
+              borderBottom: `1px solid ${th.border}`,
+              fontSize: '12px',
+            }}
+          >
+            <span style={{ color: th.textSecondary }}>{labelOf(k)}</span>
+            <span style={{ color: th.textPrimary, fontWeight: 500 }}>{fmt(v, voCcy)}</span>
+          </div>
+        ))}
+        {rows.length === 0 && (
+          <div style={{ color: th.textSecondary, fontSize: '12px' }}>{t('proj.detail.noData')}</div>
+        )}
+      </div>
+    )
     return (
       <div>
         <div
+          data-testid="vo-scope-note"
           style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill,minmax(160px,1fr))',
-            gap: '10px',
-            marginBottom: '16px',
+            ...card,
+            padding: '8px 12px',
+            fontSize: '12.5px',
+            color: th.textSecondary,
           }}
         >
-          {[
-            { label: t('proj.detail.totalVos'), value: String(variationOrders.length), color: th.textPrimary },
-            { label: t('proj.detail.approvedValue'), value: fmt(totalApproved, voCcy), color: '#22c55e' },
-            { label: t('proj.detail.pendingValue'), value: fmt(totalPending, voCcy), color: '#f59e0b' },
-            { label: t('proj.detail.rejected'), value: fmt(totalRejected, voCcy), color: '#ef4444' },
-            {
-              label: t('proj.detail.scheduleImpact'),
-              value: `+${totalSchedule} days`,
-              color: totalSchedule > 0 ? '#f97316' : th.textPrimary,
-            },
-          ].map((tx) => (
-            <div key={tx.label} style={{ ...card, marginBottom: 0, textAlign: 'center' }}>
-              <div
-                style={{
-                  fontSize: '10px',
-                  color: th.textSecondary,
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.04em',
-                  marginBottom: '4px',
-                }}
-              >
-                {tx.label}
-              </div>
-              <div style={{ fontSize: '20px', fontWeight: 700, color: tx.color }}>{tx.value}</div>
-            </div>
-          ))}
+          {voCurrencyList.length > 1
+            ? t('proj.detail.voScopeMany', { currency: voCcy })
+            : t('proj.detail.voScopeOne', { currency: voCcy })}
         </div>
         <div style={card}>
           <div
@@ -32902,12 +33236,7 @@ function VariationOrdersTab(props: VariationOrdersProps) {
           >
             {t('proj.detail.statusBreakdown')}
           </div>
-          {[
-            { label: t('proj.detail.approved3', { length: approved.length }), value: totalApproved, color: '#22c55e' },
-            { label: t('proj.detail.pending4', { length: pending.length }), value: totalPending, color: '#f59e0b' },
-            { label: t('proj.detail.draft2', { length: draft.length }), value: totalDraft, color: '#94a3b8' },
-            { label: t('proj.detail.rejected2', { length: rejected.length }), value: totalRejected, color: '#ef4444' },
-          ].map((row) => (
+          {statusRows.map((row) => (
             <div key={row.label} style={{ marginBottom: '10px' }}>
               <div
                 style={{
@@ -32929,8 +33258,9 @@ function VariationOrdersTab(props: VariationOrdersProps) {
                 }}
               >
                 <div
+                  data-testid="vo-status-bar"
                   style={{
-                    width: `${grandTotal > 0 ? Math.min(100, (row.value / grandTotal) * 100) : 0}%`,
+                    width: `${s.grand > 0 ? Math.min(100, (Math.abs(row.value) / s.grand) * 100) : 0}%`,
                     background: row.color,
                     height: '100%',
                   }}
@@ -32939,67 +33269,23 @@ function VariationOrdersTab(props: VariationOrdersProps) {
             </div>
           ))}
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-          <div style={card}>
-            <div
-              style={{
-                fontSize: '12px',
-                fontWeight: 600,
-                color: th.textPrimary,
-                marginBottom: '8px',
-              }}
-            >
-              {t('proj.detail.byChangeType')}
-            </div>
-            {byChangeType.map(([k, v]) => (
-              <div
-                key={k}
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  padding: '4px 0',
-                  borderBottom: `1px solid ${th.border}`,
-                  fontSize: '12px',
-                }}
-              >
-                <span style={{ color: th.textSecondary }}>{CHANGE_TYPE_LABEL[k] ?? k}</span>
-                <span style={{ color: th.textPrimary, fontWeight: 500 }}>{fmt(v, voCcy)}</span>
-              </div>
-            ))}
-            {byChangeType.length === 0 && (
-              <div style={{ color: th.textSecondary, fontSize: '12px' }}>{t('proj.detail.noData')}</div>
-            )}
-          </div>
-          <div style={card}>
-            <div
-              style={{
-                fontSize: '12px',
-                fontWeight: 600,
-                color: th.textPrimary,
-                marginBottom: '8px',
-              }}
-            >
-              {t('proj.detail.byInitiatedBy')}
-            </div>
-            {byInitiator.map(([k, v]) => (
-              <div
-                key={k}
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  padding: '4px 0',
-                  borderBottom: `1px solid ${th.border}`,
-                  fontSize: '12px',
-                }}
-              >
-                <span style={{ color: th.textSecondary }}>{INITIATED_BY_LABEL[k] ?? k}</span>
-                <span style={{ color: th.textPrimary, fontWeight: 500 }}>{fmt(v, voCcy)}</span>
-              </div>
-            ))}
-            {byInitiator.length === 0 && (
-              <div style={{ color: th.textSecondary, fontSize: '12px' }}>{t('proj.detail.noData')}</div>
-            )}
-          </div>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: isPhone ? '1fr' : '1fr 1fr',
+            gap: '12px',
+          }}
+        >
+          {groupCard(
+            t('proj.detail.byChangeType'),
+            s.byChangeType,
+            (k) => CHANGE_TYPE_LABEL[k] ?? k,
+          )}
+          {groupCard(
+            t('proj.detail.byInitiatedBy'),
+            s.byInitiator,
+            (k) => INITIATED_BY_LABEL[k] ?? k,
+          )}
         </div>
       </div>
     )
@@ -33008,23 +33294,20 @@ function VariationOrdersTab(props: VariationOrdersProps) {
   // ── Register ──────────────────────────────────────────────────────────────
   const renderRegister = () => (
     <div>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          marginBottom: '16px',
+      <ExecutionListBar
+        options={voOptions}
+        selected={voSelected}
+        total={variationOrders.length}
+        shown={shownVOs.length}
+        onToggle={(value) => {
+          setVoStatusSel(toggleStatus(voSelected, value))
         }}
-      >
-        <div style={{ fontSize: '15px', fontWeight: 600, color: th.textPrimary }}>
-          {t('proj.detail.variationOrderRegister')}
-        </div>
-        {isAdmin && (
-          <button style={vbtn()} onClick={openCreateVO}>
-            {t('proj.detail.newVo')}
-          </button>
-        )}
-      </div>
+        onClear={() => {
+          setVoStatusSel([])
+        }}
+        query={voQuery}
+        onQuery={setVoQuery}
+      />
       {variationOrders.length === 0 && (
         <div
           style={{
@@ -33038,7 +33321,7 @@ function VariationOrdersTab(props: VariationOrdersProps) {
           {t('proj.detail.noVariationOrdersYetClickNew')}
         </div>
       )}
-      {variationOrders.map((vo) => {
+      {shownVOs.map((vo) => {
         const isExpanded = expandedVO.has(vo.id)
         const st = getSubTab(vo.id)
         const sc = STATUS_COLOR[vo.status] ?? '#94a3b8'
@@ -33054,253 +33337,343 @@ function VariationOrdersTab(props: VariationOrdersProps) {
               marginBottom: '10px',
             }}
           >
-            {/* ── Header band ── */}
+            {/* ── Compact row: one line per VO; the details open on a click ── */}
             <div
+              role="button"
+              tabIndex={0}
+              aria-expanded={isExpanded}
+              data-testid={`vo-row-${vo.id}`}
+              onClick={() => {
+                toggleVO(vo.id)
+              }}
+              onKeyDown={(e) => {
+                if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                  e.preventDefault()
+                  toggleVO(vo.id)
+                }
+              }}
               style={{
-                display: 'flex',
-                justifyContent: 'space-between',
+                display: 'grid',
+                gridTemplateColumns: isPhone
+                  ? 'minmax(0, 1fr) auto'
+                  : '84px minmax(0, 1fr) 130px 118px 56px auto',
+                gap: '10px',
                 alignItems: 'center',
-                padding: '10px 14px',
+                padding: '11px 14px',
                 background: th.bgSurface,
-                gap: '8px',
-                flexWrap: 'wrap',
+                cursor: 'pointer',
               }}
             >
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '8px',
-                  flex: 1,
-                  cursor: 'pointer',
-                  flexWrap: 'wrap',
-                }}
-                onClick={() => { toggleVO(vo.id); }}
-              >
+              {!isPhone && (
                 <span
                   style={{
                     fontSize: '12px',
                     fontWeight: 700,
                     fontFamily: 'monospace',
-                    color: th.accent,
-                    letterSpacing: '0.03em',
+                    color: th.accentSolid,
                   }}
                 >
                   {vo.voNumber}
                 </span>
-                <span style={{ fontSize: '14px', fontWeight: 600, color: th.textPrimary }}>
+              )}
+              <span style={{ minWidth: 0 }}>
+                <span
+                  style={{
+                    display: 'block',
+                    fontSize: '14px',
+                    fontWeight: 600,
+                    color: th.textPrimary,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {isPhone && (
+                    <span
+                      style={{
+                        fontSize: '12px',
+                        fontFamily: 'monospace',
+                        color: th.accentSolid,
+                        marginInlineEnd: '8px',
+                      }}
+                    >
+                      {vo.voNumber}
+                    </span>
+                  )}
                   {vo.title}
                 </span>
                 <span
                   style={{
-                    fontSize: '10px',
-                    background: `${sc}18`,
-                    color: sc,
-                    border: `1px solid ${sc}50`,
-                    borderRadius: '10px',
-                    padding: '2px 8px',
-                    fontWeight: 600,
-                    textTransform: 'capitalize',
+                    display: 'block',
+                    fontSize: '12px',
+                    color: vo.rejectionReason ? th.danger : th.textSecondary,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
                     whiteSpace: 'nowrap',
                   }}
                 >
-                  {vo.status.replace(/_/g, ' ')}
+                  {vo.rejectionReason
+                    ? t('proj.detail.rejectionReason', { rejectionReason: vo.rejectionReason })
+                    : [
+                        CHANGE_TYPE_LABEL[vo.changeType] ?? vo.changeType,
+                        INITIATED_BY_LABEL[vo.initiatedBy] ?? vo.initiatedBy,
+                        vo.clientRef,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
                 </span>
+              </span>
+              {!isPhone && (
                 <span
                   style={{
-                    fontSize: '11px',
-                    color: th.textSecondary,
-                    background: th.bgCanvas,
-                    border: `1px solid ${th.border}`,
-                    borderRadius: '10px',
-                    padding: '2px 8px',
-                    whiteSpace: 'nowrap',
+                    textAlign: 'end',
+                    fontSize: '13px',
+                    fontVariantNumeric: 'tabular-nums',
+                    color: th.textPrimary,
                   }}
                 >
-                  {CHANGE_TYPE_LABEL[vo.changeType]}
+                  {fmt(vo.voValue, vo.currencyCode)}
+                  {vo.approvedValue != null && vo.approvedValue !== vo.voValue && (
+                    <span style={{ display: 'block', fontSize: '11px', color: th.success }}>
+                      {t('proj.detail.approved')} {fmt(vo.approvedValue, vo.currencyCode)}
+                    </span>
+                  )}
                 </span>
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke={th.textSecondary}
-                  strokeWidth="2.5"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+              )}
+              {!isPhone && (
+                <span>
+                  <span
+                    style={{
+                      fontSize: '11.5px',
+                      background: `${sc}18`,
+                      color: sc,
+                      border: `1px solid ${sc}50`,
+                      borderRadius: '10px',
+                      padding: '2px 9px',
+                      fontWeight: 600,
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {execStatusLabel(vo.status)}
+                  </span>
+                </span>
+              )}
+              {!isPhone && (
+                <span
                   style={{
-                    flexShrink: 0,
-                    transition: 'transform 0.15s',
-                    transform: isExpanded ? 'rotate(180deg)' : 'rotate(0deg)',
+                    textAlign: 'end',
+                    fontSize: '12px',
+                    color: vo.scheduleImpactDays > 0 ? th.warning : th.textSecondary,
                   }}
                 >
-                  <polyline points="6 9 12 15 18 9" />
-                </svg>
-              </div>
-              <div
-                style={{ display: 'flex', gap: '4px', flexShrink: 0 }}
-                onClick={(e) => { e.stopPropagation(); }}
+                  {vo.scheduleImpactDays !== 0
+                    ? `${vo.scheduleImpactDays > 0 ? '+' : ''}${vo.scheduleImpactDays}d`
+                    : '—'}
+                </span>
+              )}
+              <span
+                style={{
+                  display: 'flex',
+                  gap: '6px',
+                  alignItems: 'center',
+                  justifyContent: 'flex-end',
+                }}
+                onClick={(e) => {
+                  e.stopPropagation()
+                }}
+                onKeyDown={(e) => {
+                  e.stopPropagation()
+                }}
               >
                 {isAdmin && vo.status === 'draft' && (
-                  <button
-                    style={vbtn({ padding: '4px 12px', fontSize: '11px', background: '#f59e0b' })}
-                    onClick={() => { onSubmitVO(vo.id); }}
+                  <ActionButton
+                    size="sm"
+                    variant="solid"
+                    onClick={() => {
+                      onSubmitVO(vo.id)
+                    }}
                   >
                     {t('proj.detail.submit')}
-                  </button>
+                  </ActionButton>
                 )}
                 {isAdmin && vo.status === 'submitted' && (
-                  <button
-                    style={vbtn({ padding: '4px 12px', fontSize: '11px', background: '#3b82f6' })}
-                    onClick={() => { onSetVOStatus(vo.id, 'under_review'); }}
+                  <ActionButton
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      onSetVOStatus(vo.id, 'under_review')
+                    }}
                   >
                     {t('proj.detail.underReview')}
-                  </button>
+                  </ActionButton>
                 )}
-                {isAdmin && ['submitted', 'under_review'].includes(vo.status) && (
-                  <>
-                    <button
-                      style={vbtn({ padding: '4px 12px', fontSize: '11px', background: '#22c55e' })}
-                      onClick={() => {
-                        setApproveModal({
-                          open: true,
-                          voId: vo.id,
-                          voNumber: vo.voNumber,
-                          voValue: vo.voValue,
-                          contractId:
-                            vo.contractId ?? (contracts.length === 1 ? contracts[0].id : ''),
-                        })
-                        setApprovedValue(String(vo.voValue))
-                      }}
-                    >
-                      {t('proj.detail.approve')}
-                    </button>
-                    <button
-                      style={vbtn({ padding: '4px 12px', fontSize: '11px', background: '#ef4444' })}
-                      onClick={() => {
-                        setRejectModal({ open: true, voId: vo.id, voNumber: vo.voNumber })
-                        setRejectReason('')
-                      }}
-                    >
-                      {t('proj.detail.reject')}
-                    </button>
-                  </>
+                {isAdmin && isWaitingVO(vo.status) && (
+                  <ActionButton
+                    size="sm"
+                    variant="solid"
+                    onClick={() => {
+                      setApproveModal({
+                        open: true,
+                        voId: vo.id,
+                        voNumber: vo.voNumber,
+                        voValue: vo.voValue,
+                        currencyCode: vo.currencyCode,
+                        contractId:
+                          vo.contractId ?? (contracts.length === 1 ? contracts[0].id : ''),
+                      })
+                      setApprovedValue(String(vo.voValue))
+                    }}
+                  >
+                    {t('proj.detail.approve')}
+                  </ActionButton>
                 )}
                 {isAdmin && (
-                  <button
-                    style={vbtn({
-                      padding: '4px 12px',
-                      fontSize: '11px',
-                      background: 'transparent',
-                      color: th.textSecondary,
-                      border: `1px solid ${th.border}`,
-                    })}
-                    onClick={() => { openEditVO(vo); }}
-                  >
-                    {t('proj.detail.edit')}
-                  </button>
-                )}
-                {isAdmin && vo.status === 'draft' && (
-                  <button
-                    style={vbtn({ padding: '4px 12px', fontSize: '11px', background: '#ef4444' })}
-                    onClick={() =>
-                      { setConfirmDel({
-                        message: t('proj.detail.delete7', { voNumber: vo.voNumber }),
-                        onConfirm: () => { onDeleteVO(vo.id); },
-                      }); }
-                    }
-                  >
-                    {t('proj.detail.del')}
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* ── Metadata band ── */}
-            <div
-              style={{
-                display: 'flex',
-                gap: '0',
-                borderTop: `1px solid ${th.border}`,
-                background: th.bgCanvas,
-                flexWrap: 'wrap',
-              }}
-            >
-              {[
-                { label: t('proj.detail.value'), value: fmt(vo.voValue, vo.currencyCode), color: th.textPrimary },
-                ...(vo.approvedValue != null
-                  ? [{ label: t('proj.detail.approved'), value: fmt(vo.approvedValue, vo.currencyCode), color: '#22c55e' }]
-                  : []),
-                ...(vo.appliedValue != null && vo.contractId
-                  ? [
+                  <RowMenu
+                    ariaLabel={t('proj.detail.voRowActions', { name: vo.voNumber })}
+                    items={[
                       {
-                        label: t('proj.detail.contract'),
-                        value: contracts.find((c) => c.id === vo.contractId)?.contractNumber ?? '—',
-                        color: '#22c55e',
+                        label: t('proj.detail.edit'),
+                        onClick: () => {
+                          openEditVO(vo)
+                        },
                       },
-                    ]
-                  : []),
-                ...(vo.scheduleImpactDays !== 0
-                  ? [
-                      {
-                        label: t('proj.detail.schedule'),
-                        value: `${vo.scheduleImpactDays > 0 ? '+' : ''}${vo.scheduleImpactDays}d`,
-                        color: vo.scheduleImpactDays > 0 ? '#f97316' : '#22c55e',
-                      },
-                    ]
-                  : []),
-                {
-                  label: t('proj.detail.from'),
-                  value: INITIATED_BY_LABEL[vo.initiatedBy],
-                  color: th.textSecondary,
-                },
-                ...(vo.clientRef
-                  ? [{ label: t('proj.detail.ref'), value: vo.clientRef, color: th.textSecondary }]
-                  : []),
-                ...(vo.receivedDate
-                  ? [{ label: t('proj.detail.received'), value: vo.receivedDate, color: th.textSecondary }]
-                  : []),
-              ].map((m) => (
-                <div
-                  key={m.label}
+                      ...(isWaitingVO(vo.status)
+                        ? [
+                            {
+                              label: t('proj.detail.reject'),
+                              tone: 'danger' as const,
+                              onClick: () => {
+                                setRejectModal({ open: true, voId: vo.id, voNumber: vo.voNumber })
+                                setRejectReason('')
+                              },
+                            },
+                          ]
+                        : []),
+                      ...(vo.status === 'draft'
+                        ? [
+                            {
+                              label: t('proj.detail.delete'),
+                              tone: 'danger' as const,
+                              onClick: () => {
+                                setConfirmDel({
+                                  message: t('proj.detail.delete7', { voNumber: vo.voNumber }),
+                                  onConfirm: () => {
+                                    onDeleteVO(vo.id)
+                                  },
+                                })
+                              },
+                            },
+                          ]
+                        : []),
+                    ]}
+                  />
+                )}
+              </span>
+              {isPhone && (
+                <span
                   style={{
-                    padding: '7px 14px',
-                    borderInlineEnd: `1px solid ${th.border}`,
+                    gridColumn: '1 / -1',
+                    display: 'flex',
+                    gap: '10px',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
                     fontSize: '12px',
+                    color: th.textSecondary,
                   }}
                 >
                   <span
                     style={{
-                      color: th.textSecondary,
-                      fontSize: '10px',
-                      textTransform: 'uppercase',
+                      fontSize: '11.5px',
+                      background: `${sc}18`,
+                      color: sc,
+                      border: `1px solid ${sc}50`,
+                      borderRadius: '10px',
+                      padding: '2px 9px',
                       fontWeight: 600,
-                      marginInlineEnd: '5px',
                     }}
                   >
-                    {m.label}
+                    {execStatusLabel(vo.status)}
                   </span>
-                  <span style={{ color: m.color, fontWeight: 500 }}>{m.value}</span>
-                </div>
-              ))}
+                  <span style={{ color: th.textPrimary, fontVariantNumeric: 'tabular-nums' }}>
+                    {fmt(vo.voValue, vo.currencyCode)}
+                  </span>
+                  {vo.scheduleImpactDays !== 0 && (
+                    <span>
+                      {vo.scheduleImpactDays > 0 ? '+' : ''}
+                      {vo.scheduleImpactDays}d
+                    </span>
+                  )}
+                </span>
+              )}
             </div>
-
-            {/* ── Rejection notice ── */}
-            {vo.rejectionReason && (
-              <div
-                style={{
-                  padding: '8px 14px',
-                  background: '#ef444412',
-                  borderTop: `1px solid #ef444430`,
-                  fontSize: '12px',
-                  color: '#ef4444',
-                }}
-              >{t('proj.detail.rejectionReason', { rejectionReason: vo.rejectionReason })}</div>
-            )}
 
             {/* ── Expanded content ── */}
             {isExpanded && (
               <div style={{ borderTop: `1px solid ${th.border}` }}>
+                {/* Facts: what the metadata band used to show on every VO */}
+                <div
+                  data-testid={`vo-facts-${vo.id}`}
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
+                    gap: '8px 16px',
+                    padding: '10px 14px',
+                    background: th.bgCanvas,
+                    borderBottom: `1px solid ${th.border}`,
+                    fontSize: '12px',
+                  }}
+                >
+                  {[
+                    ...(vo.approvedValue != null
+                      ? [
+                          {
+                            label: t('proj.detail.approved'),
+                            value: fmt(vo.approvedValue, vo.currencyCode),
+                          },
+                        ]
+                      : []),
+                    ...(vo.appliedValue != null && vo.contractId
+                      ? [
+                          {
+                            label: t('proj.detail.contract'),
+                            value:
+                              contracts.find((c) => c.id === vo.contractId)?.contractNumber ?? '—',
+                          },
+                        ]
+                      : []),
+                    {
+                      label: t('proj.detail.from'),
+                      value: INITIATED_BY_LABEL[vo.initiatedBy] ?? vo.initiatedBy,
+                    },
+                    ...(vo.clientRef ? [{ label: t('proj.detail.ref'), value: vo.clientRef }] : []),
+                    ...(vo.receivedDate
+                      ? [{ label: t('proj.detail.received'), value: vo.receivedDate }]
+                      : []),
+                    ...(vo.scheduleImpactDays !== 0
+                      ? [
+                          {
+                            label: t('proj.detail.schedule'),
+                            value: `${vo.scheduleImpactDays > 0 ? '+' : ''}${vo.scheduleImpactDays}d`,
+                          },
+                        ]
+                      : []),
+                  ].map((m) => (
+                    <span key={m.label}>
+                      <span
+                        style={{
+                          color: th.textSecondary,
+                          fontSize: '10px',
+                          textTransform: 'uppercase',
+                          fontWeight: 600,
+                          marginInlineEnd: '6px',
+                        }}
+                      >
+                        {m.label}
+                      </span>
+                      <span style={{ color: th.textPrimary, fontWeight: 500 }}>{m.value}</span>
+                    </span>
+                  ))}
+                </div>
                 {/* Info fields */}
                 {(vo.description ?? vo.impactAnalysis ?? vo.technicalNotes) && (
                   <div
@@ -33815,37 +34188,29 @@ function VariationOrdersTab(props: VariationOrdersProps) {
 
   return (
     <div style={{ fontFamily: 'system-ui,sans-serif', color: th.textPrimary }}>
-      <div
-        style={{
-          display: 'flex',
-          gap: '2px',
-          borderBottom: `1px solid ${th.border}`,
-          marginBottom: '20px',
-        }}
-      >
-        {(
-          [
-            ['register', t('proj.detail.register2', { length: variationOrders.length })],
-            ['analysis', t('proj.detail.analysis')],
-          ] as [VOSection, string][]
-        ).map(([key, label]) => (
-          <button
-            key={key}
-            onClick={() => { setSection(key); }}
-            style={{
-              padding: '8px 16px',
-              border: 'none',
-              cursor: 'pointer',
-              fontSize: '12px',
-              fontWeight: section === key ? 600 : 400,
-              color: section === key ? th.accent : th.textSecondary,
-              background: 'transparent',
-              borderBottom: `2px solid ${section === key ? th.accent : 'transparent'}`,
-            }}
-          >
-            {label}
-          </button>
-        ))}
+      <VariationHeader
+        summary={voSummary}
+        currencies={voCurrencyList}
+        currency={voCcy}
+        onCurrency={setChosenVoCurrency}
+        onNew={isAdmin && section === 'register' ? openCreateVO : null}
+        isPhone={isPhone}
+      />
+      <div style={{ marginTop: '16px' }}>
+        <ProjectSectionTabs<VOSection>
+          items={[
+            {
+              key: 'register',
+              label: t('proj.detail.register'),
+              count: variationOrders.length,
+            },
+            { key: 'analysis', label: t('proj.detail.analysis'), count: 0 },
+          ]}
+          primaryKeys={['register', 'analysis']}
+          active={section}
+          onChange={setSection}
+          ariaLabel={t('proj.detail.voSectionsLabel')}
+        />
       </div>
 
       {section === 'register' && renderRegister()}
@@ -34083,7 +34448,13 @@ function VariationOrdersTab(props: VariationOrdersProps) {
         >
           <div style={{ ...modalBox, maxWidth: '380px' }} onClick={(e) => { e.stopPropagation(); }}>
             {mHdr(t('proj.detail.approve2', { voNumber: approveModal.voNumber }))}
-            <div style={{ fontSize: '13px', color: th.textSecondary, marginBottom: '12px' }}><Trans i18nKey="proj.detail.submittedValue" values={{ value: fmt(approveModal.voValue) }} components={[<strong style={{ color: th.textPrimary }} />]} /></div>
+            <div style={{ fontSize: '13px', color: th.textSecondary, marginBottom: '12px' }}>
+              <Trans
+                i18nKey="proj.detail.submittedValue"
+                values={{ value: fmt(approveModal.voValue, approveModal.currencyCode) }}
+                components={[<strong style={{ color: th.textPrimary }} />]}
+              />
+            </div>
             {voff(
               t('proj.detail.approvedValue2'),
               <input

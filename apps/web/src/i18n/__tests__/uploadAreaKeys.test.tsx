@@ -1,5 +1,5 @@
 // The upload areas of the project tabs (Bidding Stage, Attachments, Preliminary Engineering) rendered
-// the raw key "proj.detail.dropZipHereOr" etc. on screen: those <Trans> keys had no text in either
+// the raw key "proj.detail.dropZipHereOr" (since replaced by bidDropAny) etc. on screen: those <Trans> keys had no text in either
 // locale file (playbook #26). This renders the real components, in both languages, and checks the
 // text is words, with the highlighted part where the component puts it.
 import { describe, it, expect, afterEach } from 'vitest'
@@ -8,7 +8,7 @@ import { Trans } from 'react-i18next'
 import i18n from '../index'
 
 const KEYS = [
-  'proj.detail.dropZipHereOr',
+  'proj.detail.bidDropAny',
   'proj.detail.dropFileOr',
   'proj.detail.dropFileHereOr',
   'proj.detail.willBeTaggedAsExcelPdf',

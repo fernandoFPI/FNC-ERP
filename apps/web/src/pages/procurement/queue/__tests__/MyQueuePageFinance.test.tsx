@@ -212,12 +212,15 @@ describe('"Needs My Approval"', () => {
 })
 
 describe('who is asked', () => {
-  it('a person with no finance permission is shown nothing from Finance and the service is not asked', async () => {
+  it('a person with no finance permission is shown nothing from Finance and the service is asked only for what was handed to them', async () => {
     h.allowed = new Set()
     await renderPage()
     for (const n of ['EXP-SUBMITTED', 'EXP-FUNDING', 'ADV-PENDING', 'ADV-CASH', 'SET-1'])
       expect(shown(n)).toBe(false)
-    expect(h.get).not.toHaveBeenCalled()
+    // The one question every signed-in person is asked (migration 339): the claims assigned to THEM for a department review.
+    expect(h.get.mock.calls.map((c) => c[0])).toEqual([
+      '/finance/expense-claims/awaiting-my-review',
+    ])
   })
 
   it('an advance approver sees pending requests but not the cash-issue list', async () => {
@@ -286,5 +289,104 @@ describe('the rows', () => {
     expect(document.body.textContent).not.toMatch(/queue\.(act|kind|role|advanceRequest)/)
     expect(screen.getAllByText('الموافقة على طلب السلفة').length).toBeGreaterThan(0)
     expect(screen.getAllByText('صرف نقد السلفة').length).toBeGreaterThan(0)
+  })
+})
+
+// "Assign to department" (migration 339, playbook #143): an expense claim handed to THIS person for a first approval. They usually hold no
+// finance permission, so the assignment itself is what puts it in their queue, and the row opens their own page outside /finance.
+describe('a claim assigned to me for a department review', () => {
+  const REVIEW_URL = '/finance/expense-claims/awaiting-my-review'
+  function assignedToMe(rows: unknown[]) {
+    const base = h.get.getMockImplementation()
+    if (!base) throw new Error('the finance mock is not set')
+    h.get.mockImplementation((url: string, opts?: { params?: { status?: string } }) =>
+      url === REVIEW_URL ? Promise.resolve({ data: rows }) : base(url, opts),
+    )
+  }
+  const rowOfClaim = (number: string) => {
+    const row = screen.getByText(number).closest('tr')
+    if (!row) throw new Error(`no row for ${number}`)
+    return row
+  }
+
+  it('shows it to a person with no finance permission, worded as their review', async () => {
+    h.allowed = new Set()
+    assignedToMe([claim('c9', 'EXP-ASSIGNED', 'submitted')])
+    await renderPage()
+    const row = rowOfClaim('EXP-ASSIGNED')
+    expect(row).toHaveTextContent('Review expense claim (assigned to you)')
+    expect(row).toHaveTextContent('Reviewer')
+    expect(row).toHaveTextContent('Department review')
+  })
+
+  it('opens their own review page, not the finance claim page they cannot open', async () => {
+    h.allowed = new Set()
+    assignedToMe([claim('c9', 'EXP-ASSIGNED', 'submitted')])
+    await renderPage()
+    fireEvent.click(screen.getByText('EXP-ASSIGNED'))
+    expect(h.navigate).toHaveBeenCalledWith('/expense-review/c9')
+  })
+
+  it('counts it under "Needs My Approval": it is the sign-off asked of them', async () => {
+    h.allowed = new Set()
+    assignedToMe([claim('c9', 'EXP-ASSIGNED', 'submitted')])
+    await renderPage()
+    expect(screen.getByRole('button', { name: /needs my approval/i })).toHaveTextContent('1')
+  })
+
+  it('does not list a claim twice for an approver who is also the assignee: the claim page they can open carries the review', async () => {
+    assignedToMe([claim('c1', 'EXP-SUBMITTED', 'submitted')])
+    await renderPage()
+    expect(screen.getAllByText('EXP-SUBMITTED')).toHaveLength(1)
+    fireEvent.click(screen.getByText('EXP-SUBMITTED'))
+    expect(h.navigate).toHaveBeenCalledWith('/finance/expense-claims/c1')
+  })
+
+  it('tells an approver a claim is waiting for the department review instead of offering to approve it', async () => {
+    const base = h.get.getMockImplementation()
+    if (!base) throw new Error('the finance mock is not set')
+    h.get.mockImplementation((url: string, opts?: { params?: { status?: string } }) =>
+      url === '/finance/expense-claims' && opts?.params?.status === 'submitted'
+        ? Promise.resolve({
+            data: [{ ...claim('c1', 'EXP-SUBMITTED', 'submitted'), dept_review_status: 'pending' }],
+          })
+        : base(url, opts),
+    )
+    await renderPage()
+    const row = rowOfClaim('EXP-SUBMITTED')
+    expect(row).toHaveTextContent('Waiting for department review')
+    expect(row).not.toHaveTextContent('Approve expense claim')
+  })
+
+  it('an approver whose claim is not assigned still sees "Approve expense claim"', async () => {
+    await renderPage()
+    const row = rowOfClaim('EXP-SUBMITTED')
+    expect(row).toHaveTextContent('Approve expense claim')
+    expect(row).not.toHaveTextContent('Waiting for department review')
+  })
+
+  it('keeps the rest of the queue when the assigned-claims call fails', async () => {
+    const base = h.get.getMockImplementation()
+    if (!base) throw new Error('the finance mock is not set')
+    h.get.mockImplementation((url: string, opts?: { params?: { status?: string } }) =>
+      url === REVIEW_URL ? Promise.reject(new Error('boom')) : base(url, opts),
+    )
+    await renderPage()
+    expect(shown('EXP-SUBMITTED')).toBe(true)
+    expect(shown('ADV-PENDING')).toBe(true)
+  })
+
+  it('says it in Arabic with no raw key on the page', async () => {
+    h.allowed = new Set()
+    assignedToMe([claim('c9', 'EXP-ASSIGNED', 'submitted')])
+    await act(async () => {
+      await i18n.changeLanguage('ar')
+    })
+    await renderPage()
+    await waitFor(() => {
+      expect(shown('EXP-ASSIGNED')).toBe(true)
+    })
+    expect(document.body.textContent).not.toMatch(/deptReview\./)
+    expect(screen.getAllByText('مراجعة مطالبة المصروفات (أُحيلت إليك)').length).toBeGreaterThan(0)
   })
 })

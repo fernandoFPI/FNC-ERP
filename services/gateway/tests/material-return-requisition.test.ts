@@ -16,6 +16,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { pool } from '@fnc-erp/db'
 import { resolvers } from '../src/graphql/resolvers.js'
+import { confirmCheck } from './review-helpers.js'
 
 const TEST_COMPANY_ID = 'f0000000-0000-0000-0000-000000000009'
 const FACTORY_COMPANY_ID = 'f0000000-0000-0000-0000-000000000010'
@@ -118,6 +119,7 @@ async function makeStoreOut(opts: { qty: number; source: 'own' | 'factory'; conf
     },
     ctx as never,
   )
+  await confirmCheck(reqId, ctx)
   await resolvers.Mutation.approveRequisition(null, { id: reqId }, ctx as never)
 
   const issueId = (

@@ -49,6 +49,16 @@ function notificationPath(n: AppNotification): string {
   // Explicit deep-link from backend always wins
   if (link) return link
 
+  // Every requisition notice (inventory check, pricing, review, department review, ...): the worker stores
+  // { requisitionId, requisitionNumber } for all of them (see outbox-processor.ts's "Requisition pricing-pipeline
+  // notifications" block), so they all open the requisition. They used to fall through to the dashboard.
+  if (n.type.startsWith('REQ_')) {
+    const requisitionId = pick(d, 'requisitionId', 'requisition_id')
+    return requisitionId
+      ? `/procurement/requisitions/${requisitionId}`
+      : '/procurement/queue?filter=approval'
+  }
+
   switch (n.type) {
     // Purchase orders — every PO workflow event (see outbox-processor.ts's
     // "PO workflow notifications" block) stores { poId, poNumber } in data.

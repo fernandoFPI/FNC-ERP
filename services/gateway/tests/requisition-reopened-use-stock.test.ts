@@ -1,4 +1,4 @@
-// "Use stock instead" in a review reopened for a purchase order Finance sent back (playbook #143). Finance flags a line ("use it from
+// "Use stock instead" in a review reopened for a purchase order Finance sent back (playbook #145). Finance flags a line ("use it from
 // factory"); the organizer covers all of it, or part of it, from stock instead of its purchase. The purchase is removed at once and the
 // stock reserved, the PO line stays on the returned purchase order until the review is approved and then leaves it, the Store Out is
 // made only at that approval, and Undo puts everything back while the review is open.
@@ -11,7 +11,7 @@ import { ApolloServer } from '@apollo/server'
 import { pool } from '@fnc-erp/db'
 import { typeDefs } from '../src/graphql/schema.js'
 import { resolvers } from '../src/graphql/resolvers.js'
-import { passReview } from './review-helpers.js'
+import { confirmCheck, toLegacyReview } from './review-helpers.js'
 
 const COMPANY_ID = 'f0000000-0000-0000-0000-000000000009'
 const EMAIL_PREFIX = 'reopen-stock-test-'
@@ -21,8 +21,8 @@ const FILE_PREFIX = 'reopsttest/'
 const SKU_PREFIX = 'REOPSTTEST-SKU-'
 const LOC_PREFIX = 'REOPSTTEST-LOC-'
 
-type Who = 'organizer' | 'buyer' | 'admin'
-const WHO: Who[] = ['organizer', 'buyer', 'admin']
+type Who = 'organizer' | 'buyer' | 'admin' | 'keeper'
+const WHO: Who[] = ['organizer', 'buyer', 'admin', 'keeper']
 const userIds = {} as Record<Who, string>
 let projectId: string
 let vendorA: string
@@ -47,6 +47,7 @@ const asAdmin = (who: Who): TestCtx => ctxFor(who, 'system_admin')
 const server = new ApolloServer<TestCtx>({ typeDefs, resolvers })
 type Mut = Record<string, (...a: unknown[]) => Promise<unknown>>
 const M = resolvers.Mutation as unknown as Mut
+const Q = resolvers.Query as unknown as Mut
 
 async function makeReceipt(): Promise<string> {
   const f = await pool.query<{ id: string }>(
@@ -58,6 +59,8 @@ async function makeReceipt(): Promise<string> {
 }
 
 async function cleanup(): Promise<void> {
+  await pool.query(`DELETE FROM po_position_assignments WHERE employee_id IN (SELECT id FROM employees WHERE company_id=$1 AND employee_number LIKE $2)`, [COMPANY_ID, `${CODE_PREFIX}%`])
+  await pool.query(`DELETE FROM employees WHERE company_id=$1 AND employee_number LIKE $2`, [COMPANY_ID, `${CODE_PREFIX}%`])
   const reqs = `SELECT id FROM requisitions WHERE company_id=$1 AND organizer_id IN (SELECT id FROM users WHERE email LIKE $2)`
   const params = [COMPANY_ID, `${EMAIL_PREFIX}%`]
   await pool.query(
@@ -99,6 +102,17 @@ beforeAll(async () => {
     userIds[who] = r.rows[0]!.id
   }
   await cleanup()
+  // a company-wide store keeper: a plain user holding the store_keeper position
+  const keeperEmp = await pool.query<{ id: string }>(
+    `INSERT INTO employees (company_id, user_id, first_name, last_name, hire_date, employee_number)
+     VALUES ($1,$2,'Keeper','Tester',CURRENT_DATE,$3) RETURNING id`,
+    [COMPANY_ID, userIds.keeper, `${CODE_PREFIX}KEEPER`],
+  )
+  await pool.query(
+    `INSERT INTO po_position_assignments (company_id, employee_id, position, department_id, branch_id, is_active, assigned_by)
+     VALUES ($1,$2,'store_keeper',NULL,NULL,true,$3)`,
+    [COMPANY_ID, keeperEmp.rows[0]!.id, userIds.admin],
+  )
   projectId = (
     await pool.query<{ id: string }>(
       `INSERT INTO projects (company_id, code, name, status, created_by) VALUES ($1,$2,'Reopened stock test project','approved',$3) RETURNING id`,
@@ -169,6 +183,8 @@ async function reachFinanceReview(opts: { partStock?: boolean; twoPurchases?: bo
     asAdmin('organizer'),
   )) as { id: string }
   await M.submitRequisitionDirectSupply(null, { id: created.id }, asAdmin('organizer'))
+  // the organizer's check now sits between the submission and the approval (playbook #144)
+  await confirmCheck(created.id, ctxFor('organizer'))
   await M.approveRequisition(null, { id: created.id }, ctxFor('admin'))
   const lines = (await pool.query<{ id: string }>(`SELECT id FROM po_lines WHERE requisition_id=$1 ORDER BY line_number`, [created.id])).rows.map((r) => r.id)
   await pool.query(`UPDATE po_lines SET product_id=$2 WHERE id = ANY($1::uuid[])`, [[lines[0], lines[1]], productId])
@@ -198,14 +214,15 @@ async function reachFinanceReview(opts: { partStock?: boolean; twoPurchases?: bo
     // Line 1 was lowered to 3 and the other 2 taken from stock in the FIRST review, so when the orders are made the item stays on
     // the requisition (as the stock part) and its purchase becomes a separate line of the order made from it.
     await setStock(50, 0)
+    // Finish Buying now forks straight to Sourcing, so the review after buying is rebuilt the way the leftover reviews are (playbook #144)
+    await toLegacyReview(created.id, lines)
     await M.editReviewPurchase(null, { purchaseId: purchases[0], qty: 3 }, ctxFor('organizer'))
     await M.takeReviewLineFromStock(null, { requisitionId: created.id, lineId: lines[0], sourceLocationId: locationId, qty: 2 }, ctxFor('organizer'))
     await M.submitReviewForApproval(null, { requisitionId: created.id }, ctxFor('organizer'))
     await M.approveReviewStock(null, { requisitionId: created.id }, ctxFor('admin'))
     await M.approveReview(null, { requisitionId: created.id }, ctxFor('admin'))
-  } else {
-    await passReview(created.id, ctxFor('organizer'))
   }
+  // otherwise the purchase orders were already made, straight to Sourcing, when the last purchase was recorded
   const pos = await pool.query<{ id: string; po_number: string; vendor_id: string }>(`SELECT id, po_number, vendor_id FROM purchase_orders WHERE requisition_id=$1`, [created.id])
   const a = pos.rows.find((p) => p.vendor_id === vendorA)!
   const b = pos.rows.find((p) => p.vendor_id === vendorB)!
@@ -295,7 +312,8 @@ describe('use stock instead of the whole purchase', () => {
     await replace(f, f.lines[0]!)
     await submit(f)
     await expect(M.approveReview(null, { requisitionId: f.reqId }, ctxFor('admin'))).rejects.toThrow(/store keeper/i)
-    expect(await reqStatus(f.reqId)).toBe('review_approval')
+    // a Finance return is approved at Pending approval (playbook #144)
+    expect(await reqStatus(f.reqId)).toBe('pending_approval')
     expect(await storeOutLines(f.reqId)).toHaveLength(0)
     await approve(f)
 
@@ -524,7 +542,8 @@ describe('what it refuses, with nothing changed', () => {
     await submit(f)
     await M.approveReviewStock(null, { requisitionId: f.reqId }, ctxFor('admin'))
     await expect(M.approveReview(null, { requisitionId: f.reqId }, ctxFor('admin'))).rejects.toThrow(/no items/)
-    expect(await reqStatus(f.reqId)).toBe('review_approval')
+    // a Finance return is approved at Pending approval (playbook #144)
+    expect(await reqStatus(f.reqId)).toBe('pending_approval')
     expect((await poRow(f.poA)).status).toBe('returned_to_organizer')
     expect(await storeOutLines(f.reqId)).toHaveLength(0)
   })
@@ -554,5 +573,51 @@ describe('the real schema', () => {
     const r = (res.body.singleResult.data as { requisition: { lines: { id: string; review_can_undo_stock: boolean }[]; review: { reopened_pos: { id: string }[] } } }).requisition
     expect(r.lines.find((l) => l.id === f.lines[0])!.review_can_undo_stock).toBe(true)
     expect(r.review.reopened_pos.map((p) => p.id)).toEqual([f.poA])
+  })
+})
+
+describe("the store keeper's sign-off in the approval of a Finance return (playbook #144)", () => {
+  const flagFor = async (reqId: string, who: Who): Promise<boolean> => {
+    const res = await server.executeOperation(
+      { query: `query($id: ID!) { requisition(id: $id) { review { caller_can_decide_stock } } }`, variables: { id: reqId } },
+      { contextValue: ctxFor(who) },
+    )
+    if (res.body.kind !== 'single') throw new Error('unexpected response')
+    expect(res.body.singleResult.errors).toBeUndefined()
+    // `review` is null when this requisition is not in a review at all
+    return (res.body.singleResult.data as { requisition: { review: { caller_can_decide_stock: boolean } | null } }).requisition.review?.caller_can_decide_stock ?? false
+  }
+  const inQueue = async (reqId: string, who: Who): Promise<boolean> =>
+    ((await Q.myRequisitionApprovalQueue(null, {}, ctxFor(who))) as { id: string }[]).some((r) => r.id === reqId)
+
+  it('is offered and queued at Pending approval while a purchase order is held, and a plain store keeper can sign', async () => {
+    const f = await reopened()
+    await replace(f, f.lines[0]!)
+    await submit(f)
+    expect(await reqStatus(f.reqId)).toBe('pending_approval')
+    // the page flag: the store keeper, not the organizer
+    expect(await flagFor(f.reqId, 'keeper')).toBe(true)
+    expect(await flagFor(f.reqId, 'organizer')).toBe(false)
+    // the queue: the store keeper sees it until they sign
+    expect(await inQueue(f.reqId, 'keeper')).toBe(true)
+    await M.approveReviewStock(null, { requisitionId: f.reqId }, ctxFor('keeper'))
+    const log = await pool.query<{ from_status: string; to_status: string; actor_position: string }>(
+      `SELECT from_status, to_status, actor_position FROM requisition_approval_log WHERE requisition_id=$1 AND action='approve_stock_review'`,
+      [f.reqId],
+    )
+    expect(log.rows).toEqual([{ from_status: 'pending_approval', to_status: 'pending_approval', actor_position: 'store_keeper' }])
+    expect(await inQueue(f.reqId, 'keeper')).toBe(false)
+    // and the administrator can now approve
+    await M.approveReview(null, { requisitionId: f.reqId }, ctxFor('admin'))
+    expect(await reqStatus(f.reqId)).not.toBe('pending_approval')
+  })
+
+  it('is not offered to a store keeper once no purchase order is held (an ordinary approval is not theirs)', async () => {
+    const f = await reopened()
+    await replace(f, f.lines[0]!)
+    await submit(f)
+    await pool.query(`UPDATE purchase_orders SET status='finance_review' WHERE requisition_id=$1`, [f.reqId])
+    expect(await flagFor(f.reqId, 'keeper')).toBe(false)
+    await expect(M.approveReviewStock(null, { requisitionId: f.reqId }, ctxFor('keeper'))).rejects.toThrow(/not waiting/)
   })
 })

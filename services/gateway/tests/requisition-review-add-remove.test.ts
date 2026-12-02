@@ -11,6 +11,7 @@ import { ApolloServer } from '@apollo/server'
 import { pool } from '@fnc-erp/db'
 import { typeDefs } from '../src/graphql/schema.js'
 import { resolvers } from '../src/graphql/resolvers.js'
+import { confirmCheck, toLegacyReview } from './review-helpers.js'
 
 const COMPANY_ID = 'f0000000-0000-0000-0000-000000000009'
 const OTHER_COMPANY_ID = 'f0000000-0000-0000-0000-000000000010'
@@ -156,6 +157,7 @@ async function reachReview(by: Who = 'buyer', currencies: [string, string] = ['U
     asAdmin('organizer'),
   )) as { id: string }
   await M.submitRequisitionDirectSupply(null, { id: created.id }, asAdmin('organizer'))
+  await confirmCheck(created.id, ctxFor('admin'))
   await M.approveRequisition(null, { id: created.id }, ctxFor('admin'))
   const lines = await lineIds(created.id)
   const purchases: string[] = []
@@ -176,7 +178,10 @@ async function reachReview(by: Who = 'buyer', currencies: [string, string] = ['U
     )) as { id: string }
     purchases.push(p.id)
   }
-  expect(await statusOf(created.id)).toBe('organizer_review')
+  // Finish Buying now forks the purchase orders straight to Sourcing (playbook #144)
+  expect(await statusOf(created.id)).toBe('sourcing')
+  // the review after buying is only reached through a leftover now (playbook #144): rebuild that state
+  await toLegacyReview(created.id, lines)
   return { reqId: created.id, lines, purchases }
 }
 

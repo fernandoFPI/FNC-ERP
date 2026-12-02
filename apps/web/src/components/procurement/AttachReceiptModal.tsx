@@ -7,7 +7,10 @@ import { Modal } from '../ui/Modal'
 import { ActionButton } from '../ui/ActionButton'
 import { ChipButton } from '../ui/ChipButton'
 import { ReceiptDropZone } from './ReceiptDropZone'
-import { ATTACH_REVIEW_PURCHASE_RECEIPT } from '../../graphql/requisitions'
+import {
+  ATTACH_REVIEW_PURCHASE_RECEIPT,
+  REPLACE_REVIEW_PURCHASE_RECEIPT,
+} from '../../graphql/requisitions'
 import { useReceiptUpload } from '../../hooks/useReceiptUpload'
 import { useRequisitionReceiptPhotos } from '../../hooks/useRequisitionReceiptPhotos'
 import { uploadErrorDetail } from '../../lib/uploadMimeType'
@@ -20,6 +23,8 @@ import { uploadErrorDetail } from '../../lib/uploadMimeType'
 interface Props {
   /** The purchase to give a receipt, or null while the dialog is closed. */
   purchase: { id: string; label: string } | null
+  /** True when the purchase already has a receipt and this one replaces it (migration 338, playbook #141). */
+  replacing?: boolean
   /** The requisition's other purchases, whose photos can be reused. */
   others: readonly { id: string; caption: string }[]
   onClose: () => void
@@ -29,12 +34,20 @@ interface Props {
 
 type Mode = 'upload' | 'reuse'
 
-export function AttachReceiptModal({ purchase, others, onClose, onAttached }: Props) {
+export function AttachReceiptModal({
+  purchase,
+  replacing = false,
+  others,
+  onClose,
+  onAttached,
+}: Props) {
   const { t } = useTranslation()
   const { theme } = useTheme()
   const addToast = useToastStore((s) => s.addToast)
   const upload = useReceiptUpload()
-  const [attach] = useMutation(ATTACH_REVIEW_PURCHASE_RECEIPT)
+  const [attach] = useMutation(
+    replacing ? REPLACE_REVIEW_PURCHASE_RECEIPT : ATTACH_REVIEW_PURCHASE_RECEIPT,
+  )
   const [mode, setMode] = useState<Mode>('upload')
   const [file, setFile] = useState<File | null>(null)
   const [picked, setPicked] = useState<string | null>(null)
@@ -53,7 +66,10 @@ export function AttachReceiptModal({ purchase, others, onClose, onAttached }: Pr
 
   const finish = () => {
     setBusy(false)
-    addToast({ message: t('req.review.toastReceiptAttached'), type: 'success' })
+    addToast({
+      message: t(replacing ? 'req.review.toastReceiptChanged' : 'req.review.toastReceiptAttached'),
+      type: 'success',
+    })
     reset()
     onAttached()
     onClose()
@@ -111,7 +127,7 @@ export function AttachReceiptModal({ purchase, others, onClose, onAttached }: Pr
     <Modal
       open={purchase !== null}
       onClose={close}
-      title={t('req.review.attachReceiptTitle')}
+      title={t(replacing ? 'req.review.changeReceiptTitle' : 'req.review.attachReceiptTitle')}
       size="md"
       footer={
         <>
@@ -125,14 +141,18 @@ export function AttachReceiptModal({ purchase, others, onClose, onAttached }: Pr
               void save()
             }}
           >
-            {mode === 'reuse' ? t('req.review.attachReuseSave') : t('req.review.attachReceiptSave')}
+            {mode === 'reuse'
+              ? t('req.review.attachReuseSave')
+              : t(replacing ? 'req.review.changeReceiptSave' : 'req.review.attachReceiptSave')}
           </ActionButton>
         </>
       }
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
         <div style={{ fontSize: '13px', color: theme.textSecondary }}>
-          {t('req.review.attachReceiptIntro', { purchase: purchase?.label ?? '' })}
+          {t(replacing ? 'req.review.changeReceiptIntro' : 'req.review.attachReceiptIntro', {
+            purchase: purchase?.label ?? '',
+          })}
         </div>
         {others.length > 0 && (
           <div
