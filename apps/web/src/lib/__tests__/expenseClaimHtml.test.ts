@@ -68,3 +68,23 @@ describe('buildExpenseClaimHTML escaping (playbook #54)', () => {
     expect(html).toContain('35,000.00 IQD')
   })
 })
+
+describe('buildExpenseClaimHTML city (migration 340)', () => {
+  it('prints the claim city under the employee when one was chosen', () => {
+    const html = buildExpenseClaimHTML({ ...base, cityName: 'Erbil' })
+    expect(html).toContain('City: Erbil')
+  })
+
+  it('prints no city line for a claim made without one', () => {
+    expect(buildExpenseClaimHTML(base)).not.toContain('City:')
+    expect(buildExpenseClaimHTML({ ...base, cityName: null })).not.toContain('City:')
+    expect(buildExpenseClaimHTML({ ...base, cityName: '' })).not.toContain('City:')
+  })
+
+  it('prints the city as text, never as markup', () => {
+    const evil = '<img src=x onerror=alert(1)>'
+    const html = buildExpenseClaimHTML({ ...base, cityName: evil })
+    expect(html).not.toContain('<img src=x')
+    expect(html).toContain('City: &lt;img src=x onerror=alert(1)&gt;')
+  })
+})

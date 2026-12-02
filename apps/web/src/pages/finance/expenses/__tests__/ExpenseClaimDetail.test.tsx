@@ -121,6 +121,20 @@ describe('ExpenseClaimDetail: line numbers', () => {
   })
 })
 
+describe('ExpenseClaimDetail: city (migration 340)', () => {
+  it("shows the claim's city in the details", async () => {
+    await openClaim(claim({ branch_name: 'Main office', branch_city: 'Basra' }))
+    const row = screen.getByText('City').closest('tr')
+    expect(row?.textContent).toContain('Main office — Basra')
+  })
+
+  it('shows a dash when no city was chosen', async () => {
+    await openClaim(claim({ branch_name: null, branch_city: null }))
+    const row = screen.getByText('City').closest('tr')
+    expect(row?.textContent).toBe('City—')
+  })
+})
+
 describe('ExpenseClaimDetail: rejecting with ticked lines', () => {
   beforeEach(() => {
     perms = { 'finance.expenses.approve': true, 'finance.expenses.view': true }

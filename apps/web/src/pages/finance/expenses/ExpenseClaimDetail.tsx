@@ -22,6 +22,7 @@ import { api } from '../../../lib/axios'
 import { useCompany } from '../../../hooks/useCompany'
 import { usePermission } from '../../../hooks/usePermission'
 import { buildExpenseClaimHTML } from '../../../lib/expenseClaimHtml'
+import { cityOptionLabel } from '../../../lib/cityOption'
 import { lineFlagState } from '../../../lib/expenseClaimFlags'
 
 interface ClaimLine {
@@ -69,6 +70,9 @@ interface Claim {
   project_id: string | null
   project_code: string | null
   project_name: string | null
+  // The claim's city (a company branch, migration 340). Absent or null on a claim made without one.
+  branch_name?: string | null
+  branch_city?: string | null
   funding_source: 'reimburse' | 'advance' | 'petty_cash' | null
   petty_cash_float_name: string | null
   settlement_number: string | null
@@ -623,6 +627,12 @@ export default function ExpenseClaimDetail() {
                   [
                     t('fin.expDetail.project'),
                     claim.project_code ? `${claim.project_code} — ${claim.project_name}` : '—',
+                  ],
+                  [
+                    t('fin.expDetail.city'),
+                    claim.branch_name
+                      ? cityOptionLabel({ name: claim.branch_name, city: claim.branch_city })
+                      : '—',
                   ],
                   [t('fin.expDetail.currency'), claim.currency_code],
                   [t('fin.expDetail.totalAmount'), null],
@@ -1330,6 +1340,9 @@ export default function ExpenseClaimDetail() {
                   paidByName: claim.paid_by_name,
                   requestedByName: claim.created_by_name,
                   companyName: activeCompany?.name,
+                  cityName: claim.branch_name
+                    ? cityOptionLabel({ name: claim.branch_name, city: claim.branch_city })
+                    : null,
                   lines: claim.lines.map((l) => ({
                     lineNumber: l.line_number,
                     expenseDate: l.expense_date,

@@ -13,6 +13,7 @@ import {
   type DepartmentReviewView,
 } from '../../../components/procurement/DepartmentReviewNotice'
 import { api } from '../../../lib/axios'
+import { cityOptionLabel } from '../../../lib/cityOption'
 import { useToastStore } from '../../../store/toastStore'
 
 // "Assign to department" for an expense claim (migration 339, playbook #143): the page of the EMPLOYEE a claim was handed to.
@@ -41,6 +42,8 @@ interface ReviewClaim {
   notes: string | null
   project_code: string | null
   project_name: string | null
+  branch_name?: string | null
+  branch_city?: string | null
   department_review: DepartmentReviewView | null
   can_decide_department: boolean
   lines: ReviewLine[]
@@ -194,6 +197,16 @@ export default function ExpenseClaimReviewPage() {
               <div style={cardText}>
                 {claim.project_code}
                 {claim.project_name ? ` · ${claim.project_name}` : ''}
+              </div>
+            </div>
+          )}
+          {claim.branch_name && (
+            <div>
+              <div style={{ fontSize: '11px', color: theme.textSecondary }}>
+                {t('fin.expDetail.city')}
+              </div>
+              <div style={cardText}>
+                {cityOptionLabel({ name: claim.branch_name, city: claim.branch_city })}
               </div>
             </div>
           )}
