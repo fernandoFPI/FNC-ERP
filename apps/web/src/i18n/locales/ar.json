@@ -6653,6 +6653,8 @@
       "city": "المدينة",
       "keepCategory": "الإبقاء على الفئة الحالية",
       "noCity": "بلا مدينة",
+      "project": "المشروع",
+      "noProject": "بلا مشروع",
       "selectCategory": "اختر الفئة",
       "loadingCategories": "جارٍ التحميل…",
       "lineDescription": "الوصف",

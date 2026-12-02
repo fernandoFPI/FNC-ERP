@@ -6462,6 +6462,8 @@
       "city": "City",
       "keepCategory": "Keep current category",
       "noCity": "No city",
+      "project": "Project",
+      "noProject": "No project",
       "selectCategory": "Select category",
       "loadingCategories": "Loading…",
       "lineDescription": "Description",

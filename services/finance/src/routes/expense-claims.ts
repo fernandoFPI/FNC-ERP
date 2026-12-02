@@ -19,6 +19,7 @@ import {
   readDepartmentReviewStatus,
 } from '../lib/departmentReview.js'
 import { claimBranchProblem, CLAIM_BRANCH_NOT_FOUND } from '../lib/claimBranch.js'
+import { claimProjectProblem, CLAIM_PROJECT_NOT_FOUND } from '../lib/claimProject.js'
 
 export const expenseClaimsRouter: Router = Router()
 
@@ -313,6 +314,7 @@ interface ReviseClaimRow {
   notes: string | null
   currency_code: string
   branch_id: string | null
+  project_id: string | null
 }
 
 // A row from GET /mine is the caller's own claim, so the owner check is already true: it can be
@@ -900,6 +902,13 @@ expenseClaimsRouter.post('/request-self', asyncHandler(async (req, res) => {
         if (d.branch_id && (await claimBranchProblem(client, getAuth(req).companyId, d.branch_id))) {
           return { error: 'INVALID_BRANCH' as const }
         }
+        // The project too: it comes from the browser (an id of another company used to be stored as it was).
+        if (
+          d.project_id &&
+          (await claimProjectProblem(client, getAuth(req).companyId, d.project_id))
+        ) {
+          return { error: 'INVALID_PROJECT' as const }
+        }
 
         // No reimbursement_account_id resolved here any more — Finance picks
         // how this gets funded (reimburse / advance / petty cash) later, at
@@ -961,6 +970,10 @@ expenseClaimsRouter.post('/request-self', asyncHandler(async (req, res) => {
     if ('error' in result) {
       if (result.error === 'INVALID_BRANCH') {
         sendError(res, 422, 'VALIDATION', CLAIM_BRANCH_NOT_FOUND)
+        return
+      }
+      if (result.error === 'INVALID_PROJECT') {
+        sendError(res, 422, 'VALIDATION', CLAIM_PROJECT_NOT_FOUND)
         return
       }
       sendError(res, 403, 'NO_EMPLOYEE_LINK', 'No employee record linked to your account')
@@ -1027,6 +1040,8 @@ const reviseSchema = z.object({
   currency_code: z.string().length(3).optional(),
   // The claim's city: left out keeps the stored one, null clears it, an id sets it (migration 340).
   branch_id: z.string().uuid().nullable().optional(),
+  // The claim's project, for someone who forgot it: left out keeps the stored one, null clears it, an id sets it.
+  project_id: z.string().uuid().nullable().optional(),
   lines: z.array(reviseLineSchema).min(1).max(500),
   resubmit: z.boolean().default(false),
 })
@@ -1065,6 +1080,15 @@ expenseClaimsRouter.post(
             (await claimBranchProblem(client, auth.companyId, d.branch_id))
           ) {
             return { error: 'INVALID_BRANCH' as const }
+          }
+
+          // Same for the project: only a choice is judged, in the caller's company.
+          if (
+            d.project_id &&
+            d.project_id !== claim.project_id &&
+            (await claimProjectProblem(client, auth.companyId, d.project_id))
+          ) {
+            return { error: 'INVALID_PROJECT' as const }
           }
 
           const existingRes = await client.query<{ id: string; category_id: string | null }>(
@@ -1193,9 +1217,10 @@ expenseClaimsRouter.post(
             d.description === undefined ? claim.description : textOrNull(d.description)
           const notes = d.notes === undefined ? claim.notes : textOrNull(d.notes)
           const branchId = d.branch_id === undefined ? claim.branch_id : d.branch_id
+          const projectId = d.project_id === undefined ? claim.project_id : d.project_id
           const updated = await client.query<Record<string, unknown>>(
             `UPDATE expense_claims SET
-               description=$3, notes=$4, currency_code=$5::varchar(3), branch_id=$7::uuid,
+               description=$3, notes=$4, currency_code=$5::varchar(3), branch_id=$7::uuid, project_id=$8::uuid,
                total_amount=(SELECT COALESCE(SUM(amount),0) FROM expense_claim_lines WHERE claim_id=$1),
                reimbursement_account_id = CASE WHEN currency_code <> $5::varchar(3) THEN NULL ELSE reimbursement_account_id END,
                status = CASE WHEN $6::boolean THEN 'submitted' ELSE status END,
@@ -1205,7 +1230,16 @@ expenseClaimsRouter.post(
                ${CLEAR_DEPARTMENT_REVIEW_SQL},
                updated_at=NOW()
              WHERE id=$1 AND company_id=$2 RETURNING *`,
-            [claimId, auth.companyId, description, notes, currency, d.resubmit, branchId],
+            [
+              claimId,
+              auth.companyId,
+              description,
+              notes,
+              currency,
+              d.resubmit,
+              branchId,
+              projectId,
+            ],
           )
           const lines = await client.query<Record<string, unknown>>(CLAIM_LINES_SQL, [claimId])
           const revised: Record<string, unknown> = {
@@ -1228,6 +1262,7 @@ expenseClaimsRouter.post(
           INVALID_STATUS: [409, 'INVALID_STATUS', 'Only draft or rejected claims can be edited'],
           BAD_LINES: [422, 'VALIDATION', 'One of the lines does not belong to this claim'],
           INVALID_BRANCH: [422, 'VALIDATION', CLAIM_BRANCH_NOT_FOUND],
+          INVALID_PROJECT: [422, 'VALIDATION', CLAIM_PROJECT_NOT_FOUND],
         } as const
         const [status, code, message] = errors[result.error]
         sendError(res, status, code, message)

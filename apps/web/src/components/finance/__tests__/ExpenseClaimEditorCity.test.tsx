@@ -2,12 +2,24 @@
 // (migration 340). The box lists the company's active branches (GET /finance/expense-claims/cities/mine); the revise call
 // carries branch_id ONLY when the person changed it, so saving a line edit never rewrites the stored city.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import type * as ApolloClientModule from '@apollo/client'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { ThemeProvider } from '../../../theme/ThemeContext'
 import { ExpenseClaimEditor, type EditableClaim } from '../ExpenseClaimEditor'
 
 const apiGet = vi.fn()
 const apiPost = vi.fn()
+// The editor asks Apollo for the project list (the same query as the requisition form): one stable result.
+const { projectsResult } = vi.hoisted(() => ({
+  projectsResult: {
+    data: { projects: { data: [{ id: 'proj-1', code: 'PRJ-001', name: 'Erbil Tower' }] } },
+    loading: false,
+  },
+}))
+vi.mock('@apollo/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof ApolloClientModule>()
+  return { ...actual, useQuery: () => projectsResult }
+})
 vi.mock('../../../lib/axios', () => ({
   api: {
     get: (...a: unknown[]): unknown => apiGet(...a),

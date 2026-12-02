@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useQuery } from '@apollo/client'
 import { useTranslation } from 'react-i18next'
 import { useTheme } from '../../theme/ThemeContext'
 import { Button } from '../ui/Button'
@@ -6,6 +7,8 @@ import { Select } from '../ui/Select'
 import { api } from '../../lib/axios'
 import { lineFlagState, type LineFlagFields } from '../../lib/expenseClaimFlags'
 import { cityOptionLabel } from '../../lib/cityOption'
+import { PROJECTS_QUERY } from '../../graphql/projects'
+import type { ProjectsQuery, ProjectsQueryVariables } from '../../graphql/generated'
 
 export interface EditableClaimLine extends LineFlagFields {
   id: string
@@ -30,6 +33,10 @@ export interface EditableClaim {
   branch_id?: string | null
   branch_name?: string | null
   branch_city?: string | null
+  // The claim's project, for someone who forgot it. Absent or null on a claim filed without one.
+  project_id?: string | null
+  project_code?: string | null
+  project_name?: string | null
   lines: EditableClaimLine[]
 }
 
@@ -91,6 +98,7 @@ export function ExpenseClaimEditor({
   const [categories, setCategories] = useState<CategoryOption[] | null>(null)
   const [branchId, setBranchId] = useState(claim.branch_id ?? '')
   const [cities, setCities] = useState<CityOption[]>([])
+  const [projectId, setProjectId] = useState(claim.project_id ?? '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
@@ -122,6 +130,25 @@ export function ExpenseClaimEditor({
     claim.branch_id && claim.branch_name && !cities.some((c) => c.id === claim.branch_id)
       ? [{ id: claim.branch_id, name: claim.branch_name, city: claim.branch_city }, ...cities]
       : cities
+
+  // The same project list the New Requisition form offers (it follows the person's project access). Fetched only while
+  // the editor is open, because the editor is mounted only while someone is fixing a claim.
+  const { data: projectsData } = useQuery<ProjectsQuery, ProjectsQueryVariables>(PROJECTS_QUERY, {
+    variables: { includeAll: true, limit: 100 },
+  })
+  const projectChoices = (projectsData?.projects.data ?? []).map((p) => ({
+    value: p.id,
+    label: `${p.code} — ${p.name}`,
+  }))
+  // The claim's own project stays in the box even when the list does not hold it (no access, or past the first 100).
+  if (claim.project_id && !projectChoices.some((o) => o.value === claim.project_id)) {
+    projectChoices.unshift({
+      value: claim.project_id,
+      label: claim.project_code
+        ? `${claim.project_code} — ${claim.project_name ?? ''}`.trim()
+        : claim.project_id,
+    })
+  }
 
   const inputStyle = {
     background: theme.bgSurface,
@@ -181,6 +208,10 @@ export function ExpenseClaimEditor({
         // Sent only when the person changed it (null clears it), so saving a line edit never rewrites the stored city.
         ...(branchId !== (claim.branch_id ?? '')
           ? { branch_id: branchId === '' ? null : branchId }
+          : {}),
+        // Same for the project: sent only when changed (null clears it).
+        ...(projectId !== (claim.project_id ?? '')
+          ? { project_id: projectId === '' ? null : projectId }
           : {}),
         resubmit,
         lines: lines.map((l) => ({
@@ -253,6 +284,16 @@ export function ExpenseClaimEditor({
             onChange={(e) => {
               setNotes(e.target.value)
             }}
+          />
+        </div>
+        <div style={{ flex: '1 1 220px' }}>
+          <label style={labelStyle}>{t('fin.expEditor.project')}</label>
+          <Select
+            value={projectId}
+            onChange={(e) => {
+              setProjectId(e.target.value)
+            }}
+            options={[{ value: '', label: t('fin.expEditor.noProject') }, ...projectChoices]}
           />
         </div>
         {cityChoices.length > 0 && (

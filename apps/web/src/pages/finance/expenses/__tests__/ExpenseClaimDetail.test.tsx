@@ -1,10 +1,22 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import type * as ApolloClientModule from '@apollo/client'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { ThemeProvider } from '../../../../theme/ThemeContext'
 
 const apiGet = vi.fn()
 const apiPost = vi.fn()
+// The editor asks Apollo for the project list (the same query as the requisition form): one stable result.
+const { projectsResult } = vi.hoisted(() => ({
+  projectsResult: {
+    data: { projects: { data: [{ id: 'proj-1', code: 'PRJ-001', name: 'Erbil Tower' }] } },
+    loading: false,
+  },
+}))
+vi.mock('@apollo/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof ApolloClientModule>()
+  return { ...actual, useQuery: () => projectsResult }
+})
 vi.mock('../../../../lib/axios', () => ({
   api: {
     get: (...a: unknown[]): unknown => apiGet(...a),
