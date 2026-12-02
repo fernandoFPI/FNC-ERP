@@ -28,9 +28,12 @@ import { ATTACH_FILE } from '../../../graphql/hr'
 import { useAuthStore } from '../../../store/authStore'
 import { lineHandlerName } from '../../../lib/lineHandler'
 import {
+  discountedPriceFromPercent,
   discountPercent,
   discountProblem,
   hasDiscount,
+  percentProblem,
+  percentTextFromDiscountedPrice,
   purchaseUnitPrice,
 } from '../../../lib/purchaseDiscount'
 import { useTheme } from '../../../theme/ThemeContext'
@@ -48,6 +51,7 @@ import { ActionButton } from '../../../components/ui/ActionButton'
 import { ChipButton } from '../../../components/ui/ChipButton'
 import { ChoiceTile } from '../../../components/ui/ChoiceTile'
 import { MoneyField } from '../../../components/ui/MoneyField'
+import { PercentField } from '../../../components/ui/PercentField'
 import { QuantityStepper } from '../../../components/ui/QuantityStepper'
 import { Modal } from '../../../components/ui/Modal'
 import { StageActionBar } from '../../../components/procurement/StageActionBar'
@@ -346,6 +350,10 @@ export default function ItemsBoughtPage() {
   // The unit price AFTER the vendor's discount, per line; empty means no discount. When filled it is the price that counts
   // (the total, the purchase order, the tolerance check) and the price above becomes information only.
   const [purchaseDiscounted, setPurchaseDiscounted] = useState<Record<string, string>>({})
+  // The percentage the buyer TYPED in the Discount % box, per line. While it is there the price after discount follows it (and follows
+  // the actual price when that changes); typing the price after discount directly removes it, and the box then shows the percentage
+  // that price works out to. Never stored: the server only ever gets the price after discount.
+  const [purchaseDiscountPct, setPurchaseDiscountPct] = useState<Record<string, string>>({})
   const [purchaseCurrency, setPurchaseCurrency] = useState<Record<string, string>>({})
   const [pendingFiles, setPendingFiles] = useState<Record<string, File[]>>({})
   const [sameReceiptForAll, setSameReceiptForAll] = useState(false)
@@ -532,6 +540,11 @@ export default function ItemsBoughtPage() {
       return false
     }
     const discountText = purchaseDiscounted[lineId] ?? ''
+    // a percentage that is not a discount (0, 100 or more) would otherwise be dropped silently: the price after it is empty
+    if (percentProblem(purchaseDiscountPct[lineId] ?? '') !== null) {
+      addToast({ type: 'error', message: t('req.bought.discountPercentRange') })
+      return false
+    }
     const discountIssue = discountProblem(price, discountText)
     if (discountIssue) {
       addToast({
@@ -616,6 +629,7 @@ export default function ItemsBoughtPage() {
       setPurchaseQty((prev) => ({ ...prev, [lineId]: '' }))
       setPurchasePrice((prev) => ({ ...prev, [lineId]: '' }))
       setPurchaseDiscounted((prev) => ({ ...prev, [lineId]: '' }))
+      setPurchaseDiscountPct((prev) => ({ ...prev, [lineId]: '' }))
       // In "same receipt for all" mode, keep the shared files selected so
       // the next line can reuse them too — only clear the per-line ones
       // otherwise.
@@ -751,11 +765,16 @@ export default function ItemsBoughtPage() {
     const discountIssue = discountProblem(priceValue, discountText)
     const discountedNumber =
       discountText.trim() !== '' && discountIssue === null ? parseFloat(discountText) : null
+    // The Discount % box: what the buyer typed, else the percentage the price after discount works out to.
+    const typedPercent = purchaseDiscountPct[line.id] as string | undefined
+    const percentIssue = percentProblem(typedPercent ?? '')
+    const percentValue = typedPercent ?? percentTextFromDiscountedPrice(priceValue, discountText)
     // Only a preview for the buyer; the server stores qty and price, never this product.
     const previewTotal = qtyNumber * (discountedNumber ?? priceNumber)
     // What the line under the discount box says: what is wrong, the saving once it is valid, or what the box is for.
     let discountNote = t('req.bought.discountedPriceHint')
-    if (discountIssue === 'zero') discountNote = t('req.bought.discountedPriceMustBeGreaterThan0')
+    if (percentIssue !== null) discountNote = t('req.bought.discountPercentRange')
+    else if (discountIssue === 'zero') discountNote = t('req.bought.discountedPriceMustBeGreaterThan0')
     else if (discountIssue === 'high') discountNote = t('req.bought.discountedPriceTooHigh')
     else if (discountedNumber !== null)
       discountNote = t('req.bought.discountSaving', {
@@ -866,6 +885,12 @@ export default function ItemsBoughtPage() {
                   value={priceValue}
                   onChange={(v) => {
                     setPurchasePrice((prev) => ({ ...prev, [line.id]: v }))
+                    // a percentage the buyer typed applies to the new price
+                    if (typedPercent !== undefined && typedPercent !== '')
+                      setPurchaseDiscounted((prev) => ({
+                        ...prev,
+                        [line.id]: discountedPriceFromPercent(v, typedPercent),
+                      }))
                   }}
                   ariaLabel={t('req.bought.actualPrice')}
                   currency={currencyValue}
@@ -879,27 +904,57 @@ export default function ItemsBoughtPage() {
               </div>
             </div>
             <div style={{ marginTop: '12px' }}>
-              <div style={fieldLabel}>{t('req.bought.discountedPrice')}</div>
-              <MoneyField
-                // Optional: empty means the vendor gave no discount. When filled it is the price that counts.
-                value={discountText}
-                onChange={(v) => {
-                  setPurchaseDiscounted((prev) => ({ ...prev, [line.id]: v }))
-                }}
-                ariaLabel={t('req.bought.discountedPrice')}
-                // The same currency as the price above: the pill only names it.
-                currency={currencyValue}
-                onCurrencyChange={(c) => {
-                  setPurchaseCurrency((prev) => ({ ...prev, [line.id]: c }))
-                }}
-                currencies={[currencyValue]}
-                currencyAriaLabel={t('req.bought.discountedCurrency')}
-                invalid={discountIssue !== null}
-              />
+              {/* Price after discount (smaller now) and the discount percentage next to it, on one row */}
+              <div style={{ display: 'flex', gap: '12px', alignItems: 'flex-end' }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={fieldLabel}>{t('req.bought.discountedPrice')}</div>
+                  <MoneyField
+                    // Optional: empty means the vendor gave no discount. When filled it is the price that counts.
+                    value={discountText}
+                    onChange={(v) => {
+                      setPurchaseDiscounted((prev) => ({ ...prev, [line.id]: v }))
+                      // typed directly: the percentage box goes back to showing what this price works out to
+                      setPurchaseDiscountPct((prev) => {
+                        const next = { ...prev }
+                        Reflect.deleteProperty(next, line.id)
+                        return next
+                      })
+                    }}
+                    ariaLabel={t('req.bought.discountedPrice')}
+                    // The same currency as the price above: the pill only names it.
+                    currency={currencyValue}
+                    onCurrencyChange={(c) => {
+                      setPurchaseCurrency((prev) => ({ ...prev, [line.id]: c }))
+                    }}
+                    currencies={[currencyValue]}
+                    currencyAriaLabel={t('req.bought.discountedCurrency')}
+                    invalid={discountIssue !== null}
+                  />
+                </div>
+                <div style={{ width: isPhone ? '104px' : '120px', flexShrink: 0 }}>
+                  <div style={fieldLabel}>{t('req.bought.discountPercent')}</div>
+                  <PercentField
+                    value={percentValue}
+                    onChange={(v) => {
+                      setPurchaseDiscountPct((prev) => ({ ...prev, [line.id]: v }))
+                      // the price after discount follows the percentage ('' while it is empty or not a discount)
+                      setPurchaseDiscounted((prev) => ({
+                        ...prev,
+                        [line.id]: discountedPriceFromPercent(priceValue, v),
+                      }))
+                    }}
+                    ariaLabel={t('req.bought.discountPercent')}
+                    invalid={percentIssue !== null}
+                  />
+                </div>
+              </div>
               <div
                 style={{
                   fontSize: '12px',
-                  color: discountIssue !== null ? theme.danger : theme.textSecondary,
+                  color:
+                    discountIssue !== null || percentIssue !== null
+                      ? theme.danger
+                      : theme.textSecondary,
                   marginTop: '6px',
                 }}
               >

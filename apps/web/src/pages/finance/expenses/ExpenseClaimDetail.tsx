@@ -10,6 +10,12 @@ import { Badge } from '../../../components/ui/Badge'
 import { Select } from '../../../components/ui/Select'
 import { AmountDisplay } from '../../../components/ui/AmountDisplay'
 import { EntityAttachments } from '../../../components/inventory/EntityAttachments'
+import { AssignToDepartmentModal } from '../../../components/procurement/AssignToDepartmentModal'
+import {
+  DepartmentReviewNotice,
+  type DepartmentReviewView,
+} from '../../../components/procurement/DepartmentReviewNotice'
+import { useToastStore } from '../../../store/toastStore'
 import { ExpenseClaimEditor } from '../../../components/finance/ExpenseClaimEditor'
 import { ExpenseLineFlag } from '../../../components/finance/ExpenseLineFlag'
 import { api } from '../../../lib/axios'
@@ -72,7 +78,19 @@ interface Claim {
   // Decided by the server (canReviseClaim): the person who filed it or an admin for a rejected
   // claim, plus finance.expenses.edit holders for a draft. The page never re-derives it.
   can_revise: boolean
+  // Assign to department (migration 339): who it was handed to for a first approval and what the CALLER may do about it,
+  // all decided by the server. The page never re-derives them.
+  department_review: DepartmentReviewView | null
+  can_assign_department: boolean
+  can_decide_department: boolean
   lines: ClaimLine[]
+}
+
+// The server's own sentence for a refusal, else a fallback. The shared axios client shows nothing on error, so a handler that
+// does not toast leaves a refused action looking like a dead button.
+const serverMessage = (err: unknown, fallback: string): string => {
+  const apiError = err as { response?: { data?: { error?: { message?: string } } } }
+  return apiError.response?.data?.error?.message ?? fallback
 }
 
 interface FundingOptions {
@@ -111,6 +129,9 @@ export default function ExpenseClaimDetail() {
   const [claim, setClaim] = useState<Claim | null>(null)
   const [loading, setLoading] = useState(true)
   const [acting, setActing] = useState(false)
+  const addToast = useToastStore((s) => s.addToast)
+  // The Assign to department dialog (migration 339).
+  const [assignOpen, setAssignOpen] = useState(false)
   // Reject mode: the Reject button opens a panel above the lines and adds a tick box to every
   // row, as on a requisition. flaggedLines is key = line id, value = that line's own reason.
   const [showReject, setShowReject] = useState(false)
@@ -165,8 +186,30 @@ export default function ExpenseClaimDetail() {
     try {
       await api.post(`/finance/expense-claims/${id}/${action}`, body ?? {})
       void load()
-    } catch {
-      /* handled */
+    } catch (err) {
+      // a refused action says why (for example: assigned to someone who has to review it first)
+      addToast({ type: 'error', message: serverMessage(err, t('deptReview.actionFailed')) })
+    } finally {
+      setActing(false)
+    }
+  }
+
+  // Assign to department (migration 339, playbook #143): one call each, the server's own sentence when it refuses.
+  async function departmentCall(
+    path: string,
+    body: Record<string, unknown>,
+    successMessage: string,
+    onDone?: () => void,
+  ) {
+    if (!id) return
+    setActing(true)
+    try {
+      await api.post(`/finance/expense-claims/${id}/${path}`, body)
+      onDone?.()
+      addToast({ type: 'success', message: successMessage })
+      void load()
+    } catch (err) {
+      addToast({ type: 'error', message: serverMessage(err, t('deptReview.actionFailed')) })
     } finally {
       setActing(false)
     }
@@ -342,7 +385,22 @@ export default function ExpenseClaimDetail() {
                 {t('fin.expDetail.submitForApproval')}
               </Button>
             )}
-            {(claim.status === 'submitted' || claim.status === 'approved') && canApprove && (
+            {claim.status === 'submitted' && claim.can_assign_department && (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={acting}
+                onClick={() => {
+                  setAssignOpen(true)
+                }}
+              >
+                {claim.department_review?.status === 'pending'
+                  ? t('deptReview.reassign')
+                  : t('deptReview.assign')}
+              </Button>
+            )}
+            {(((claim.status === 'submitted' || claim.status === 'approved') && canApprove) ||
+              (claim.status === 'submitted' && claim.can_decide_department)) && (
               <Button
                 variant="ghost"
                 size="sm"
@@ -354,12 +412,29 @@ export default function ExpenseClaimDetail() {
                 {t('fin.expDetail.reject')}
               </Button>
             )}
+            {claim.status === 'submitted' && claim.can_decide_department && (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() =>
+                  void departmentCall(
+                    'department-review/approve',
+                    {},
+                    t('deptReview.approvedToast'),
+                  )
+                }
+                disabled={acting}
+              >
+                {t('deptReview.approveReview')}
+              </Button>
+            )}
             {claim.status === 'submitted' && canApprove && (
               <Button
                 variant="primary"
                 size="sm"
                 onClick={() => void act('approve')}
-                disabled={acting}
+                // the final approve waits for the assigned employee (the server holds it too)
+                disabled={acting || claim.department_review?.status === 'pending'}
               >
                 {t('fin.expDetail.approve')}
               </Button>
@@ -480,6 +555,43 @@ export default function ExpenseClaimDetail() {
           </div>
         )}
       </div>
+
+      {/* Assign to department (migration 339): who has it for a first approval, and what happens next. */}
+      {claim.status === 'submitted' && (
+        <DepartmentReviewNotice
+          review={claim.department_review}
+          canAssign={claim.can_assign_department}
+          canDecide={claim.can_decide_department}
+          busy={acting}
+          onWithdraw={() =>
+            void departmentCall('withdraw-department', {}, t('deptReview.withdrawnToast'))
+          }
+          onReassign={() => {
+            setAssignOpen(true)
+          }}
+        />
+      )}
+      <AssignToDepartmentModal
+        open={assignOpen}
+        documentNumber={claim.claim_number}
+        currentEmployeeId={
+          claim.department_review?.status === 'pending' ? claim.department_review.employee_id : null
+        }
+        busy={acting}
+        onClose={() => {
+          setAssignOpen(false)
+        }}
+        onAssign={(employee) =>
+          void departmentCall(
+            'assign-department',
+            { employee_id: employee.id },
+            t('deptReview.assignedToast', { name: employee.name }),
+            () => {
+              setAssignOpen(false)
+            },
+          )
+        }
+      />
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.6fr', gap: '16px' }}>
         {/* Details panel */}

@@ -279,7 +279,7 @@ describe('verifyRequisitionPrices', () => {
       { id: reqId, verificationNotes: 'looks right', lineAdjustments: [{ lineId, verifiedPrice: 18 }] },
       ctx as never,
     )
-    expect((result as { status: string }).status).toBe('pending_approval')
+    expect((result as { status: string }).status).toBe('organizer_review')
 
     const line = await pool.query<{
       verified_price: string

@@ -10,8 +10,151 @@ import {
   type UserPermissions,
 } from '@fnc-erp/permissions'
 import { logAudit } from '@fnc-erp/audit'
+import {
+  assigneeProblem,
+  canAssignDepartmentReview,
+  canDecideDepartmentReview,
+  CLEAR_DEPARTMENT_REVIEW_SQL,
+  departmentReviewPendingMessage,
+  readDepartmentReviewStatus,
+} from '../lib/departmentReview.js'
 
 export const expenseClaimsRouter: Router = Router()
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+// Assign to department (migration 339, playbook #143): is the caller the employee this claim is waiting on? True only while
+// the review is pending and the claim is submitted, so an employee who already decided (or was never assigned) is not.
+async function isAssignedDepartmentReviewer(
+  auth: { userId: string; companyId: string },
+  claimId: string | undefined,
+): Promise<boolean> {
+  if (!claimId || !UUID_RE.test(claimId)) return false
+  const r = await query(
+    `SELECT 1 FROM expense_claims ec JOIN employees e ON e.id = ec.dept_review_employee_id
+      WHERE ec.id=$1 AND ec.company_id=$2 AND e.user_id=$3
+        AND ec.dept_review_status='pending' AND ec.status='submitted' LIMIT 1`,
+    [claimId, auth.companyId, auth.userId],
+  )
+  return r.rows.length > 0
+}
+
+// The permission gate, or being the employee the claim was assigned to. The assignee often holds no finance.expenses.* key
+// at all (most people who file claims do not, playbook #57), so the assignment itself is what lets them open and reject
+// this one claim. Everything else about the gate is the ordinary requirePermission.
+function requirePermissionOrDepartmentReviewer(
+  permissionKey: string,
+  level: 'view' | 'edit' | 'approve' | 'admin',
+) {
+  const ordinary = requirePermission(permissionKey, level)
+  return asyncHandler(async (req, res, next) => {
+    if (await isAssignedDepartmentReviewer(getAuth(req), req.params['id'])) {
+      next()
+      return
+    }
+    // requirePermission's handler is already wrapped for async errors; it answers 403 itself or calls next()
+    ordinary(req, res, next)
+  })
+}
+
+// May the caller assign / withdraw (the same people who give the claim's own approval)?
+async function callerMayAssignClaim(auth: {
+  userId: string
+  companyId: string
+  role: string
+}): Promise<boolean> {
+  if (auth.role === 'system_admin' || auth.role === 'company_admin') return true
+  const perms = await loadPermissions(auth.userId, auth.companyId).catch(() => ({}) as UserPermissions)
+  return meetsLevel(perms['finance.expenses.approve'], 'approve')
+}
+
+// One best-effort notice about a department review. The change has already committed and must not fail because of it.
+async function notifyClaimDepartmentReview(
+  companyId: string,
+  userId: string | null,
+  claimId: string,
+  type: 'EXPENSE_DEPT_REVIEW_REQUIRED' | 'EXPENSE_DEPT_REVIEW_DECIDED',
+  title: string,
+  body: string,
+): Promise<void> {
+  if (!userId) return
+  try {
+    await query(
+      `INSERT INTO service_outbox (service, event_type, payload) VALUES ('notifications', $1, $2)`,
+      [type, JSON.stringify({ userId, companyId, claimId, title, body })],
+    )
+  } catch (err) {
+    console.error('[expense department review] could not notify', claimId, err)
+  }
+}
+
+interface DepartmentReviewRow {
+  status: string
+  dept_review_employee_id: string | null
+  dept_review_status: string | null
+  dept_review_assigned_at: string | null
+  dept_review_decided_at: string | null
+  dept_review_note: string | null
+  dept_review_employee_name: string | null
+  dept_review_assigned_by_name: string | null
+  dept_review_is_assignee: boolean
+}
+
+// The department review as the screens read it, plus what the CALLER may do about it. Decided here, by the same functions
+// the routes use, so the page keeps no copy of the rule (playbook #24).
+async function departmentReviewView(
+  row: DepartmentReviewRow,
+  auth: { userId: string; companyId: string; role: string },
+) {
+  const status = readDepartmentReviewStatus(row.dept_review_employee_id, row.dept_review_status)
+  return {
+    department_review:
+      status && row.dept_review_employee_id
+        ? {
+            employee_id: row.dept_review_employee_id,
+            employee_name: row.dept_review_employee_name,
+            status,
+            assigned_by_name: row.dept_review_assigned_by_name,
+            assigned_at: row.dept_review_assigned_at,
+            decided_at: row.dept_review_decided_at,
+            note: row.dept_review_note,
+          }
+        : null,
+    can_assign_department: canAssignDepartmentReview({
+      documentStatus: row.status,
+      callerMayAssign: await callerMayAssignClaim(auth),
+    }),
+    can_decide_department: canDecideDepartmentReview({
+      documentStatus: row.status,
+      callerIsAssignee: row.dept_review_is_assignee,
+      reviewStatus: status,
+    }),
+  }
+}
+
+const DEPARTMENT_REVIEW_COLUMNS_SQL = `ec.status, ec.dept_review_employee_id, ec.dept_review_status, ec.dept_review_assigned_at,
+       ec.dept_review_decided_at, ec.dept_review_note,
+       COALESCE(NULLIF(TRIM(dre.first_name || ' ' || dre.last_name), ''), dre.email) AS dept_review_employee_name,
+       COALESCE(NULLIF(TRIM(dra.first_name || ' ' || dra.last_name), ''), dra.email) AS dept_review_assigned_by_name,
+       COALESCE(dre.user_id = $3::uuid, false) AS dept_review_is_assignee`
+
+// The review of one claim (what assign / withdraw / approve answer with).
+async function loadClaimDepartmentReview(
+  claimId: string,
+  auth: { userId: string; companyId: string; role: string },
+) {
+  const r = await query<DepartmentReviewRow>(
+    `SELECT ${DEPARTMENT_REVIEW_COLUMNS_SQL}
+       FROM expense_claims ec
+       LEFT JOIN employees dre ON dre.id = ec.dept_review_employee_id
+       LEFT JOIN users dra ON dra.id = ec.dept_review_assigned_by
+      WHERE ec.id=$1 AND ec.company_id=$2`,
+    [claimId, auth.companyId, auth.userId],
+  )
+  const row = r.rows[0]
+  if (!row) return null
+  return { id: claimId, status: row.status, ...(await departmentReviewView(row, auth)) }
+}
 
 // Thrown for expected, user-actionable setup gaps (missing Settings config,
 // a category with no GL account) — caught specifically to return a clear
@@ -410,6 +553,42 @@ expenseClaimsRouter.get('/mine', asyncHandler(async (req, res) => {
   }
 }))
 
+// ─── Assign to department: the claims waiting on me ─────────────────────────
+//
+// No permission gate: the assignment is the right (the assignee often holds no finance.expenses.* key). Returns only the
+// claims assigned to the caller whose review is pending, with the lines, newest assignment first. Declared before '/:id'.
+
+expenseClaimsRouter.get('/awaiting-my-review', asyncHandler(async (req, res) => {
+  try {
+    const r = await query(
+      `SELECT ec.*, p.code AS project_code, p.name AS project_name,
+              COALESCE(NULLIF(TRIM(dra.first_name || ' ' || dra.last_name), ''), dra.email) AS dept_review_assigned_by_name,
+              COALESCE(
+                json_agg(
+                  json_build_object(
+                    'id', ecl.id, 'expense_date', ecl.expense_date, 'category_name', ecl.category_name,
+                    'description', ecl.description, 'amount', ecl.amount, 'currency_code', ecl.currency_code,
+                    'line_number', ecl.line_number
+                  ) ORDER BY ecl.line_number
+                ) FILTER (WHERE ecl.id IS NOT NULL), '[]'
+              ) AS lines
+         FROM expense_claims ec
+         JOIN employees dre ON dre.id = ec.dept_review_employee_id
+         LEFT JOIN users dra ON dra.id = ec.dept_review_assigned_by
+         LEFT JOIN projects p ON p.id = ec.project_id
+         LEFT JOIN expense_claim_lines ecl ON ecl.claim_id = ec.id
+        WHERE ec.company_id=$1 AND dre.user_id=$2
+          AND ec.dept_review_status='pending' AND ec.status='submitted'
+        GROUP BY ec.id, p.code, p.name, dra.first_name, dra.last_name, dra.email
+        ORDER BY ec.dept_review_assigned_at DESC`,
+      [getAuth(req).companyId, getAuth(req).userId],
+    )
+    sendOk(res, r.rows)
+  } catch (err) {
+    sendError(res, 500, 'INTERNAL_ERROR', 'Failed to load the claims waiting for your review', err)
+  }
+}))
+
 // ─── Company-wide claims dashboard ──────────────────────────────────────────
 //
 // The claims LIST holds every claim, every status, so a person can still find
@@ -472,11 +651,15 @@ expenseClaimsRouter.get(
 
 expenseClaimsRouter.get(
   '/:id',
-  requirePermission('finance.expenses.view', 'view'),
+  // or the employee the claim was assigned to for a department review (migration 339)
+  requirePermissionOrDepartmentReviewer('finance.expenses.view', 'view'),
   asyncHandler(async (req, res) => {
     try {
       const ec = await query(
         `SELECT ec.*, proj.code AS project_code, proj.name AS project_name,
+                COALESCE(NULLIF(TRIM(dre.first_name || ' ' || dre.last_name), ''), dre.email) AS dept_review_employee_name,
+                COALESCE(NULLIF(TRIM(dra.first_name || ' ' || dra.last_name), ''), dra.email) AS dept_review_assigned_by_name,
+                COALESCE(dre.user_id = $3::uuid, false) AS dept_review_is_assignee,
                 COALESCE(cu.first_name || ' ' || cu.last_name, cu.email) AS created_by_name,
                 COALESCE(au.first_name || ' ' || au.last_name, au.email) AS approved_by_name,
                 COALESCE(ru.first_name || ' ' || ru.last_name, ru.email) AS rejected_by_name,
@@ -501,6 +684,8 @@ expenseClaimsRouter.get(
          LEFT JOIN petty_cash_floats pcf ON pcf.id = ec.petty_cash_float_id
          LEFT JOIN advance_settlements aset ON aset.id = ec.settled_via_settlement_id
          LEFT JOIN employee_advances adv ON adv.id = aset.advance_id
+         LEFT JOIN employees dre ON dre.id = ec.dept_review_employee_id
+         LEFT JOIN users dra ON dra.id = ec.dept_review_assigned_by
          WHERE ec.id=$1 AND ec.company_id=$2`,
         [req.params['id'], getAuth(req).companyId, getAuth(req).userId],
       )
@@ -509,13 +694,28 @@ expenseClaimsRouter.get(
         return
       }
       const lines = await query(CLAIM_LINES_SQL, [req.params['id']])
-      const { is_owner: isOwner, ...claimRow } = ec.rows[0] as Record<string, unknown>
+      const {
+        is_owner: isOwner,
+        dept_review_employee_name: _drn,
+        dept_review_assigned_by_name: _dran,
+        dept_review_is_assignee: _dria,
+        ...claimRow
+      } = ec.rows[0] as Record<string, unknown>
       const canRevise = await canReviseClaim(
         getAuth(req),
         claimRow['status'] as string,
         isOwner === true,
       )
-      sendOk(res, { ...claimRow, can_revise: canRevise, lines: lines.rows })
+      const review = await departmentReviewView(
+        {
+          ...(claimRow as unknown as DepartmentReviewRow),
+          dept_review_employee_name: _drn as string | null,
+          dept_review_assigned_by_name: _dran as string | null,
+          dept_review_is_assignee: _dria === true,
+        },
+        getAuth(req),
+      )
+      sendOk(res, { ...claimRow, ...review, can_revise: canRevise, lines: lines.rows })
     } catch (err) {
       sendError(res, 500, 'INTERNAL_ERROR', 'Failed to load claim', err)
     }
@@ -954,6 +1154,7 @@ expenseClaimsRouter.post(
                submitted_at = CASE WHEN $6::boolean THEN NOW() ELSE submitted_at END,
                approved_by = CASE WHEN $6::boolean THEN NULL ELSE approved_by END,
                approved_at = CASE WHEN $6::boolean THEN NULL ELSE approved_at END,
+               ${CLEAR_DEPARTMENT_REVIEW_SQL},
                updated_at=NOW()
              WHERE id=$1 AND company_id=$2 RETURNING *`,
             [claimId, auth.companyId, description, notes, currency, d.resubmit],
@@ -1057,7 +1258,7 @@ expenseClaimsRouter.post(
   asyncHandler(async (req, res) => {
     try {
       const r = await query(
-        `UPDATE expense_claims SET status='submitted', submitted_at=NOW(), updated_at=NOW()
+        `UPDATE expense_claims SET status='submitted', submitted_at=NOW(), ${CLEAR_DEPARTMENT_REVIEW_SQL}, updated_at=NOW()
        WHERE id=$1 AND company_id=$2 AND status='draft' RETURNING *`,
         [req.params['id'], getAuth(req).companyId],
       )
@@ -1087,12 +1288,32 @@ expenseClaimsRouter.post(
   requirePermission('finance.expenses.approve', 'approve'),
   asyncHandler(async (req, res) => {
     try {
+      // Assign to department (migration 339): the final approve waits for the assigned employee. The pending test is in the
+      // UPDATE's own WHERE, so an assignment that lands at the same moment cannot slip past a separate earlier check.
       const r = await query(
         `UPDATE expense_claims SET status='approved', approved_by=$1, approved_at=NOW(), updated_at=NOW()
-         WHERE id=$2 AND company_id=$3 AND status='submitted' RETURNING *`,
+         WHERE id=$2 AND company_id=$3 AND status='submitted'
+           AND NOT (dept_review_employee_id IS NOT NULL AND dept_review_status='pending') RETURNING *`,
         [getAuth(req).userId, req.params['id'], getAuth(req).companyId],
       )
       if (!r.rows[0]) {
+        const why = await query<{
+          status: string
+          dept_review_employee_id: string | null
+          dept_review_status: string | null
+          assignee_name: string | null
+        }>(
+          `SELECT ec.status, ec.dept_review_employee_id, ec.dept_review_status,
+                  COALESCE(NULLIF(TRIM(e.first_name || ' ' || e.last_name), ''), e.email) AS assignee_name
+             FROM expense_claims ec LEFT JOIN employees e ON e.id = ec.dept_review_employee_id
+            WHERE ec.id=$1 AND ec.company_id=$2`,
+          [req.params['id'], getAuth(req).companyId],
+        )
+        const row = why.rows[0]
+        if (row?.status === 'submitted') {
+          sendError(res, 409, 'DEPT_REVIEW_PENDING', departmentReviewPendingMessage(row.assignee_name))
+          return
+        }
         sendError(res, 409, 'INVALID_STATUS', 'Claim is not in submitted status')
         return
       }
@@ -1107,6 +1328,238 @@ expenseClaimsRouter.post(
       sendOk(res, r.rows[0])
     } catch (err) {
       sendError(res, 500, 'INTERNAL_ERROR', 'Failed to approve claim', err)
+    }
+  }),
+)
+
+// ─── Assign to department (migration 339, playbook #143) ────────────────────
+//
+// An expense approver hands a SUBMITTED claim to ONE employee, who approves it first (below) or rejects it outright
+// (POST /:id/reject, which accepts them). The approver's own approve waits until the employee has approved or the
+// assignment is withdrawn. The approver may withdraw or reassign only while the employee has not decided.
+
+const assignDepartmentSchema = z.object({ employee_id: z.string().uuid() })
+
+expenseClaimsRouter.post(
+  '/:id/assign-department',
+  requirePermission('finance.expenses.approve', 'approve'),
+  asyncHandler(async (req, res) => {
+    try {
+      const parsed = assignDepartmentSchema.safeParse(req.body)
+      if (!parsed.success) {
+        sendError(res, 422, 'VALIDATION', 'Choose an employee')
+        return
+      }
+      const auth = getAuth(req)
+      const claimId = req.params['id'] ?? ''
+      const result = await withTransaction(
+        { companyId: auth.companyId, userId: auth.userId, role: auth.role },
+        async (client) => {
+          const cRes = await client.query<{
+            status: string
+            claim_number: string | null
+            dept_review_employee_id: string | null
+            dept_review_status: string | null
+          }>(
+            `SELECT status, claim_number, dept_review_employee_id, dept_review_status
+               FROM expense_claims WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+            [claimId, auth.companyId],
+          )
+          const claim = cRes.rows[0]
+          if (!claim) return { error: 'NOT_FOUND' as const }
+          if (!canAssignDepartmentReview({ documentStatus: claim.status, callerMayAssign: true }))
+            return { error: 'INVALID_STATUS' as const }
+          if (readDepartmentReviewStatus(claim.dept_review_employee_id, claim.dept_review_status) === 'approved')
+            return { error: 'ALREADY_APPROVED' as const }
+          const emp = await client.query<{
+            status: string | null
+            user_id: string | null
+            user_is_active: boolean | null
+            name: string
+          }>(
+            `SELECT e.status, e.user_id, u.is_active AS user_is_active,
+                    COALESCE(NULLIF(TRIM(e.first_name || ' ' || e.last_name), ''), e.email) AS name
+               FROM employees e LEFT JOIN users u ON u.id = e.user_id
+              WHERE e.id=$1 AND e.company_id=$2`,
+            [parsed.data.employee_id, auth.companyId],
+          )
+          const assignee = emp.rows[0]
+          const problem = assigneeProblem(assignee ?? null)
+          if (problem !== null || !assignee)
+            return { error: 'BAD_EMPLOYEE' as const, message: problem ?? 'Employee not found' }
+          await client.query(
+            `UPDATE expense_claims
+                SET dept_review_employee_id=$3, dept_review_status='pending', dept_review_assigned_by=$4,
+                    dept_review_assigned_at=NOW(), dept_review_decided_at=NULL, dept_review_note=NULL, updated_at=NOW()
+              WHERE id=$1 AND company_id=$2`,
+            [claimId, auth.companyId, parsed.data.employee_id, auth.userId],
+          )
+          return {
+            assigneeUserId: assignee.user_id,
+            assigneeName: assignee.name,
+            claimNumber: claim.claim_number ?? '',
+          }
+        },
+      )
+      if ('error' in result) {
+        if (result.error === 'BAD_EMPLOYEE') {
+          sendError(res, 422, 'VALIDATION', result.message)
+        } else if (result.error === 'NOT_FOUND') {
+          sendError(res, 404, 'NOT_FOUND', 'Claim not found')
+        } else if (result.error === 'INVALID_STATUS') {
+          sendError(
+            res,
+            409,
+            'INVALID_STATUS',
+            'Only a submitted claim can be assigned to a department',
+          )
+        } else {
+          sendError(
+            res,
+            409,
+            'DEPT_REVIEW_DONE',
+            'The assigned employee has already approved it. Approve it yourself or reject it',
+          )
+        }
+        return
+      }
+      await logAudit({
+        companyId: auth.companyId,
+        userId: auth.userId,
+        action: 'UPDATE',
+        tableName: 'expense_claims',
+        recordId: claimId,
+        newValues: { assigned_to_department: parsed.data.employee_id, assignee: result.assigneeName },
+      })
+      await notifyClaimDepartmentReview(
+        auth.companyId,
+        result.assigneeUserId,
+        claimId,
+        'EXPENSE_DEPT_REVIEW_REQUIRED',
+        'An expense claim needs your approval first',
+        `${result.claimNumber}: you were asked to review it before the final approval. Approve it, or reject it if something is wrong`,
+      )
+      sendOk(res, await loadClaimDepartmentReview(claimId, auth))
+    } catch (err) {
+      sendError(res, 500, 'INTERNAL_ERROR', 'Failed to assign the claim', err)
+    }
+  }),
+)
+
+expenseClaimsRouter.post(
+  '/:id/withdraw-department',
+  requirePermission('finance.expenses.approve', 'approve'),
+  asyncHandler(async (req, res) => {
+    try {
+      const auth = getAuth(req)
+      // pending only: after the employee approved there is nothing to withdraw
+      const r = await query(
+        `UPDATE expense_claims SET ${CLEAR_DEPARTMENT_REVIEW_SQL}, updated_at=NOW()
+          WHERE id=$1 AND company_id=$2 AND status='submitted'
+            AND dept_review_employee_id IS NOT NULL AND dept_review_status='pending' RETURNING id`,
+        [req.params['id'], auth.companyId],
+      )
+      if (!r.rows[0]) {
+        sendError(res, 409, 'NO_PENDING_ASSIGNMENT', 'There is no pending department assignment to withdraw')
+        return
+      }
+      await logAudit({
+        companyId: auth.companyId,
+        userId: auth.userId,
+        action: 'UPDATE',
+        tableName: 'expense_claims',
+        recordId: req.params['id'],
+        newValues: { department_assignment_withdrawn: true },
+      })
+      sendOk(res, await loadClaimDepartmentReview(req.params['id'] ?? '', auth))
+    } catch (err) {
+      sendError(res, 500, 'INTERNAL_ERROR', 'Failed to withdraw the assignment', err)
+    }
+  }),
+)
+
+const departmentApproveSchema = z.object({ note: z.string().trim().max(1000).optional() })
+
+// No permission middleware on purpose: the assignment is the right. Only the employee it was assigned to, only while
+// pending. The claim stays 'submitted' and goes back to the approver, whose own approve is now unblocked.
+expenseClaimsRouter.post(
+  '/:id/department-review/approve',
+  asyncHandler(async (req, res) => {
+    try {
+      const parsed = departmentApproveSchema.safeParse(req.body ?? {})
+      if (!parsed.success) {
+        sendError(res, 422, 'VALIDATION', 'The note is too long')
+        return
+      }
+      const auth = getAuth(req)
+      const claimId = req.params['id'] ?? ''
+      const result = await withTransaction(
+        { companyId: auth.companyId, userId: auth.userId, role: auth.role },
+        async (client) => {
+          const cRes = await client.query<{
+            status: string
+            claim_number: string | null
+            dept_review_employee_id: string | null
+            dept_review_status: string | null
+            dept_review_assigned_by: string | null
+            assignee_user_id: string | null
+            assignee_name: string | null
+          }>(
+            `SELECT ec.status, ec.claim_number, ec.dept_review_employee_id, ec.dept_review_status, ec.dept_review_assigned_by,
+                    e.user_id AS assignee_user_id,
+                    COALESCE(NULLIF(TRIM(e.first_name || ' ' || e.last_name), ''), e.email) AS assignee_name
+               FROM expense_claims ec LEFT JOIN employees e ON e.id = ec.dept_review_employee_id
+              WHERE ec.id=$1 AND ec.company_id=$2 FOR UPDATE OF ec`,
+            [claimId, auth.companyId],
+          )
+          const claim = cRes.rows[0]
+          if (!claim) return { error: 'NOT_FOUND' as const }
+          if (
+            !canDecideDepartmentReview({
+              documentStatus: claim.status,
+              callerIsAssignee: claim.assignee_user_id === auth.userId,
+              reviewStatus: readDepartmentReviewStatus(claim.dept_review_employee_id, claim.dept_review_status),
+            })
+          )
+            return { error: 'NOT_YOURS' as const }
+          const note = parsed.data.note?.trim() ? parsed.data.note.trim() : null
+          await client.query(
+            `UPDATE expense_claims SET dept_review_status='approved', dept_review_decided_at=NOW(), dept_review_note=$3, updated_at=NOW()
+              WHERE id=$1 AND company_id=$2`,
+            [claimId, auth.companyId, note],
+          )
+          return {
+            assignedBy: claim.dept_review_assigned_by,
+            claimNumber: claim.claim_number ?? '',
+            reviewerName: claim.assignee_name ?? '',
+          }
+        },
+      )
+      if ('error' in result) {
+        if (result.error === 'NOT_FOUND') sendError(res, 404, 'NOT_FOUND', 'Claim not found')
+        else
+          sendError(res, 403, 'FORBIDDEN', 'This claim is not waiting for your department review')
+        return
+      }
+      await logAudit({
+        companyId: auth.companyId,
+        userId: auth.userId,
+        action: 'UPDATE',
+        tableName: 'expense_claims',
+        recordId: claimId,
+        newValues: { department_review: 'approved' },
+      })
+      await notifyClaimDepartmentReview(
+        auth.companyId,
+        result.assignedBy,
+        claimId,
+        'EXPENSE_DEPT_REVIEW_DECIDED',
+        'The department review is done',
+        `${result.claimNumber}: ${result.reviewerName} approved it. It is back with you for the final approval`,
+      )
+      sendOk(res, await loadClaimDepartmentReview(claimId, auth))
+    } catch (err) {
+      sendError(res, 500, 'INTERNAL_ERROR', 'Failed to approve the department review', err)
     }
   }),
 )
@@ -1188,7 +1641,7 @@ expenseClaimsRouter.post(
     try {
       const { reason } = schema.parse(req.body)
       const r = await query(
-        `UPDATE expense_claims SET status='draft', audited_by=$1, audited_at=NOW(), audit_fail_reason=$2, updated_at=NOW()
+        `UPDATE expense_claims SET status='draft', audited_by=$1, audited_at=NOW(), audit_fail_reason=$2, ${CLEAR_DEPARTMENT_REVIEW_SQL}, updated_at=NOW()
          WHERE id=$3 AND company_id=$4 AND status='approved' RETURNING *`,
         [getAuth(req).userId, reason, req.params['id'], getAuth(req).companyId],
       )
@@ -1647,7 +2100,8 @@ const rejectSchema = z
 
 expenseClaimsRouter.post(
   '/:id/reject',
-  requirePermission('finance.expenses.approve', 'approve'),
+  // The employee a claim was assigned to for a department review may reject it outright (migration 339).
+  requirePermissionOrDepartmentReviewer('finance.expenses.approve', 'approve'),
   asyncHandler(async (req, res) => {
     try {
       const parsed = rejectSchema.safeParse(req.body)
@@ -1711,7 +2165,7 @@ expenseClaimsRouter.post(
           // The overall reason first, then the flagged lines, with a blank line between.
           const fullReason = [reason, composed].filter((part) => !!part).join('\n\n')
           const upd = await client.query<Record<string, unknown>>(
-            `UPDATE expense_claims SET status='rejected', rejected_by=$1, rejected_at=NOW(), rejection_reason=$2, updated_at=NOW()
+            `UPDATE expense_claims SET status='rejected', rejected_by=$1, rejected_at=NOW(), rejection_reason=$2, ${CLEAR_DEPARTMENT_REVIEW_SQL}, updated_at=NOW()
              WHERE id=$3 AND company_id=$4 RETURNING *`,
             [getAuth(req).userId, fullReason, req.params['id'], getAuth(req).companyId],
           )

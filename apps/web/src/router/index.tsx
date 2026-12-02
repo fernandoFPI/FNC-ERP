@@ -59,6 +59,9 @@ const RetentionDetail = lazy(() => import('../pages/finance/retention/RetentionD
 const BudgetPage = lazy(() => import('../pages/finance/budget/BudgetPage'))
 const BudgetDetail = lazy(() => import('../pages/finance/budget/BudgetDetail'))
 const ExpenseClaimDetail = lazy(() => import('../pages/finance/expenses/ExpenseClaimDetail'))
+const ExpenseClaimReviewPage = lazy(
+  () => import('../pages/finance/expenses/ExpenseClaimReviewPage'),
+)
 const ExpenseClaimDashboard = lazy(
   () => import('../pages/finance/expenses/ExpenseClaimDashboard'),
 )
@@ -381,6 +384,9 @@ export const router = createBrowserRouter([
       // self-service way, but via Procurement → Requisitions (Purpose:
       // Expense) instead of a dedicated page — see RequisitionForm.tsx.
       { path: '/my-advances', element: withSuspense(<MyAdvancesPage />) },
+      // The page of the employee an expense claim was handed to for a first approval ("Assign to department"). Outside
+      // /finance for the same reason: they usually hold no finance permission, and the server's assignment is the gate.
+      { path: '/expense-review/:id', element: withSuspense(<ExpenseClaimReviewPage />) },
 
       // Finance
       {

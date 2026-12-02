@@ -7,7 +7,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { pool } from '@fnc-erp/db'
 import { resolvers } from '../src/graphql/resolvers.js'
-import { passReview } from './review-helpers.js'
+import { passReview, confirmCheck } from './review-helpers.js'
 
 const TEST_COMPANY_ID = 'f0000000-0000-0000-0000-000000000009'
 const TEST_USER_EMAIL = 'g1-finish-buying-test@fnc-erp.local'
@@ -125,6 +125,7 @@ async function makeReqAtItemsBought(opts: {
     { id: reqId, lineAdjustments: [{ lineId, verifiedPrice: opts.marketPrice }] },
     ctx as never,
   )
+  await confirmCheck(reqId, ctx)
   const result = await resolvers.Mutation.approveRequisition(null, { id: reqId }, ctx as never)
   expect((result as { status: string }).status).toBe('items_bought')
   return { reqId, lineId, productId }
@@ -328,7 +329,7 @@ describe('finishBuyingRequisition', () => {
     await resolvers.Mutation.approveTolerancePurchase(null, { purchaseId: p.id }, secondAdminCtx as never)
     const result = await resolvers.Mutation.finishBuyingRequisition(null, { id: reqId }, ctx as never)
     // buying is finished and the organizer's review comes next; the purchase orders are created when it passes
-    expect((result as { status: string }).status).toBe('organizer_review')
+    expect((result as { status: string }).status).toBe('sourcing')
     await passReview(reqId, ctx)
     expect((await pool.query(`SELECT status FROM requisitions WHERE id=$1`, [reqId])).rows[0].status).toBe('sourcing')
   })
@@ -343,7 +344,7 @@ describe('finishBuyingRequisition', () => {
     await pool.query(`UPDATE po_position_assignments SET is_active=true WHERE employee_id=$1`, [buyerEmployeeId])
 
     const result = await resolvers.Mutation.finishBuyingRequisition(null, { id: reqId }, buyerCtx as never)
-    expect((result as { status: string }).status).toBe('organizer_review')
+    expect((result as { status: string }).status).toBe('sourcing')
     await passReview(reqId, ctx)
     expect((await pool.query(`SELECT status FROM requisitions WHERE id=$1`, [reqId])).rows[0].status).toBe('sourcing')
   })
@@ -574,7 +575,7 @@ describe('finishBuyingRequisition', () => {
     await resolvers.Mutation.markRequisitionLineShort(null, { lineId, reason: 'vendor discontinued the item' }, ctx as never)
     // marking the last line short finished the buying by itself; the review comes next, and confirming it forks nothing
     const result = await resolvers.Mutation.finishBuyingRequisition(null, { id: reqId }, ctx as never)
-    expect((result as { status: string }).status).toBe('organizer_review')
+    expect((result as { status: string }).status).toBe('sourcing')
     await passReview(reqId, ctx)
     expect((await pool.query(`SELECT status FROM requisitions WHERE id=$1`, [reqId])).rows[0].status).toBe('sourcing')
 

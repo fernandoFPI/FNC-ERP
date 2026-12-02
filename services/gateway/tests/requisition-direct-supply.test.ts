@@ -11,7 +11,7 @@ import { ApolloServer } from '@apollo/server'
 import { pool } from '@fnc-erp/db'
 import { typeDefs } from '../src/graphql/schema.js'
 import { resolvers } from '../src/graphql/resolvers.js'
-import { passReview } from './review-helpers.js'
+import { confirmCheck } from './review-helpers.js'
 import {
   DIRECT_SUPPLY_DESTINATION,
   childPurchaseOrderPurpose,
@@ -97,8 +97,11 @@ const submitDirect = (id: string, who: Who = 'organizer', companyId = COMPANY_ID
     id: string
     status: string
   }>
-const approve = (id: string) =>
-  resolvers.Mutation.approveRequisition(null, { id }, ctxFor('admin') as never) as Promise<{ id: string; status: string }>
+// The organizer's check comes before the approval (playbook #144): the organizer, or an admin for him, confirms first.
+const approve = async (id: string) => {
+  await confirmCheck(id, ctxFor('admin') as never)
+  return (await resolvers.Mutation.approveRequisition(null, { id }, ctxFor('admin') as never)) as { id: string; status: string }
+}
 
 async function statusOf(id: string): Promise<string> {
   return (await pool.query<{ status: string }>(`SELECT status FROM requisitions WHERE id=$1`, [id])).rows[0]!.status
@@ -110,7 +113,7 @@ async function lineIds(id: string): Promise<string[]> {
 }
 // The actions in the order they were taken. Rows written by one mutation share a transaction timestamp (approve and
 // start_buying are one transaction), so order by what the row says it moved from and to, never by created_at.
-const STATUS_RANK = ['draft', 'pending_approval', 'approved', 'items_bought', 'sourcing', 'completed']
+const STATUS_RANK = ['draft', 'organizer_review', 'pending_approval', 'approved', 'items_bought', 'sourcing', 'completed']
 async function logActions(id: string): Promise<string[]> {
   const rows = (
     await pool.query<{ action: string; from_status: string; created_at: string }>(
@@ -380,19 +383,19 @@ describe('creating a direct supply requisition', () => {
 })
 
 describe('submitting for approval', () => {
-  it('goes straight from draft to pending approval and says so in the log', async () => {
+  it('goes straight from draft to the organizer check and says so in the log', async () => {
     const { id } = await createDirect()
     const result = await submitDirect(id)
-    expect(result.status).toBe('pending_approval')
-    expect(await statusOf(id)).toBe('pending_approval')
+    expect(result.status).toBe('organizer_review')
+    expect(await statusOf(id)).toBe('organizer_review')
     expect(await logActions(id)).toEqual(['submit_direct_supply'])
     const log = await pool.query(`SELECT from_status, to_status, actor_id FROM requisition_approval_log WHERE requisition_id=$1`, [id])
-    expect(log.rows[0]).toMatchObject({ from_status: 'draft', to_status: 'pending_approval', actor_id: userIds.organizer })
+    expect(log.rows[0]).toMatchObject({ from_status: 'draft', to_status: 'organizer_review', actor_id: userIds.organizer })
   })
 
   it('can be submitted by an administrator who is not the organizer', async () => {
     const { id } = await createDirect()
-    expect((await submitDirect(id, 'admin')).status).toBe('pending_approval')
+    expect((await submitDirect(id, 'admin')).status).toBe('organizer_review')
   })
 
   it('is refused to someone who is neither the organizer nor an administrator', async () => {
@@ -427,6 +430,8 @@ describe('submitting for approval', () => {
   it('tells the approvers, with the requisition id under the key the worker reads', async () => {
     const { id } = await createDirect()
     await submitDirect(id)
+    // the approvers are told when the organizer's check is confirmed (playbook #144), not when it is submitted
+    await confirmCheck(id, ctxFor('admin') as never)
     const notices = await approvalNotices(id)
     expect(notices.length).toBeGreaterThan(0)
     for (const n of notices) {
@@ -463,7 +468,7 @@ describe('submitting for approval', () => {
     expect(res.body.singleResult.data).toEqual({
       submitRequisitionDirectSupply: {
         id,
-        status: 'pending_approval',
+        status: 'organizer_review',
         purpose: 'direct_supply',
         delivery_destination: 'jobsite',
       },
@@ -497,6 +502,7 @@ describe('the stages a direct supply never visits', () => {
   it('cannot be sent back to market pricing from approval', async () => {
     const { id } = await createDirect()
     await submitDirect(id)
+    await confirmCheck(id, ctxFor('admin') as never)
     const [lineId] = await lineIds(id)
     await expect(
       resolvers.Mutation.rejectRequisitionToMarketPricing(
@@ -511,6 +517,7 @@ describe('the stages a direct supply never visits', () => {
   it('cannot be sent back to inventory check from approval', async () => {
     const { id } = await createDirect()
     await submitDirect(id)
+    await confirmCheck(id, ctxFor('admin') as never)
     const [lineId] = await lineIds(id)
     await expect(
       resolvers.Mutation.rejectRequisitionToInventoryCheck(
@@ -525,6 +532,7 @@ describe('the stages a direct supply never visits', () => {
   it('is sent back to draft by a rejection, flags the lines, and goes round again when resubmitted', async () => {
     const { id } = await createDirect([{ description: 'Pipe' }, { description: 'Valve' }])
     await submitDirect(id)
+    await confirmCheck(id, ctxFor('admin') as never)
     const [first] = await lineIds(id)
     await resolvers.Mutation.rejectRequisitionApproval(
       null,
@@ -537,10 +545,15 @@ describe('the stages a direct supply never visits', () => {
     expect(flagged.rows[0].flag_addressed_at).toBeNull()
 
     await pool.query(`UPDATE po_lines SET unit_price=10, total_price=qty_ordered*10 WHERE id=$1`, [first])
-    expect((await submitDirect(id)).status).toBe('pending_approval')
+    expect((await submitDirect(id)).status).toBe('organizer_review')
     const addressed = await pool.query(`SELECT flag_addressed_at FROM po_lines WHERE id=$1`, [first])
     expect(addressed.rows[0].flag_addressed_at).not.toBeNull()
-    expect(await logActions(id)).toEqual(['submit_direct_supply', 'reject', 'submit_direct_supply'])
+    expect(await logActions(id)).toEqual([
+      'submit_direct_supply',
+      'confirm_organizer_check',
+      'reject',
+      'submit_direct_supply',
+    ])
   })
 })
 
@@ -580,7 +593,12 @@ describe('from approval to completion', () => {
     expect(issues.rows).toHaveLength(0)
     const totals = await pool.query(`SELECT currency_code, subtotal FROM requisition_approved_totals WHERE requisition_id=$1`, [id])
     expect(totals.rows.map((t) => [t.currency_code, Number(t.subtotal)])).toEqual([['USD', 125]])
-    expect(await logActions(id)).toEqual(['submit_direct_supply', 'approve', 'start_buying'])
+    expect(await logActions(id)).toEqual([
+      'submit_direct_supply',
+      'confirm_organizer_check',
+      'approve',
+      'start_buying',
+    ])
   })
 
   it('judges every purchase against the typed price: within tolerance passes, above it is flagged', async () => {
@@ -605,11 +623,9 @@ describe('from approval to completion', () => {
 
     await buy(pipe!, 10, 12.5)
     await buy(valve!, 2, 40)
-    // Finish Buying happens by itself once the last purchase is in; the button is the fallback and is harmless then.
-    // It moves the requisition to the organizer's review (no purchase order yet); the organizer confirms (playbook #115).
+    // Finish Buying happens by itself once the last purchase is in and forks the purchase orders straight to Sourcing (the organizer's
+    // review is before the approval now, playbook #144); the button is the fallback and is harmless then.
     await resolvers.Mutation.finishBuyingRequisition(null, { id }, ctxFor('admin') as never)
-    expect(await statusOf(id)).toBe('organizer_review')
-    await passReview(id, ctxFor('organizer'), ctxFor('admin2'))
     expect(await statusOf(id)).toBe('sourcing')
 
     const pos = await pool.query(
@@ -634,10 +650,10 @@ describe('from approval to completion', () => {
     expect(await statusOf(id)).toBe('completed')
     expect(await logActions(id)).toEqual([
       'submit_direct_supply',
+      'confirm_organizer_check',
       'approve',
       'start_buying',
       'finish_buying',
-      'confirm_review',
       'complete',
     ])
   })

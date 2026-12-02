@@ -15,6 +15,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { pool } from '@fnc-erp/db'
 import { resolvers } from '../src/graphql/resolvers.js'
+import { confirmCheck } from './review-helpers.js'
 
 const TEST_COMPANY_ID = 'f0000000-0000-0000-0000-000000000009'
 const ADMIN_EMAIL = 'g1-authority-scope-admin-test@fnc-erp.local'
@@ -163,6 +164,7 @@ describe('module_admin authority is scoped to their own module', () => {
     const procurementCtx = {
       auth: { ...modAdminCtx.auth, module: 'procurement' },
     }
+    await confirmCheck(reqId, procurementCtx)
     const result = await resolvers.Mutation.approveRequisition(null, { id: reqId }, procurementCtx as never)
     expect(['items_bought', 'sourcing']).toContain((result as { status: string }).status)
   })

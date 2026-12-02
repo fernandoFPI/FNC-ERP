@@ -20,6 +20,11 @@ import {
   RESET_REQUISITION_TO_DRAFT,
   REJECT_REQUISITION_VERIFICATION_TO_INVENTORY_CHECK,
   APPROVE_REQUISITION,
+  CONFIRM_ORGANIZER_CHECK,
+  SEND_BACK_ORGANIZER_CHECK,
+  ASSIGN_REQUISITION_TO_DEPARTMENT,
+  WITHDRAW_REQUISITION_DEPARTMENT_ASSIGNMENT,
+  APPROVE_REQUISITION_DEPARTMENT_REVIEW,
   REJECT_REQUISITION_APPROVAL,
   REJECT_REQUISITION_TO_MARKET_PRICING,
   REJECT_REQUISITION_TO_INVENTORY_CHECK,
@@ -54,6 +59,8 @@ import { useTableView } from '../../../hooks/useTableView'
 import { Button } from '../../../components/ui/Button'
 import { PhaseBar } from '../../../components/procurement/PhaseBar'
 import { StageActionBar } from '../../../components/procurement/StageActionBar'
+import { AssignToDepartmentModal } from '../../../components/procurement/AssignToDepartmentModal'
+import { DepartmentReviewNotice } from '../../../components/procurement/DepartmentReviewNotice'
 import {
   OrganizerReviewPanel,
   ReviewActionsCell,
@@ -151,6 +158,16 @@ import type {
   SubmitRequisitionToInventoryCheckMutationVariables,
   VerifyRequisitionPricesMutation,
   VerifyRequisitionPricesMutationVariables,
+  ConfirmOrganizerCheckMutation,
+  ConfirmOrganizerCheckMutationVariables,
+  SendBackOrganizerCheckMutation,
+  SendBackOrganizerCheckMutationVariables,
+  AssignRequisitionToDepartmentMutation,
+  AssignRequisitionToDepartmentMutationVariables,
+  WithdrawRequisitionDepartmentAssignmentMutation,
+  WithdrawRequisitionDepartmentAssignmentMutationVariables,
+  ApproveRequisitionDepartmentReviewMutation,
+  ApproveRequisitionDepartmentReviewMutationVariables,
 } from '../../../graphql/generated'
 
 const CURRENCIES = ['IQD', 'USD', 'EUR', 'TRY', 'AED']
@@ -309,6 +326,20 @@ interface Requisition {
   callerHasMarketPricingPosition?: boolean | null
   callerHasPriceVerificationPosition?: boolean | null
   callerCanApprove?: boolean | null
+  /** Assign to department (migration 339): who it was handed to for a first approval, and what the CALLER may do about it. */
+  callerCanAssignDepartment?: boolean | null
+  callerCanDecideDepartmentReview?: boolean | null
+  /** The organizer review BEFORE the approval (playbook #144): set only while a never-approved requisition waits in it. */
+  organizer_check?: { caller_can_act: boolean } | null
+  department_review?: {
+    employee_id: string
+    employee_name?: string | null
+    status: string
+    assigned_by_name?: string | null
+    assigned_at?: string | null
+    decided_at?: string | null
+    note?: string | null
+  } | null
   /** When each side last submitted its part of Market pricing; cleared whenever the stage is entered. */
   owner_pricing_submitted_at?: string | null
   procurement_pricing_submitted_at?: string | null
@@ -545,6 +576,52 @@ export default function RequisitionDetail() {
     ApproveRequisitionMutation,
     ApproveRequisitionMutationVariables
   >(APPROVE_REQUISITION, mutOpts)
+  // The organizer review BEFORE the approval (playbook #144): confirm it (it goes to Pending approval) or send it back.
+  const [confirmOrganizerCheck, { loading: lConfirmCheck }] = useMutation<
+    ConfirmOrganizerCheckMutation,
+    ConfirmOrganizerCheckMutationVariables
+  >(CONFIRM_ORGANIZER_CHECK, mutOpts)
+  const [sendBackOrganizerCheck, { loading: lSendBackCheck }] = useMutation<
+    SendBackOrganizerCheckMutation,
+    SendBackOrganizerCheckMutationVariables
+  >(SEND_BACK_ORGANIZER_CHECK, rejectOpts)
+  // Assign to department (migration 339, playbook #143). Each reply carries the review, and the page reads the requisition again.
+  const [assignDepartment, { loading: lAssignDept }] = useMutation<
+    AssignRequisitionToDepartmentMutation,
+    AssignRequisitionToDepartmentMutationVariables
+  >(ASSIGN_REQUISITION_TO_DEPARTMENT, {
+    onCompleted: (d) => {
+      setAssignOpen(false)
+      addToast({
+        type: 'success',
+        message: t('deptReview.assignedToast', {
+          name: d.assignRequisitionToDepartment.department_review?.employee_name ?? '',
+        }),
+      })
+      void refetch()
+    },
+    onError: onErr,
+  })
+  const [withdrawDepartment, { loading: lWithdrawDept }] = useMutation<
+    WithdrawRequisitionDepartmentAssignmentMutation,
+    WithdrawRequisitionDepartmentAssignmentMutationVariables
+  >(WITHDRAW_REQUISITION_DEPARTMENT_ASSIGNMENT, {
+    onCompleted: () => {
+      addToast({ type: 'success', message: t('deptReview.withdrawnToast') })
+      void refetch()
+    },
+    onError: onErr,
+  })
+  const [approveDepartmentReview, { loading: lApproveDept }] = useMutation<
+    ApproveRequisitionDepartmentReviewMutation,
+    ApproveRequisitionDepartmentReviewMutationVariables
+  >(APPROVE_REQUISITION_DEPARTMENT_REVIEW, {
+    onCompleted: () => {
+      addToast({ type: 'success', message: t('deptReview.approvedToast') })
+      void refetch()
+    },
+    onError: onErr,
+  })
   const [reject, { loading: lReject }] = useMutation<
     RejectRequisitionApprovalMutation,
     RejectRequisitionApprovalMutationVariables
@@ -771,6 +848,8 @@ export default function RequisitionDetail() {
   const [rejectReason, setRejectReason] = useState('')
   // The dialog behind the Send back button (price verification and pending approval).
   const [sendBackOpen, setSendBackOpen] = useState(false)
+  // The Assign to department dialog (migration 339).
+  const [assignOpen, setAssignOpen] = useState(false)
   // The organizer review draws its action bar into this element at the very end of the page, so it sticks to the bottom.
   const [reviewBarSlot, setReviewBarSlot] = useState<HTMLElement | null>(null)
   // Per-line review flags for the price_verification/pending_approval reject
@@ -879,6 +958,17 @@ export default function RequisitionDetail() {
   const canMarketPrice = isSystemLevel || !!req.callerHasMarketPricingPosition
   const canVerifyPrice = isSystemLevel || !!req.callerHasPriceVerificationPosition
   const canApprove = isSystemLevel || !!req.callerCanApprove
+  // Assign to department (migration 339): the server decides every one of these, the page keeps no rule of its own.
+  const deptReview = req.department_review ?? null
+  const deptPending = deptReview?.status === 'pending'
+  const canAssignDept = !!req.callerCanAssignDepartment
+  const canDecideDept = !!req.callerCanDecideDepartmentReview
+  // The assignee who is not an approver: may approve the review or reject it outright, nothing else.
+  const onlyDeptReviewer = canDecideDept && !canApprove
+  // The organizer review BEFORE the approval (playbook #144): the server sets organizer_check only for a never-approved requisition
+  // waiting in it, and says whether the CALLER may confirm or send it back (the organizer, or an admin acting for him).
+  const inOrganizerCheck = req.status === 'organizer_review' && !!req.organizer_check
+  const canOrganizerCheck = inOrganizerCheck && !!req.organizer_check?.caller_can_act
   const canCancel =
     isSystemLevel || isOrganizer || !!req.callerCanApprove
       ? !['completed', 'cancelled', 'rejected', 'deleted'].includes(req.status)
@@ -960,7 +1050,46 @@ export default function RequisitionDetail() {
     description: t('req.detail.sendBackDescDraft'),
     run: () => reject({ variables: sendBackVariables }),
   }
-  const sendBackOptions: (SendBackDestination & { run: () => unknown })[] = isDirectSupply
+  // The organizer sends it back from his review: the same places the approver can, and the same flagged lines and reason.
+  const organizerCheckSendBack = (destination: string) =>
+    sendBackOrganizerCheck({
+      variables: {
+        requisitionId: req.id,
+        destination,
+        reason: effectiveRejectReason,
+        lineFlags: lineFlagsPayload,
+      },
+    })
+  const organizerCheckOptions: (SendBackDestination & { run: () => unknown })[] = [
+    ...(isDirectSupply
+      ? []
+      : [
+          {
+            key: 'market',
+            label: getRequisitionStatusLabel('market_pricing'),
+            description: t('req.detail.sendBackDescMarket'),
+            run: () => organizerCheckSendBack('market_pricing'),
+          },
+          {
+            key: 'inventory',
+            label: getRequisitionStatusLabel('inventory_check'),
+            description: t('req.detail.sendBackDescInventory'),
+            run: () => organizerCheckSendBack('inventory_check'),
+          },
+        ]),
+    {
+      key: 'draft',
+      label: getRequisitionStatusLabel('draft'),
+      description: t('req.detail.sendBackDescDraft'),
+      run: () => organizerCheckSendBack('draft'),
+    },
+  ]
+  const sendBackOptions: (SendBackDestination & { run: () => unknown })[] = inOrganizerCheck
+    ? organizerCheckOptions
+    : onlyDeptReviewer && req.status === 'pending_approval'
+      ? // The employee a requisition was assigned to rejects it outright: back to draft. The earlier steps stay with the approvers.
+        [sendBackToDraft]
+      : isDirectSupply
     ? // A direct supply never visited inventory check or market pricing, so draft is the only place to send it back to
       // (the server refuses the other two for it).
       [sendBackToDraft]
@@ -1178,6 +1307,7 @@ export default function RequisitionDetail() {
     // panel — see toggleLineFlag.
     ...(req.status === 'price_verification' ||
     req.status === 'pending_approval' ||
+    canOrganizerCheck ||
     reviewCtl.flagging
       ? [
           {
@@ -2308,6 +2438,22 @@ export default function RequisitionDetail() {
         </Card>
       )}
 
+      {/* Assign to department (migration 339): who has it for a first approval, and what happens next. */}
+      {req.status === 'pending_approval' && !reviewCtl.active && (
+        <DepartmentReviewNotice
+          review={deptReview}
+          canAssign={canAssignDept}
+          canDecide={canDecideDept}
+          busy={lWithdrawDept}
+          onWithdraw={() => {
+            void withdrawDepartment({ variables: { requisitionId: req.id } })
+          }}
+          onReassign={() => {
+            setAssignOpen(true)
+          }}
+        />
+      )}
+
       {/* The organizer review (migration 329): between Items Bought and Sourcing the organizer double-checks what was bought. */}
       {reviewCtl.active && <OrganizerReviewPanel ctl={reviewCtl} barSlot={reviewBarSlot} />}
       {photoPip.win && reviewCtl.active && (
@@ -2489,7 +2635,8 @@ export default function RequisitionDetail() {
                       (l.flagged_from_status === 'price_verification' &&
                         (isSystemLevel || canVerifyPrice)) ||
                       (l.flagged_from_status === 'pending_approval' &&
-                        (isSystemLevel || canApprove))
+                        (isSystemLevel || canApprove)) ||
+                      (l.flagged_from_status === 'organizer_review' && (isSystemLevel || isOrganizer))
                     // Stacked (not side-by-side) deliberately — this cell is
                     // colSpan'd across every column, so its rendered width matches
                     // the table's full (often wider-than-viewport, horizontally-
@@ -3579,17 +3726,14 @@ export default function RequisitionDetail() {
         </StageActionBar>
       )}
 
-      {req.status === 'pending_approval' && (
+      {/* The organizer review BEFORE the approval (playbook #144): confirm it, or send it back to an earlier step. */}
+      {inOrganizerCheck && (
         <StageActionBar
-          title={t('req.detail.nextStepApproveOrReject')}
-          hint={t('req.detail.rejectingSendsThisRequisitionBackTo')}
-          status={
-            canApprove
-              ? barNote(sendBackHint)
-              : barNote(t('req.detail.onlyTheDepartmentHeadTheAssigned'))
-          }
+          title={t('orgCheck.title')}
+          hint={t('orgCheck.hint')}
+          status={canOrganizerCheck ? barNote(sendBackHint) : barNote(t('orgCheck.onlyTheOrganizer'))}
         >
-          {canApprove && (
+          {canOrganizerCheck && (
             <Button
               variant="secondary"
               disabled={!hasValidFlags}
@@ -3600,9 +3744,74 @@ export default function RequisitionDetail() {
               {t('req.detail.sendBackButton')}
             </Button>
           )}
+          {canOrganizerCheck && (
+            <Button
+              variant="primary"
+              loading={lConfirmCheck || lSendBackCheck}
+              onClick={() => void confirmOrganizerCheck({ variables: { requisitionId: req.id } })}
+            >
+              {t('orgCheck.confirm')}
+            </Button>
+          )}
+        </StageActionBar>
+      )}
+
+      {/* (the approval of a purchase order Finance returned is the review panel's own bar) */}
+      {req.status === 'pending_approval' && !reviewCtl.active && (
+        <StageActionBar
+          title={t('req.detail.nextStepApproveOrReject')}
+          hint={t('req.detail.rejectingSendsThisRequisitionBackTo')}
+          status={
+            canApprove || canDecideDept ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                {/* the final approve waits for the assigned employee (the server holds it too) */}
+                {deptPending &&
+                  canApprove &&
+                  barNote(
+                    t('deptReview.barPendingStatus', { name: deptReview.employee_name ?? '' }),
+                  )}
+                {canDecideDept && barNote(t('deptReview.barAssigneeStatus'))}
+                {barNote(sendBackHint)}
+              </div>
+            ) : (
+              barNote(t('req.detail.onlyTheDepartmentHeadTheAssigned'))
+            )
+          }
+        >
+          {canAssignDept && (
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setAssignOpen(true)
+              }}
+            >
+              {deptPending ? t('deptReview.reassign') : t('deptReview.assign')}
+            </Button>
+          )}
+          {(canApprove || canDecideDept) && (
+            <Button
+              variant="secondary"
+              disabled={!hasValidFlags}
+              onClick={() => {
+                setSendBackOpen(true)
+              }}
+            >
+              {onlyDeptReviewer ? t('deptReview.rejectReview') : t('req.detail.sendBackButton')}
+            </Button>
+          )}
+          {canDecideDept && (
+            <Button
+              variant="primary"
+              loading={lApproveDept}
+              onClick={() => void approveDepartmentReview({ variables: { requisitionId: req.id } })}
+            >
+              {t('deptReview.approveReview')}
+            </Button>
+          )}
           {canApprove && (
             <Button
               variant="primary"
+              disabled={deptPending}
               loading={anyApprovalLoading}
               onClick={() => void approve({ variables: { id: req.id } })}
             >
@@ -3643,6 +3852,21 @@ export default function RequisitionDetail() {
 
       <div ref={setReviewBarSlot} />
 
+      <AssignToDepartmentModal
+        open={assignOpen}
+        documentNumber={req.requisition_number}
+        currentEmployeeId={deptPending ? deptReview.employee_id : null}
+        busy={lAssignDept}
+        onClose={() => {
+          setAssignOpen(false)
+        }}
+        onAssign={(employee) => {
+          void assignDepartment({
+            variables: { requisitionId: req.id, employeeId: employee.id },
+          })
+        }}
+      />
+
       <SendBackDialog
         open={sendBackOpen}
         onClose={() => {
@@ -3654,7 +3878,7 @@ export default function RequisitionDetail() {
         note={rejectReason}
         notePlaceholder={flagAutoReason}
         onNoteChange={setRejectReason}
-        loading={anyVerifyLoading || anyApprovalLoading}
+        loading={anyVerifyLoading || anyApprovalLoading || lSendBackCheck}
         onConfirm={(key) => {
           void sendBackOptions.find((o) => o.key === key)?.run()
         }}

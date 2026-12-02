@@ -66,6 +66,9 @@ export interface ReviewPurchaseRow {
   review_original_qty?: string | null
   review_original_price?: string | null
   review_original_currency?: string | null
+  /** The receipt photo was replaced in this review (migration 338): when, and the file name it had when the review began. */
+  review_receipt_changed_at?: string | null
+  review_receipt_was?: string | null
   /** Finance flagged this purchase's line when it sent its purchase order back to the organizer: why, who, when. Null otherwise. */
   finance_flag_reason?: string | null
   finance_flagged_by?: string | null
@@ -148,6 +151,8 @@ export interface ReviewData {
   /** Lines added and removed in this review (migration 330), and the removed ones as they were. */
   added_count?: number
   stocked_count?: number
+  /** Purchases whose receipt photo was replaced in this review (migration 338). */
+  receipt_changed_count?: number
   removed_count?: number
   removed_lines?: ReviewRemovedLine[] | null
   caller_can_edit: boolean
@@ -272,7 +277,8 @@ function lineFacts(l: ReviewLineRow) {
       (p) =>
         p.review_original_qty != null ||
         p.review_original_price != null ||
-        p.review_original_currency != null,
+        p.review_original_currency != null ||
+        p.review_receipt_changed_at != null,
     ),
     /** A purchase over its price tolerance that nobody has signed off yet: the only thing that blocks the review. */
     needsAttention: purchases.some((p) => p.over_tolerance && !p.tolerance_approved_by),
@@ -282,7 +288,8 @@ function lineFacts(l: ReviewLineRow) {
 const changedPurchase = (p: ReviewPurchaseRow) =>
   p.review_original_qty != null ||
   p.review_original_price != null ||
-  p.review_original_currency != null
+  p.review_original_currency != null ||
+  p.review_receipt_changed_at != null
 
 // ── The controller: every piece of state and every mutation of the review ────────────────────────────────
 
@@ -294,7 +301,11 @@ export function useOrganizerReview(
   const addToast = useToastStore((s) => s.addToast)
   const review = requisition?.review ?? null
   const inReview = requisition?.status === 'organizer_review'
-  const inApproval = requisition?.status === 'review_approval'
+  // The approval of the changes: Re-approval (a review left over from before the change) or, for a purchase order Finance returned,
+  // the one approval (pending_approval). The server sends the review at pending_approval only when a purchase order is held, so an
+  // ordinary Pending approval never turns this on.
+  const inApproval =
+    requisition?.status === 'review_approval' || requisition?.status === 'pending_approval'
   /** The review is on: the requisition is in one of the two review statuses and the server sent the review. */
   const active = !!requisition && !!review && (inReview || inApproval)
   const requisitionId = requisition?.id ?? ''
@@ -312,7 +323,11 @@ export function useOrganizerReview(
   } | null>(null)
   const [receiptsFor, setReceiptsFor] = useState<string | null>(null)
   // The purchase that is being given a receipt photo (playbook #140), with the words that name it in the dialog.
-  const [attachFor, setAttachFor] = useState<{ id: string; label: string } | null>(null)
+  const [attachFor, setAttachFor] = useState<{
+    id: string
+    label: string
+    replace?: boolean
+  } | null>(null)
   const [sendBackOpen, setSendBackOpen] = useState(false)
   const [rejectOpen, setRejectOpen] = useState(false)
   const [reason, setReason] = useState('')
@@ -425,6 +440,9 @@ export function useOrganizerReview(
   const heldVendorIds = new Set(reopenedPos.map((p) => p.vendor_id))
   const canChangePurchase = (p: { vendor_id?: string | null }) =>
     canEdit && (!reopened || (!!p.vendor_id && heldVendorIds.has(p.vendor_id)))
+  // A purchase that HAS a receipt can have it replaced (migration 338): the same people who can change the purchase.
+  const canChangeReceipt = (p: { vendor_id?: string | null; receipt_file_id?: string | null }) =>
+    canChangePurchase(p) && !!p.receipt_file_id
   const canAttachReceipt = (p: { vendor_id?: string | null; receipt_file_id?: string | null }) =>
     canChangePurchase(p) && !p.receipt_file_id
   const lines = [...(requisition?.lines ?? [])]
@@ -528,6 +546,7 @@ export function useOrganizerReview(
     reopenedPos,
     canChangePurchase,
     canAttachReceipt,
+    canChangeReceipt,
     attachFor,
     setAttachFor,
     showActions,
@@ -794,6 +813,23 @@ export function ReviewPurchasesCell({
                       {t('req.review.attachReceipt')}
                     </ActionButton>
                   )}
+                  {ctl.canChangeReceipt(p) && (
+                    <div style={{ gridColumn: '1 / -1' }}>
+                      <ActionButton
+                        fullWidth
+                        variant="outline"
+                        onClick={() => {
+                          ctl.setAttachFor({
+                            id: p.id,
+                            label: `${f.lineName}: ${fmt(p.qty)} @ ${fmt(purchaseUnitPrice(p))} ${p.currency_code}`,
+                            replace: true,
+                          })
+                        }}
+                      >
+                        {t('req.review.changeReceipt')}
+                      </ActionButton>
+                    </div>
+                  )}
                 </div>
               </div>
             ) : (
@@ -821,6 +857,23 @@ export function ReviewPurchasesCell({
                   <div style={{ fontSize: '12px', color: theme.textSecondary }}>
                     {p.vendor_name ?? '—'} · {t('req.review.boughtBy')}: {p.bought_by_name ?? '—'}
                   </div>
+                  {ctl.canChangeReceipt(p) && (
+                    <div>
+                      <ActionButton
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          ctl.setAttachFor({
+                            id: p.id,
+                            label: `${f.lineName}: ${fmt(p.qty)} @ ${fmt(purchaseUnitPrice(p))} ${p.currency_code}`,
+                            replace: true,
+                          })
+                        }}
+                      >
+                        {t('req.review.changeReceipt')}
+                      </ActionButton>
+                    </div>
+                  )}
                   {!p.receipt_file_id && (
                     <div
                       style={{
@@ -982,6 +1035,13 @@ export function ReviewLineDetails({
                   <span style={{ marginInlineEnd: '10px' }}>
                     {t('req.review.qty')}:{' '}
                     {t('req.review.was', { value: fmt(p.review_original_qty) })}
+                  </span>
+                )}
+                {p.review_receipt_changed_at != null && (
+                  <span data-testid="review-receipt-was" style={{ marginInlineEnd: '10px' }}>
+                    {t('req.review.receiptWas', {
+                      name: p.review_receipt_was ? p.review_receipt_was : '—',
+                    })}
                   </span>
                 )}
                 {(p.review_original_price != null || p.review_original_currency != null) && (
@@ -1201,7 +1261,7 @@ export function reviewLineMenuItems(
   const items: MenuItem[] = []
   if (ctl.reopened) {
     // Finance asked to use it from stock: the item can come from stock instead of its purchase, all of it or part, when every
-    // purchase of it is on a purchase order Finance sent back (playbook #143). Take from stock and Put back stay unavailable.
+    // purchase of it is on a purchase order Finance sent back (playbook #145). Take from stock and Put back stay unavailable.
     const onHeldOrders =
       f.purchases.length > 0 && f.purchases.every((p) => ctl.canChangePurchase(p))
     if (onHeldOrders && f.hasProduct && f.bought > 0.0001)
@@ -2124,6 +2184,7 @@ export function OrganizerReviewPanel({ ctl, barSlot }: OrganizerReviewPanelProps
 
       <AttachReceiptModal
         purchase={ctl.attachFor}
+        replacing={ctl.attachFor?.replace === true}
         // the requisition's other purchases: the photos on them can be reused (one bill often covers several items)
         others={ctl.purchaseRows.map((r) => ({
           id: r.id,

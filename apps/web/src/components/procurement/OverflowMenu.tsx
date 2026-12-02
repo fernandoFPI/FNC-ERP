@@ -18,6 +18,11 @@ interface OverflowMenuProps {
   /** Names the button for a screen reader ("More actions"). */
   label: string
   items: OverflowMenuItem[]
+  /**
+   * Opt-in: draw the button as the last tab of a tab row (text and a small arrow, underlined while `active`) instead of
+   * the square "⋯" button. Used by the project Procurement tab for its rarely used sections.
+   */
+  tab?: { text: string; active: boolean }
 }
 
 const PANEL_MIN_WIDTH = 200
@@ -38,7 +43,7 @@ interface PanelPlace {
  * The list is drawn at the end of <body> and placed from the button's position (like the Columns menu), so a card
  * or a scrolling area around the button can never clip it.
  */
-export function OverflowMenu({ label, items }: OverflowMenuProps) {
+export function OverflowMenu({ label, items, tab }: OverflowMenuProps) {
   const { theme, themeKey } = useTheme()
   const isRtl = useIsRtl()
   const [open, setOpen] = useState(false)
@@ -137,24 +142,52 @@ export function OverflowMenu({ label, items }: OverflowMenuProps) {
         onBlur={() => {
           setTriggerFocused(false)
         }}
-        style={{
-          width: '44px',
-          height: '44px',
-          display: 'inline-flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          background: open ? theme.accentBg : theme.bgSurface,
-          border: `1px solid ${open ? theme.accentBorder : theme.borderField}`,
-          borderRadius: '10px',
-          color: open ? theme.accentSolid : theme.textPrimary,
-          fontSize: '20px',
-          lineHeight: 1,
-          cursor: 'pointer',
-          outline: 'none',
-          boxShadow: triggerFocused ? menuFocusRing(theme) : 'none',
-        }}
+        style={
+          tab
+            ? {
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                padding: '8px 20px',
+                border: 'none',
+                borderBottom: `2px solid ${tab.active ? theme.accentSolid : 'transparent'}`,
+                marginBottom: '-1px',
+                background: 'none',
+                color: tab.active || open ? theme.accentSolid : theme.textSecondary,
+                fontSize: '13px',
+                fontWeight: tab.active ? 600 : 400,
+                cursor: 'pointer',
+                outline: 'none',
+                boxShadow: triggerFocused ? menuFocusRing(theme) : 'none',
+              }
+            : {
+                width: '44px',
+                height: '44px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                background: open ? theme.accentBg : theme.bgSurface,
+                border: `1px solid ${open ? theme.accentBorder : theme.borderField}`,
+                borderRadius: '10px',
+                color: open ? theme.accentSolid : theme.textPrimary,
+                fontSize: '20px',
+                lineHeight: 1,
+                cursor: 'pointer',
+                outline: 'none',
+                boxShadow: triggerFocused ? menuFocusRing(theme) : 'none',
+              }
+        }
       >
-        <span aria-hidden="true">⋯</span>
+        {tab ? (
+          <>
+            {tab.text}
+            <span aria-hidden="true" style={{ fontSize: '9px' }}>
+              ▾
+            </span>
+          </>
+        ) : (
+          <span aria-hidden="true">⋯</span>
+        )}
       </button>
       {open &&
         place &&

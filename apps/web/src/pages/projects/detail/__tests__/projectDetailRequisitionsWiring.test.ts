@@ -32,7 +32,8 @@ describe('the Requisitions section of the Procurement tab', () => {
     ).toBe(true)
     expect(q.includes('REQUISITIONS_QUERY'), 'uses the requisitions query').toBe(true)
     expect(q.includes('variables: { projectId: id }'), 'filtered by this project').toBe(true)
-    expect(q.includes("tab !== 'procurement'"), 'skipped off the Procurement tab').toBe(true)
+    // "open" = the page tab or the tab opened in a window (playbook #135)
+    expect(q.includes("!isTabOpen('procurement')"), 'skipped while the Procurement tab is not open').toBe(true)
     expect(q.includes('!canSeeRequisitions'), 'skipped without the permission').toBe(true)
   })
 
@@ -55,10 +56,9 @@ describe('the Requisitions section of the Procurement tab', () => {
     const section = between("procSection === 'requisitions'", "procSection === 'manufacturing'")
     expect(section.includes('canSeeRequisitions'), 'permission').toBe(true)
     expect(section.includes('<ProjectRequisitionsList'), 'the list component').toBe(true)
-    expect(
-      section.includes('canCreate={canEdit.procurement}'),
-      'same right as the Purchase Orders button',
-    ).toBe(true)
+    // the one "New Requisition" button now sits in the Procurement header (same right, pinned in
+    // projectDetailProcurementFrameWiring.test.ts), so the list does not draw a second one
+    expect(section.includes('canCreate={false}'), 'the header owns the button').toBe(true)
     expect(
       section.includes('/procurement/requisitions/new?projectId=${id}'),
       'a new requisition starts on this project',

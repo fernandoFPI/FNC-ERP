@@ -124,6 +124,21 @@ export const REQUISITION_QUERY = gql`
       callerHasPriceVerificationPosition
       callerHasBuyerPosition
       callerCanApprove
+      callerCanAssignDepartment
+      callerCanDecideDepartmentReview
+      # the organizer review BEFORE the approval (playbook #144): non-null only in that mode
+      organizer_check {
+        caller_can_act
+      }
+      department_review {
+        employee_id
+        employee_name
+        status
+        assigned_by_name
+        assigned_at
+        decided_at
+        note
+      }
       owner_pricing_submitted_at
       procurement_pricing_submitted_at
       currencyTotals {
@@ -203,6 +218,8 @@ export const REQUISITION_QUERY = gql`
           review_original_qty
           review_original_price
           review_original_currency
+          review_receipt_changed_at
+          review_receipt_was
           # Finance flagged this purchase's line when it sent the purchase order back to the organizer
           finance_flag_reason
           finance_flagged_by
@@ -218,6 +235,7 @@ export const REQUISITION_QUERY = gql`
         unsigned_tolerance_count
         added_count
         stocked_count
+        receipt_changed_count
         removed_count
         removed_lines {
           id
@@ -502,6 +520,90 @@ export const APPROVE_REQUISITION = gql`
   }
 `
 
+// Assign to department (migration 339, playbook #143). Every reply carries the review, so the page cannot blank it.
+// The organizer review BEFORE the approval (playbook #144)
+export const CONFIRM_ORGANIZER_CHECK = gql`
+  mutation ConfirmOrganizerCheck($requisitionId: ID!) {
+    confirmOrganizerCheck(requisitionId: $requisitionId) {
+      id
+      status
+    }
+  }
+`
+
+export const SEND_BACK_ORGANIZER_CHECK = gql`
+  mutation SendBackOrganizerCheck(
+    $requisitionId: ID!
+    $destination: String!
+    $reason: String!
+    $lineFlags: [LineFlagInput!]!
+  ) {
+    sendBackOrganizerCheck(
+      requisitionId: $requisitionId
+      destination: $destination
+      reason: $reason
+      lineFlags: $lineFlags
+    ) {
+      id
+      status
+    }
+  }
+`
+
+export const ASSIGN_REQUISITION_TO_DEPARTMENT = gql`
+  mutation AssignRequisitionToDepartment($requisitionId: ID!, $employeeId: ID!) {
+    assignRequisitionToDepartment(requisitionId: $requisitionId, employeeId: $employeeId) {
+      id
+      status
+      department_review {
+        employee_id
+        employee_name
+        status
+        assigned_by_name
+        assigned_at
+        decided_at
+        note
+      }
+    }
+  }
+`
+
+export const WITHDRAW_REQUISITION_DEPARTMENT_ASSIGNMENT = gql`
+  mutation WithdrawRequisitionDepartmentAssignment($requisitionId: ID!) {
+    withdrawRequisitionDepartmentAssignment(requisitionId: $requisitionId) {
+      id
+      status
+      department_review {
+        employee_id
+        employee_name
+        status
+        assigned_by_name
+        assigned_at
+        decided_at
+        note
+      }
+    }
+  }
+`
+
+export const APPROVE_REQUISITION_DEPARTMENT_REVIEW = gql`
+  mutation ApproveRequisitionDepartmentReview($requisitionId: ID!, $note: String) {
+    approveRequisitionDepartmentReview(requisitionId: $requisitionId, note: $note) {
+      id
+      status
+      department_review {
+        employee_id
+        employee_name
+        status
+        assigned_by_name
+        assigned_at
+        decided_at
+        note
+      }
+    }
+  }
+`
+
 export const REJECT_REQUISITION_APPROVAL = gql`
   mutation RejectRequisitionApproval($id: ID!, $reason: String!, $lineFlags: [LineFlagInput!]!) {
     rejectRequisitionApproval(id: $id, reason: $reason, lineFlags: $lineFlags) {
@@ -670,6 +772,20 @@ export const ADD_REVIEW_LINE = gql`
 export const ATTACH_REVIEW_PURCHASE_RECEIPT = gql`
   mutation AttachReviewPurchaseReceipt($purchaseId: ID!, $fileId: ID, $reuseAttachmentId: ID) {
     attachReviewPurchaseReceipt(
+      purchaseId: $purchaseId
+      fileId: $fileId
+      reuseAttachmentId: $reuseAttachmentId
+    ) {
+      id
+      status
+    }
+  }
+`
+
+// The receipt of a purchase that already has one is replaced (migration 338, playbook #141): same arguments, and it needs a PO Admin's approval.
+export const REPLACE_REVIEW_PURCHASE_RECEIPT = gql`
+  mutation ReplaceReviewPurchaseReceipt($purchaseId: ID!, $fileId: ID, $reuseAttachmentId: ID) {
+    replaceReviewPurchaseReceipt(
       purchaseId: $purchaseId
       fileId: $fileId
       reuseAttachmentId: $reuseAttachmentId
@@ -910,6 +1026,8 @@ export const MY_REQUISITION_QUEUE_QUERY = gql`
       branch_name
       organizer_id
       organizerName
+      dept_review_status
+      in_organizer_check
       created_at
       updated_at
     }

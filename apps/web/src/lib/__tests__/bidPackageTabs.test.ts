@@ -70,18 +70,12 @@ describe('bid package tabs', () => {
   ] as const)('%s text', (_name, locale) => {
     const detail = locale.proj.detail as Record<string, unknown>
 
-    it('has a tab label, a heading and a "none yet" word for every area', () => {
-      for (const key of [
-        'technicalBid',
-        'commercialBid',
-        'costAnalysis',
-        'clarificationsBid',
-        'technicalBidPackage',
-        'commercialBidPackage',
-        'costAnalysisPackage',
-        'clarificationsPackage',
-      ])
+    it('has a tab label, a hint and a "none yet" word for every area', () => {
+      for (const key of ['technicalBid', 'commercialBid', 'costAnalysis', 'clarificationsBid'])
         expect(typeof detail[key], key).toBe('string')
+      const hints = detail.bidAreaHint as Record<string, string>
+      for (const kind of BID_PACKAGE_KINDS)
+        expect(typeof hints[kind], `bidAreaHint.${kind}`).toBe('string')
       const areas = detail.bidFileArea as Record<string, string>
       for (const kind of BID_PACKAGE_KINDS)
         expect(typeof areas[kind], `bidFileArea.${kind}`).toBe('string')

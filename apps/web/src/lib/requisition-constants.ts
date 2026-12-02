@@ -12,12 +12,13 @@ export const REQUISITION_STATUSES = [
   { key: 'store_pricing', label: 'Store pricing', sequence: 2 },
   { key: 'market_pricing', label: 'Market pricing', sequence: 3 },
   { key: 'price_verification', label: 'Price verification', sequence: 4 },
-  { key: 'pending_approval', label: 'Pending approval', sequence: 5 },
-  { key: 'approved', label: 'Approved', sequence: 6 },
-  { key: 'items_bought', label: 'Items bought', sequence: 7 },
-  // The organizer double-checks what was bought before any purchase order exists (migration 329); a change needs a PO Admin.
-  { key: 'organizer_review', label: 'Organizer review', sequence: 8 },
-  { key: 'review_approval', label: 'Re-approval', sequence: 9 },
+  // The organizer checks the priced requisition BEFORE the approval (playbook #144). The same status is also where Finance sends a
+  // purchase order back (the purchases mode); the Re-approval status is only left over for reviews that were open before the change.
+  { key: 'organizer_review', label: 'Organizer review', sequence: 5 },
+  { key: 'pending_approval', label: 'Pending approval', sequence: 6 },
+  { key: 'review_approval', label: 'Re-approval', sequence: 7 },
+  { key: 'approved', label: 'Approved', sequence: 8 },
+  { key: 'items_bought', label: 'Items bought', sequence: 9 },
   { key: 'sourcing', label: 'Sourcing', sequence: 10 },
   { key: 'completed', label: 'Completed', sequence: 11 },
 ] as const
@@ -31,10 +32,10 @@ export const REQUISITION_TERMINAL_STATUSES = ['completed', 'rejected', 'cancelle
 export const REQUISITION_PHASES = [
   { key: 'prepare', statuses: ['draft', 'inventory_check'] },
   { key: 'price', statuses: ['store_pricing', 'market_pricing', 'price_verification'] },
-  { key: 'approve', statuses: ['pending_approval'] },
+  { key: 'approve', statuses: ['organizer_review', 'pending_approval', 'review_approval'] },
   {
     key: 'buy',
-    statuses: ['approved', 'items_bought', 'organizer_review', 'review_approval', 'sourcing'],
+    statuses: ['approved', 'items_bought', 'sourcing'],
   },
   { key: 'done', statuses: ['completed'] },
 ] as const

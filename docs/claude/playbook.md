@@ -4363,7 +4363,7 @@ Don't re-derive, check these first.
     failed to parse and wrote nothing (#69 again): test files and patch scripts go through the file tool.
     Not done: the "Apply to all items" batch card shares only the vendor and the receipt, so a discount is entered on each line's own
     card (a shared discount makes no sense across different items); the quoted price is not on the child PO page; a discount given as a
-    percentage or as a line total is not an input (the page shows the percentage it works out to, never stores it). Not verified in a
+    line total is not an input. A DISCOUNT PERCENTAGE box was added later (2026-12-01): beside Price after discount on the Items Bought entry card, kept in sync both ways (typing a percentage fills the price after discount, from the actual price, to 4 decimals; typing the price shows its percentage; changing the actual price re-applies a typed percentage). A percentage off the line total is the same percentage off the unit price, so the server and the database are unchanged and the percentage is still never stored; a percentage of 0 or 100 and over is refused on the page before recording (it would otherwise leave the price empty and drop the discount silently). Not tried in a browser; no tests were run or written for it. Not verified in a
     browser or in Arabic. Needs migration 336 on dev AND test (#11) and the gateway restarted.
     Tests: `services/gateway/tests/purchase-discounted-price.test.ts` (real Postgres through the real mutations and the real schema,
     20: the user's example, tolerance with and without a discount, refusals leaving nothing written, the database CHECK, both prices
@@ -4601,6 +4601,331 @@ Don't re-derive, check these first.
     web `poReturnToOrganizerPage.test.tsx`, `components/procurement/__tests__/OrganizerReviewFinanceFlags.test.tsx` and `RequisitionDetailReview.test.tsx`.
     Related to #129, #24, #36, #58.
 
+132. **Cards of different heights in a grid look ragged, and a source-pin test that slices the page between two anchors breaks when
+    the JSX is reordered.** The project Overview (`ProjectDetail.tsx`) had two card grids with `alignItems: 'start'`, so every card was
+    as tall as its own content and the rows ended at different heights (the user's screenshot). Fixed with `alignItems: 'stretch'`, then
+    the user picked "Idea B" from a mockup (Artifact, four options): four rows, each its own grid and each stretched. Row 1 Project
+    Information, Project Health, Team Members (three equal columns); Row 2 the two money cards (#128) at half width each; Row 3 Schedule
+    Overview (3fr) beside Recent Activities (2fr); Row 4 Upcoming Activities beside Alerts. Phone: one column. No card's content
+    changed. The mockup had left Schedule Overview out; it was kept, in Row 3, because its timeline chart needs the width (my decision).
+    The reorder is a block move done by script (`overview-b.mjs`: find each card by its numbered comment, slice, rebuild four grids,
+    keep the file's CRLF), so `git diff` shows moved hunks, and `git diff -U0 --ignore-cr-at-eol` is the readable view. Traps met.
+    (a) *Anchors move with the JSX.* `projectDetailPoWiring.test.ts` reads the Overview source from `// ── overview-local computations`
+    up to the Project Health card title; Health now comes BEFORE the money cards, so three tests failed (`expected -1 to be greater than
+    -1`). The end anchor is now the comment `Row 3: schedule and recent activities`, which starts right after the money cards. When a
+    test pins a slice of a page, the anchors are part of the layout contract: reorder, then run the pins first. (b) The three remaining
+    lint findings in my hunks are old prettier findings on code that only moved (`setTab('team');` and one wrapped expression), not new
+    ones: ProjectDetail already has ~2,900 findings and `--fix` is not allowed on it (#37). (c) Not verified in a browser, in Arabic or
+    on a phone. The same session also produced a mockup of a shared frame for ALL project tabs (header with summary, one main action and
+    totals; five patterns: list with preview, records with children, sub-sections with side menu, numbers with a currency switch,
+    people and timeline). The user liked it; it is NOT built, to be applied one tab at a time with the user checking each. Related to
+    #40, #88, #128.
+
+133. **First tab in the shared project-tab frame: Procurement. When a button moves to a header, the two older copies have to go, and
+    a pin test that finds its anchor by a string finds the FIRST occurrence.** After the Overview (#132) the user picked the
+    Procurement tab as the first to move into the shared frame, from a clickable mockup (Artifact, sample data): top tabs rather than a
+    side menu, the totals row stays on a phone, Manufacturing Requests and Store Out folded under "More". Built, no backend and no
+    migration (every figure is already on the page): `ProcurementHeader` (title, the section's one main action, four tiles: purchase
+    orders and how many are still open, value ordered per currency never added together, awaiting payment = status payment_pending,
+    requisitions and how many wait for approval; the requisition tile is left out for someone who may not see requisitions),
+    `ProcurementSectionTabs` (Purchase Orders and Requisitions as tabs with their totals; the rest under a "More" tab that names the
+    open section while one of them is open) and an opt-in `tab` look on the shared `OverflowMenu` (the default square "⋯" button is
+    untouched). Rules and traps.
+    (a) *One main action, moved, not removed.* "+ New Requisition" used to appear only inside the Purchase Orders list (and again in the
+    Requisitions list); "New Request" only inside Manufacturing. Both now sit in the header, behind the SAME gate (`canEdit.procurement`),
+    contextual: New Requisition on Purchase Orders and Requisitions, New Request on Manufacturing, none on Store Out (it keeps its own
+    two buttons). The in-section copies were deleted, and the Requisitions list gets `canCreate={false}` (the component keeps the feature
+    and its tests). A moved button that is not deleted from its old place shows twice; a test pins that the text exists in ONE place.
+    (b) *Counts that use a list of finished statuses.* The header's open count is `pos.filter(isOpenPo)`: a finished PO (closed,
+    cancelled, deleted) is not open, so cancelled orders never reach it, and the money total comes from `summarisePosByStatus`, which
+    leaves cancelled and deleted out (#92). A first version filtered dead POs first as well; a mutation check showed that was an
+    equivalent change, so it was removed instead of tested.
+    (c) *Plain `getAllByText` fixtures that hide a wrong status.* Two closed and two payment-pending orders in the test fixture made
+    "awaiting payment" read 2 whether the code counted payment_pending or closed (the mutation survived); the fixture now has three
+    closed orders.
+    (d) *A pin that slices the page between two anchors takes the FIRST occurrence of the first anchor.* The new header (built earlier in
+    the file than the Manufacturing section) contains `procSection === 'manufacturing'`, so a pin anchored on that text read the header
+    and reported the old button as still there. Anchor on the section's comment (`{/* Manufacturing Requests */}`) instead. And the
+    older pin that wanted `canCreate={canEdit.procurement}` on the Requisitions list was updated on purpose (it now wants
+    `canCreate={false}`; the gate is pinned on the header).
+    (e) *The "More" tab is a menu, so it is a portal.* The tab row scrolls sideways on a phone (`overflow-x: auto`), which would clip an
+    absolutely placed list (#42); `OverflowMenu` already draws its list at the end of `<body>`, so the tab look only changes the button.
+    The row is a `<nav>` with `aria-current="page"` on the current tab, not `role="tablist"` (a menu button is not a tab).
+    (f) *Copy.* Nine new keys under `proj.detail` in both languages (checked to resolve in that exact group, #26), with a named value
+    `{{n}}` and not `{{count}}`: `count` makes i18next look for plural forms. Text that carries a count is written so Arabic needs
+    no plural forms ("Open: {{n}}").
+    Mutation-checked: 12 on the new components and the tab look (header: open count, payment status, pending-approval status, tile count
+    without requisitions, phone columns, the action; tabs: the primary keys, the More tab's current state, its text, the aria-current,
+    the More tab itself; menu: its colour), all killed after one fixture and two tests were tightened. Not mutation-checked: the wiring
+    in `ProjectDetail.tsx` (pinned at the source by `projectDetailProcurementFrameWiring.test.ts`). Not verified in a browser, in
+    Arabic on the real page or on a phone. Tests: `components/projects/__tests__/ProcurementHeader.test.tsx` (11),
+    `ProcurementSectionTabs.test.tsx` (10), `components/procurement/__tests__/OverflowMenuTab.test.tsx` (6),
+    `pages/projects/detail/__tests__/projectDetailProcurementFrameWiring.test.ts` (4). The other project tabs are still to do, one at a
+    time, with a mockup first. Related to #42, #126, #132.
+
+134. **Second tab in the shared project-tab frame: Execution. Collapse a long list by hiding the body, not by removing it; a header that
+    becomes a button must leave its own controls alone; and a mockup can invent a button the real screen does not have.** The user picked,
+    from a clickable mockup (sample data): compact rows that open on a click, and QA/QC as ONE tab with its three lists as filters. Built
+    with no backend and no migration. The tab now has `ExecutionHeader` (title, the open section's one main action, four totals from lists
+    it already has: open RFIs and how many are past their required date, open NCRs and how many are major or critical, inspection requests
+    still pending, date of the last daily report and the days since), the six sections as the shared `ProjectSectionTabs` (the Procurement
+    component renamed and given an `ariaLabel`; Execution has no "More" tab), and above each record list `ExecutionListBar` (status chips with
+    counts and a search box, the same chips as Procurement, #126). The rules are pure functions with tests: `lib/executionSummary.ts`
+    (what counts as open, overdue, serious; "not closed" is the NCR rule so a status added later still counts) and `lib/executionRecords.ts`
+    (every word typed must be found in the number or title, any order). RFIs, site instructions, inspection requests, NCRs and HSE records
+    are one line each (number, status, title, "Answered" tick, attachment count, dates) and open with a click, Enter or Space; ITPs and daily
+    reports keep their own layout but ITPs get the same chips and search.
+    (a) *Hide, do not remove.* The body of a closed record is `display: none`, not unmounted, so a half-typed upload or an open file picker
+    inside it is never thrown away by closing it, and the card needed no re-indenting (a 36,000-line legacy file, #37). The edit was five
+    regex replacements with exact-once assertions (header props, title and extras, body `display`, footer `display`, the body's duplicate
+    title); each one failing loudly beats a script that silently matches nothing (#69).
+    (b) *A header that becomes a button.* `recHead(id)` gives the header `role="button"`, `tabIndex`, `aria-expanded`, a click and Enter/Space,
+    but only when the key was pressed ON the header itself (`e.target === e.currentTarget`); the HSE permit's status `<select>` sits inside that
+    header, so its click stops propagating or choosing a status would also open the record. Both are mutation-checked (the keyboard guard
+    survived until a test pressed a key on a child).
+    (c) *The mockup invented a button.* It showed "+ Add drawing" on the IFC Drawing Register; the real register is read-only (its drawings are
+    made on the engineering tab, `ifcDocs`), so that section has no main action. Check what a section really lets you do before drawing a
+    button for it.
+    (d) *Moved, not removed.* Each section's own title-and-Add bar (`execSectionHeader`, and inline copies in HSE and Daily Reports) is gone, the
+    Add buttons are one in the header per section behind the SAME `isEditable` gate, and the shared function was deleted with its five callers
+    (no dead code). A test counts that each opener is referenced exactly twice (its definition and the header action).
+    (e) *A remembered filter must not hide everything* (#126): each of the six lists keeps its ticked statuses for the browser tab under its
+    own key (`project-exec-rfis:<project>`, `-si`, `-itps`, `-irs`, `-ncrs`, `-hse`); a status no record carries any more is dropped; the search
+    text starts empty when another section is opened. Status words are written as words (`Pending close`) through `execStatusLabel` (the Arabic
+    enum value, else the humanised raw word), never the stored `pending_close`.
+    (f) *Making the tab testable.* `ExecutionTab` is now exported (like `AttachmentsTab` and `BiddingTab`) and rendered with fixtures in
+    `ExecutionTab.test.tsx` (31 tests: totals, actions per section and per right, tabs, QA/QC filters, open and close by click and key, the permit
+    select, filters and their memory, search, no-match message, HSE type buttons plus chips, Arabic). All 28 first tests passed on the first run, so the
+    mutation check came before any claim: 34 mutations, 30 killed at once; the 4 survivors named missing tests (a key pressed on something inside
+    the line, the closed header's bottom edge, the HSE tab total while a type is picked, the HSE "nothing matches" message) and each got one.
+    (g) *Tooling.* jsdom drops `border-bottom: none` and `transparent` shorthands, so assert what must NOT be there (`not.toContain('solid')`).
+    `sed -i` on the CRLF working copy turned ProjectDetail.tsx into LF (HEAD is LF; `core.autocrlf` hides it); harmless, but check line endings
+    after a stream edit. Lint on a legacy file: apply ESLint's own fix ranges only for the lines of my hunks (`fix-lines.mjs`), never `--fix` (#37).
+    Not done, on purpose: the forms and dialogs inside the sections (RFI response, NCR resolve, ITP items, Daily Report form) keep their look, to be
+    restyled in one later pass; Daily Reports and ITP cards are not compacted; the IFC register has no search. Not verified in a browser, in Arabic on the
+    real page or on a phone. Tests: `ExecutionTab.test.tsx` (31), `ExecutionHeader.test.tsx` (14), `ExecutionListBar.test.tsx` (8),
+    `ProjectSectionTabs.test.tsx` (12), `lib/__tests__/executionSummary.test.ts` (14), `executionRecords.test.ts` (7),
+    `projectDetailExecutionFrameWiring.test.ts` (8). Related to #37, #69, #126, #132, #133.
+
+135. **A project tab opened in a window: one function draws a tab, data loads for "either place", and wrapping 3,400 lines of JSX in a
+    function triples the prettier noise unless it is re-indented.** The user asked to open the project tabs as individual modals, chose
+    "the project tabs" (not their sections), "a large modal on the page", a small icon on EACH tab (after seeing a mockup of that and of one
+    button beside the bar), and "Escape does nothing while a form is open inside". Every tab gets it; there is no new permission and no new data.
+    The icon (`TabBar onPopOut`, opt-in; the bar is exactly as it was without it) sits at the end of each tab as a SIBLING of the tab button
+    (a button inside a button is invalid): drawn while the pointer is over the tab, while the icon has keyboard focus (`:focus-visible`, not
+    after a click) and on the active tab; on a phone, which has no hover, on the active tab only; hidden icons take no clicks. The window is
+    `ProjectTabModal` (the shared `Modal`, size 2xl, a bottom sheet on a phone). Rules and traps.
+    (a) *Two places show tabs now, so data loading is keyed on "open anywhere".* `ProjectDetail` skipped 18 queries with `tab !== 'x'`; a
+    tab opened in the window while the page sits on another would have shown empty. They all ask `!isTabOpen('x')` now
+    (`tab === key || modalTab === key`), and a test fails if a `tab !== '` is left in the hook area. Grep every `skip:` that reads the
+    page tab before adding a second place that renders a tab.
+    (b) *One function of the tab key draws every tab.* The 17 inline `{tab === 'x' && ...}` blocks became `renderTab(key)` (`{key === 'x' && ...}`),
+    called once for the page and once for the window. The page and the window never both draw the SAME tab (two copies would fight over
+    the section state kept in the page, and a tab such as Execution has its own hooks): when the tab in the window is the page's tab, the
+    page shows a short note and a "Close the window" button instead. The window is only opened for a tab in `TABS` (the ones the person may
+    see). A link inside a tab that goes to another tab (Overview's cards, the Attachments tab's links) calls `goToTab`, which closes the
+    window and shows that tab on the page; a test fails if a block still calls `setTab(` directly.
+    (c) *Escape and half-typed forms.* The tabs' forms (RFI, NCR, milestone and others) draw their own full-screen overlay with an inline
+    `position: fixed`; the shared Modal's Escape handler knows nothing about them, so one Escape would close the whole window and lose what
+    was typed. `ProjectTabModal` notes Escape in a capture-phase listener and ignores a close request that comes within 100 ms of an Escape
+    while the window's body contains an element with `position: fixed` in its inline style (`[style*="position: fixed"]`); the cross, the
+    Close button, a swipe and the backdrop still close it. Dialogs drawn by the shared Modal are portals outside the body and are handled
+    by its own Escape stack. It is a heuristic on inline styles: a form that draws its overlay by a CSS class would not be seen; check
+    this when a new tab form is built (use the shared Modal, which is better anyway).
+    (d) *A prop that nothing can use is dead code.* I first added a `flat` option to Modal so a glass theme's `backdrop-filter` would not trap
+    those fixed overlays (a blurred panel becomes their containing block); both themes have `hasBlur: false`, so it did nothing and was
+    removed. Check that a theme can reach the case before adding a guard for it.
+    (e) *Wrapping JSX in a function triples the lint findings.* Putting the 3,454 lines of tab blocks inside `renderTab` moved them one level
+    deeper, and ProjectDetail went from 2,932 to 6,133 prettier findings. A script re-indented exactly that region by 4 spaces (it refuses a
+    region with a multi-line template literal, which indentation would change), and the closing `(() => {...})()` was written the way
+    prettier wants it (`&&` then the call, no extra parentheses): 2,967 findings, +35 where lines now pass the width. The diff is large in
+    blame but `git diff -w` shows the real change (the wrapper and the key swaps).
+    (f) *The pins that named the old condition changed on purpose:* `projectDetailRequisitionsWiring` (the query skip) and
+    `projectDetailPoWiring` (the Overview card's link) now name `!isTabOpen('procurement')` and `goToTab('procurement')`.
+    Not done: the window has no address of its own (a link cannot open it, and a refresh closes it); a tab's own forms are not yet the
+    shared Modal; the page's note is plain, not a placeholder of the tab's shape; nothing was looked at in a browser, in Arabic or on a phone.
+    Mutation-checked: 23 mutations (the icon's visibility rules, its click, padding, hover, focus and name; the Escape rule's three parts, its
+    time window, its selector and its listener; on the page the open-anywhere rule, a skip, the note, goToTab, the icon prop, the window's
+    content and a block still keyed on the page tab), 21 killed and 2 equivalent or transient (the listener guard `if (!open) return`
+    changes nothing observable; one run printed "no tests" and was killed on a rerun alone, #17). Tests:
+    `components/ui/__tests__/TabBarPopOut.test.tsx` (13), `components/projects/__tests__/ProjectTabModal.test.tsx` (10),
+    `pages/projects/detail/__tests__/projectDetailTabWindowWiring.test.ts` (7). Related to #98 (the Modal), #100 (overlays),
+    #134 (the Execution tab) and #37.
+
+136. **Third tab in the shared project-tab frame: Contract Management. Check for an existing empty state before adding one, a list that
+    was click-dead gets a link only behind the right that opens its target, and a total must leave out what is not part of the money.**
+    The user answered only one of three questions ("four tiles": keep the contract card's four figure tiles). Defaults taken for the
+    rest, to be confirmed: the totals row is Contracts (with how many are active) / Contract Value / Total Invoiced / Outstanding (no
+    separate Paid tile), and the browser `window.confirm` questions on Reach and Delete are left as they are (not in this pass). No
+    backend, no migration: every figure is already on the page.
+    What it is: `ContractHeader` (title, the one main action `+ New Contract` behind the admin gate it always had, four totals per
+    currency from `lib/contractTotals.ts`), the three sections (Milestones, Invoices, Contract Revisions, each with its count) as the
+    shared `ProjectSectionTabs`, status chips with counts on the invoices (`useStatusFilter`, remembered per project and contract), and a
+    `RowMenu` (Edit, Delete) per milestone beside the Reach button. `ContractManagementTab` is exported for render tests.
+    Rules and traps.
+    (a) *Check what the screen already does before adding to it.* I wrote a "no contracts yet" block and a locale key for it; a test
+    showed the tab already returns early with its own "No Contracts" card and a `+ New Contract` button, so mine was unreachable. Both
+    were removed. Grep the component for early returns before adding an empty state.
+    (b) *Hide, do not remove (as #134).* The milestones and invoices cards are `display: none` when their section is not the open one, so
+    the 1,500 lines of JSX were not re-indented and a half-filled form in a hidden section is not lost. The revisions section is drawn only
+    when open (it is a plain list).
+    (c) *A click-dead list gets a link only where the target is allowed.* Invoice rows did nothing when clicked; they now open
+    `/projects/invoices/:id`, but only when the caller holds `projects.invoices.view` (`canOpenInvoices`, passed by the page, default
+    FALSE so a caller that forgets it never offers a link to a page that would refuse). A test renders the component with the prop
+    omitted; the mutation "default true" survived until then.
+    (d) *A total must leave out what is not money.* A cancelled contract is listed in the picker but counts in no figure and not in the
+    Contracts count; each currency is summed on its own and never added across (the usual rule). A figure that arrives as a numeric
+    string or is missing reads as 0 (`num`). An unknown status counts as a contract that is not active, never as dropped.
+    (e) *The outstanding figure turns red only while above zero* (`theme.danger`); the test reads the colour from the theme, not a
+    literal rgb (a first version hard-coded one and failed on the colour model jsdom reports).
+    (f) *A shared pin by anchor.* The page wiring is pinned in `ContractManagementTab.test.tsx` by rendering, not by slicing the 36,000-line
+    source, because the tab is exported; prefer that to source pins whenever the component can be exported.
+    Lint: 8 prettier findings on my own lines were fixed with ESLint's own fix ranges for just those lines (#37), never `--fix` on the
+    legacy file; ProjectDetail stays at ~2,970 findings, all older. An unused `contractInvoiceFilterEmpty` key (the chips never draw an
+    empty list, because only statuses that occur are offered) was removed from both locale files.
+    Mutation-checked: 25 mutations (the totals rules, each header gate, the phone columns, the red colour, the default section, each
+    section's display, the revisions count and message, the delete and Reach confirmations, the invoice filter and its memory key, the stale
+    status drop, `aria-pressed`, the new-contract gate, the invoice link and its default, the status label), all killed after the default
+    test and a pattern with a non-ASCII character were fixed. Full web suite: 254 files, 4,016 tests, `tsc` clean. Not verified in a
+    browser, in Arabic on the real page or on a phone. Tests: `pages/projects/detail/__tests__/ContractManagementTab.test.tsx` (30),
+    `components/projects/__tests__/ContractHeader.test.tsx` (8), `lib/__tests__/contractTotals.test.ts` (7). Related to #133, #134, #135.
+
+137. **Fourth tab in the shared project-tab frame: Cost Control. A currency switch is only honest for the figures that HAVE a currency,
+    and an edit script that searches from the top of a 36,000-line file can anchor on the wrong function.** The user approved a mockup
+    ("as drawn, build it"): four figures in the header (Budget, Committed, Actual, Remaining) with a consumption bar, a currency switch
+    that replaces the separate "Other Currency Budgets" strip, one action per section, five tabs and four under More. No backend and no
+    migration (`projectCostSummary` already takes a `currencyCode`, but the page does not need to pass one, see below).
+    What the code showed before building, which changed the design:
+    (a) *Most of the tab has no currency.* The summary resolver sums cost-code budgets, labor, equipment and client billing with no
+    currency filter, and only commitments and the ledger actual are filtered by currency; the tab labelled all of it with the project's
+    main currency. A switch that simply re-ran `projectCostSummary` for IQD would have shown the USD cost-code budget under IQD and
+    added the labor entries into IQD actual. So the main currency keeps the tab's own summary; another currency takes its budget from
+    the extra budget an administrator added for it, its actual from the project header's per-currency ledger entry
+    (`project.costSummary`, the figure the header already shows) and its committed from the commitment rows of that currency; the
+    sections without a currency show a note ("recorded in USD only") and no list, and have no add action (a new row would be filed under
+    the main currency and vanish from the view). One pure module decides it, `lib/costControlFrame.ts` (`headerFigures`,
+    `availableCurrencies`, `effectiveCurrency`, the section lists), so the header and the tests read the same rules.
+    (b) *A budget of 0 is no budget* (#92d): Remaining, the used share, forecast and variance say what is missing ("No budget set",
+    "Needs a budget") instead of "minus everything spent". The old Overview printed the raw numbers, and its consumption bar divided by
+    the budget, so with a 0 budget it drew NaN widths.
+    (c) *Found, not changed:* subcontracts carry a `currency_code` on the row and the API returns it, but the create form has no currency
+    box and the list has always been labelled with the main currency; a subcontract in another currency shows under the wrong label in
+    the main view. The summary resolver's labor and equipment actuals are currency-blind (they are added to whichever currency is asked
+    for), which is why the page does not ask for another currency's summary. Cost-code budgets are likewise main-currency only.
+    (d) *The card moved, it did not go.* `OtherCurrencyBudgets` (unchanged, administrators only, shown only while there is cost in
+    another currency or its form is open) is now the `budgetSlot` at the top of the Budget section instead of `topSlot` above the tab.
+    An administrator can still not add a currency budget before there is cost in that currency (as before); the mockup's always-visible
+    "Budget per currency" card was NOT built.
+    (e) *Tooling: an anchor searched from the top of the file.* My edit script looked for `renderOverview` with `findIndex` from line 0
+    and matched the Planning tab's function (line 28,863) instead of Cost Control's (31,434); the first splices landed right (they were
+    anchored to later text) but the inserted guard went after the wrong function's `if (!s)`. Caught by printing the anchor indexes
+    before anything else; the backup was restored and the script rerun with its search started after `export function CostControlTab`.
+    A file with several functions of the same name needs the search to start inside the one you mean, and the script should print
+    where it matched. Also: wrapping a block in a ternary re-indents it and adds hundreds of prettier findings in a legacy file; render
+    the alternative as a sibling conditional instead (`{x && !main && ...}` beside `{x && main && render()}`).
+    (f) *Mutation check: 38 mutations, all killed in the end; five survived or did not run first and each named a weak test.* The status
+    filter's memory key without the currency survived (the test used a status IQD does not have, so the shared key dropped it anyway:
+    use a status both currencies carry); the list labelled with the main currency instead of the chosen one survived (assert the label
+    on a row, 'IQD 2.40M'); the main currency hard-coded to USD survived (a fixture whose main currency is not USD); two patterns matched
+    nothing (a multi-line array after the formatter re-wrapped it, and a template literal whose `${` PowerShell had eaten inside
+    double quotes: use single-quoted strings for patterns with `${`). The runner matches each pattern exactly once and reports
+    "NOT A RESULT" otherwise.
+    The tab's More tab is named "More sections" for a screen reader whatever it shows, and marks the open section by weight, not
+    `aria-current` (a test that looked for either failed first).
+    Not verified in a browser, in Arabic on the real page or on a phone. Tests: `lib/__tests__/costControlFrame.test.ts` (21),
+    `components/projects/__tests__/CostControlHeader.test.tsx` (13), `pages/projects/detail/__tests__/CostControlTab.test.tsx` (35: the
+    header, the sections, the actions, the budget slot, the commitments' chips and their memory per currency, the switch, the notes, the
+    page's wiring pinned at the source); the old `CostControlTopSlot.test.tsx` was replaced. Full web suite: 256 files, 4,080 tests,
+    `tsc` clean. Related to #83, #92, #95, #128 (the money screens and their currencies), #133 to #135 (the frame).
+
+138. **Fifth tab in the shared project-tab frame: Variation Orders. A dialog that formats a money value must be handed the currency
+    with it, and "the default" of a formatter is a bug waiting for the second currency.** The user approved the mockup ("as drawn, two
+    currencies, fix the bug and build it"). No backend, no migration. A header (title, `+ New VO`, a currency switch, four figures:
+    VOs and how many wait for a decision, Approved, Pending, Schedule impact), Register and Analysis as the frame's two tabs, one compact
+    line per VO with status chips and a search (the Execution tab's `ExecutionListBar`), the next step on the line (Submit, Under Review,
+    Approve) and Edit / Reject / Delete in a menu, the facts the old metadata band carried shown when the VO is opened.
+    (a) *The bug: the Approve dialog printed the submitted value in USD whatever the VO's currency.* `fmt(approveModal.voValue)` used the
+    formatter's default currency, because the dialog state held only the VO's id, number and value. A 12,500,000 IQD VO read "USD 12.50M"
+    in the dialog an approver uses to decide, next to a field where they type the approved amount. Found by reading the tab's formatter
+    (`fmt(n, currency = 'USD')`): grep every `fmt(` call in a tab for a missing second argument. Fix: the dialog state carries
+    `currencyCode` (set where it opens) and the call passes it; a page source pin fails if the one-argument call comes back, and a
+    rendered test opens the dialog for an IQD VO and finds no "USD". The same default exists in Analysis for projects with no VOs
+    (nothing to format there).
+    (b) *Which figures a currency switch may scope.* Money (approved, pending, draft, rejected values and the Analysis breakdown) is per
+    currency and never added across; the VO count and the number of VOs waiting are not money, and the schedule impact is days, which have no
+    currency: a delay approved on an IQD VO delays the project as much as one on a USD VO. Today's Analysis summed days only over the most
+    common currency; the header now sums approved VOs of every currency (`scheduleDays`, one function in `lib/variationOrders.ts`,
+    pinned by a test with approved VOs in two currencies). The switch scopes the header and Analysis only; the register always lists every
+    VO in its own currency, so nothing is hidden by choosing a currency. The first currency shown is the one most VOs use (ties
+    alphabetically), the old behaviour made visible.
+    (c) *A bar measured against a total that can be smaller than a part.* Analysis divided each status's value by the sum of all VO values;
+    an omission (negative value) shrinks that sum, so shares could pass 100 %, and an approved value above the asked value can too. The
+    bars are measured against the sum of ABSOLUTE values and clamped to the track (`grand`, `Math.min(100, ...)`); the clamp needed its own
+    test (approved 150 on a VO asked at 100), because without it the mutation "no clamp" survived.
+    (d) *Same traps as the earlier tabs, met again.* A pattern that matched two places (the Execution tab's key handler is the same text as
+    mine: anchor on a neighbouring line); a mutation that survived because a SECOND guard covered it (the actions wrapper stops key events,
+    so only a key on a non-button part of the line shows whether the line checks its own target: test the title); a fixture whose
+    insertion order equals the sorted order cannot show that a sort is needed (put the smaller group first); PowerShell patterns that
+    contain `${` or a backtick go in single-quoted strings, and one script failed to parse before running anything, which is the safe way
+    for that mistake to show. `useRecordLock` calls Apollo when a dialog opens on a record, so the tab test mocks it (and
+    `useBreakpoint`, to test the phone layout).
+    (e) *Status colours.* Pills and the row's left edge come from theme tokens (draft secondary text, submitted and on hold warning, under
+    review and partial the solid accent, approved success, rejected danger) instead of seven hex values; the pill label is the same
+    humanised status the chips use (`execStatusLabel`).
+    Not done: the cost, correspondence and drawing sub-tabs inside an opened VO, the create/edit/approve/reject dialogs and the correspondence
+    cards keep their old look and hex colours (one later pass over the forms of all tabs); the VO number suggestion in the new-VO form is
+    still `VO-` plus the count of VOs plus one (the `COUNT(*)+1` shape of #28: deleting a draft and creating another can repeat a number;
+    the server is the authority and was not checked); nothing was looked at in a browser, in Arabic on the real page, or on a phone.
+    Tests: `lib/__tests__/variationOrders.test.ts` (15), `components/projects/__tests__/VariationHeader.test.tsx` (13),
+    `pages/projects/detail/__tests__/VariationOrdersTab.test.tsx` (46: header, switch, register lines, keyboard, facts, the buttons per
+    status and who sees them, the approve dialog's currency, chips and their memory, search, Analysis, phone, Arabic, page pins). 41
+    mutations (the summary rules, each header condition, the status and permission of every button, the chip memory and its stale
+    drop, the search fields, the dialog's currency, the phone layout, the bar clamp), all killed after five were tightened. Full web
+    suite: 259 files, 4,154 tests, `tsc` clean. Related to #128, #134, #137 and #28.
+
+139. **Sixth tab in the shared project-tab frame: Bidding Stage. A destructive one-click control is a finding, not a style; and strings the
+    new layout stops using are pinned by tests that have to move with them.** The user approved the mockup ("as drawn, build it"). No
+    backend, no migration. It is the file-area version (simple bid mode, which all three companies run); the full bid mode (deliverables
+    table, cost builder, quotations, approval workflow) is switched off everywhere and keeps its own content untouched under the new tabs.
+    A header (title, one **Upload to <area>** button, four figures: files and areas, total size, last upload, empty areas), the four areas as
+    the frame's tabs with their file counts, one list of files per area with a hint line, the drop zone on top, Download on the row and Delete
+    in a ⋯ menu.
+    (a) *The delete had no confirmation.* The red `×` on a bid file called `onDeletePackageFile` at once: one mis-click removed a client's
+    bid file with no undo. The menu item now opens a dialog naming the file, and only its Delete button calls the mutation (tests: the
+    mutation is not called when the menu item is chosen, not called on Cancel, called once with the right id after confirming, and the
+    mutation that calls it straight from the menu fails them). Grep a tab for `onDelete…(` directly inside an `onClick` before trusting
+    it; the same one-click delete exists on the Variation Orders cost lines, correspondence and drawings (not changed).
+    (b) *Totals count only what the viewer may open.* Commercial Bid and Cost Analysis are pricing material kept from a technical-only
+    member at the page AND at the API (#73); a total that counted them would leak how many pricing files exist and how big they are. One
+    function, `summariseBidFiles(files, visibleKinds)` (`lib/bidFiles.ts`), takes the list of areas the viewer may open (the same
+    `visibleBidPackageKinds` the tabs use), so the figures and the tabs cannot disagree; a technical member's figures read 2 files in 2 areas
+    where an administrator's read 4 in 4. The empty-areas figure names the area, because "1 empty" does not say which.
+    (c) *The Upload button follows the open area.* In simple mode every area is a file area; in the full mode only Cost Analysis and
+    Clarifications are (Technical and Commercial are the builder screens), so the button is drawn only there. It opens the same hidden file
+    input the drop zone uses and sets which area the file is for (`data-pkg-bidtype`), so a file chosen from the header goes to the open area
+    (tested for the first area and a later one: the mutation that always names Technical fails it).
+    (d) *Strings the layout stops using, and the tests that pin them.* The old card was headed `ZIP: <area>` and the drop zone said "Drop your
+    file here", which wrongly suggested only ZIPs. Both are gone, and so are the five locale strings behind them (`…BidPackage` x4, `zip`,
+    `dropZipHereOr`). `bidPackageTabs.test.ts` pinned the four heading keys and `uploadAreaKeys.test.tsx` pinned `dropZipHereOr`: they now pin
+    the new hint keys and `bidDropAny`. Delete what a redesign orphans in the locale files in the same change, and move the pins with it.
+    (e) *One tab at a time was already tested, and its tests had to be rewritten, not patched.* The 24 existing `BiddingTab` tests found a tab by
+    its exact name and the delete by its `title`; with counts on the tabs and a menu they failed 17 of 24 at first. They were rewritten to
+    the new shape (49 now) keeping every rule they covered (who gets which area, where an upload goes, any file type, a failed upload attaches
+    nothing, view-only gets no controls).
+    (f) *Mutation check: 32 real mutations, all killed; two survived or did not match first.* The phone card's grid template was untested (a
+    test now reads the row's layout on a phone and a desktop); a pattern matched two places (`{f.downloadUrl && (` exists in another file list
+    of the same page: anchor on the next line); one "mutation" added an attribute and changed nothing, which is not a result. A PowerShell
+    script that contains a non-ASCII character (the em dash of the empty size) failed to parse: keep mutation scripts ASCII and mutate a
+    prefix of the expression instead. The full run also printed one unhandled error, `EBUSY` on a file under `node_modules` (OneDrive holding
+    it), with every test green: a file lock, not a failure.
+    Not done: nothing shows who uploaded a file (the data has no uploader); the full-mode screens keep their old look; two lint findings carried
+    over with the code (`if (file)` after `files[0]`, `zipState &&`); not looked at in a browser, in Arabic on the real page or on a phone.
+    Tests: `lib/__tests__/bidFiles.test.ts` (10), `components/projects/__tests__/BiddingHeader.test.tsx` (9),
+    `pages/projects/detail/__tests__/BiddingTab.test.tsx` (49: the areas per viewer and their counts, each area's own files and hint, the
+    pricing tag, archives, the figures per viewer, the header Upload per area and per bid mode, upload to each area and any file type,
+    confirmed and cancelled delete, view-only, phone, Arabic). Full web suite: 260 files, 4,167 tests, `tsc` clean. Related to #73, #47, #50,
+    #134, #138.
+
 140. **A check that blocks a screen the person cannot fix from: the review demanded a receipt photo on every purchase, and its own
     receipts window was read-only.** REQ-2026-0147 (Nishtimani Factory) sat in Organizer Review, reopened when Finance sent
     NF-PO-2026-0182 back, and the organizer got "Attach a receipt photo to every recorded purchase before finishing buying" with
@@ -4657,6 +4982,41 @@ Don't re-derive, check these first.
     photos" text, the choice chip not locked while an upload is being sent, and the entity type the photos are read with. Tests now: gateway
     `requisition-review-attach-receipt.test.ts` 32, `AttachReceiptModal.test.tsx` 27, `OrganizerReviewAttachReceipt.test.tsx` 11.
 
+141. **Changing a receipt that is already there: one shared code path, a mark that must end with the round, and a rule that had said "never".**
+    #140 let the organizer attach a receipt to a purchase that had none, and said on purpose that a receipt already on a purchase "is never
+    replaced from the review". The user then asked for the opposite ("add the ability to change a receipt for those items where they have
+    receipts") and decided the two open questions: the old photo is REPLACED (detached from this purchase), and the change COUNTS as a change a
+    PO Admin has to approve. When a decision recorded here is reversed, change the sentence in `docs/claude/domain.md` and #140 with it.
+    Design (migration 338: `po_line_purchases.review_receipt_changed_at / _by / review_receipt_was`). `replaceReviewPurchaseReceipt` takes
+    the same two arguments as attach (exactly one of `fileId` and `reuseAttachmentId`) and shares ONE function with it
+    (`changeReviewReceiptGW(args, ctx, 'attach' | 'replace')`: who, the stage, the held PO of a reopened review, the file checks), so the two
+    cannot drift; only the middle differs. Replace requires a receipt to exist (attach says "Use Change receipt" when one does), refuses the
+    same file again, attaches the new photo FIRST (`attachPurchaseReceiptGW` moves `receipt_attachment_id`), then detaches the old attachment
+    with `removeAttachment` (so a bill another purchase also carries stays on that purchase and on its file; the file is released only when
+    nothing else uses it, #21), leaves any extra photo of the purchase alone, writes the marks, and logs `review_receipt_replaced` with
+    `old.jpg → new.jpg`. `review_receipt_was` keeps the file the purchase had when the REVIEW BEGAN (`COALESCE`), so a second change does not
+    overwrite it, and the purchase counts once however many times it changed.
+    It counts toward approval like every other change: `ReviewCounts.receiptChanged` feeds `reviewNeedsApproval` and the reason text
+    ("1 receipt was replaced"), the review object returns `receipt_changed_count`, the line shows the "Changed" chip and the details say
+    "Receipt: was <file>". Traps. (a) *The marks must end with the review.* The existing clear of the `review_original_*` marks lives only in
+    `reapplyHeldPurchaseOrdersGW` (a reopened review), so on an ordinary approval they stay on the purchases, and a receipt mark left like that
+    would force an approval and show "Changed" in a later reopened review long after. The receipt marks are cleared in
+    `forkChildPurchaseOrders` when no PO is held, and in the reapply after it has counted. Not changed: the same persistence of the
+    `review_original_*` marks after an ordinary approval (found, not fixed; check what a reopened review shows for a purchase edited in round 1).
+    (b) *An equivalent mutation:* the clear that `returnPOToOrganizer` does at the start of a round cannot be reached by a receipt mark any more
+    (the fork cleared it), so removing the receipt columns from it changes nothing observable and was left. (c) A test helper that makes a file
+    uploaded by `organizer` fails an administrator's call with "file not found" (the uploader must be the caller): pass `owner`. (d) A heredoc
+    with `$` and backticks in test code is fine when quoted, but a shell line that also contained `$o=/dev/null;` broke the parse and appended
+    nothing: write long test blocks with the file tool and append the file.
+    Refused, all with nothing changed: a purchase with no receipt, attach on one that has one, neither or both arguments, a buyer, a PO
+    Admin and a stranger (organizer or admin only), another company, not in Organizer Review (waiting for approval, after the purchase orders
+    exist), a file the caller did not upload / already used / never confirmed, a photo that is not one of this requisition's receipts, and
+    the same bill again. In a reopened review only the returned order's purchases. Web: "Change receipt" beside the purchase (a full-width row
+    in the phone sheet), the same dialog in its `replacing` form (`AttachReceiptModal`: its own title, text, button and toast, the replace
+    mutation; the upload or the existing-photo choice). Needs migration 338 on dev AND test (#11) and the gateway restarted. Mutation-checked:
+    26 (15 server, 11 web), all killed. Tests: `requisition-review-attach-receipt.test.ts` 53 (21 new), `AttachReceiptModal.test.tsx` and
+    `OrganizerReviewAttachReceipt.test.tsx` (10 and 10 more). Not verified in a browser. Related to #21, #115, #129, #140.
+
 142. **A dashboard total that sums every status counts what was refused and what was never filed.** The expense claims dashboard
     (`GET /finance/expense-claims/dashboard`, `ExpenseClaimDashboard.tsx`) rolled up `SUM(total_amount)` per employee with no status
     condition (its own comment said "every claim, every status"), and the page's "Total Claimed" card and "Total Claims" count were
@@ -4674,7 +5034,139 @@ Don't re-derive, check these first.
     counted again fails 3, the totals query unfiltered fails 2). Not verified in a browser. Related to #33, #89 (a total across a
     dimension it should not span), #24.
 
-143. **A rule written for "the requisition line" meets the fork's two shapes: after the purchase orders exist the line can BE its PO line.**
+143. **A gate decided by an assignment, not by a permission: every part of "is this the assignee?" needs its own test, and the page
+    they use cannot live under a permission-gated parent.** "Assign to department" (migration 339): at Pending approval a PO Admin or an
+    administrator (requisitions), or an expense approver (`finance.expenses.approve`, claims), hands the document to ONE employee, who
+    approves it first or rejects it outright; the approver's own Approve waits until then. Decisions (the user's): the picker lists every
+    employee with a login, searchable; the employee's reject is the ordinary reject (so a requisition rejection still needs a flagged line
+    with a reason, an expense one a reason); the approver may withdraw or reassign only while it is pending. Same shape on both documents:
+    `dept_review_employee_id / _status ('pending' | 'approved') / _assigned_by / _assigned_at / _decided_at / _note`, a CHECK that the pair
+    is both set or both NULL, no new status. It is NOT `requisitions.assigned_approver_id` (migration 263): that column lets the person
+    approve outright, has no setter, and is a different authority.
+    (a) *The assignee holds no permission, so the assignment IS the permission.* Most employees hold no `finance.expenses.*` key (#57), and
+    `/finance` needs `finance.accounts.view` (the router gate), so the assignee could neither call `GET /:id` and `POST /:id/reject` nor
+    open the claim page. `requirePermissionOrDepartmentReviewer` (finance) lets the call through when the caller is the assignee of THAT
+    claim; their page is `/expense-review/:id`, outside `/finance` like `/my-advances` (#85's lesson), and their notice carries that link
+    in `data.link`. The gate is four conditions (this claim, this company, this user, review pending AND claim submitted); a mutation run
+    found that my first tests killed only two of them: a claim moved past Submitted with a review still pending, and the same person
+    signed into another company, each needed a test of its own (a gate built from several conditions needs one test per condition).
+    (b) *"Not found" in a regex is not a company-scope test.* The first "another company's administrator cannot assign it" test passed with
+    the requisition's company filter deleted, because the employee lookup failed next with "Employee not found", which `/not found/i`
+    also matches. A refusal test must make everything else valid (here: an employee of THEIR OWN company) and name the exact message
+    (`/requisition not found/i`). Mutation 'G4' found it.
+    (c) *A clear that lives only on the way out is not a guard against a stale value on the way in.* `reqTransition` clears the review when
+    the requisition enters or leaves `pending_approval` except into `approved` (which keeps it as the record); the claim side clears in
+    reject, fail-audit, revise and submit. Each was only exercised through the clear on the OTHER side until a stale review was planted
+    by SQL on a draft / rejected row and the claim or requisition was submitted. Plant the stale row; do not trust a round trip (#123).
+    (d) *The final approve's block must be inside the statement that approves.* The claim route puts `AND NOT (dept_review_employee_id IS
+    NOT NULL AND dept_review_status='pending')` in the UPDATE's own WHERE (a separate earlier SELECT can be overtaken by an assignment that
+    lands at the same moment) and reads the reason in a second query only to word the 409; the requisition path locks the row first
+    (`FOR UPDATE`) at the start of the approval transaction. The pending check applies to EVERY caller, administrators included.
+    (e) *A field resolver on the type, not a field in one query.* `Requisition.department_review` is resolved from the row's own columns
+    (names looked up inside the caller's company) so every builder that returns a requisition, including every mutation reply, carries it;
+    a mutation that returned `department_review: null` would blank what the detail query loaded (#34). The three caller flags are decided
+    in `requisition(id)` by the same functions the mutations use (#24). All nullable (#38).
+    (f) *The picker must not run its query while closed.* A modal that calls `useQuery` while mounted-but-closed crashed every existing
+    test of every page that mounts it without an Apollo provider (the whole `ExpenseClaimDetail.test.tsx`); `AssignToDepartmentModal`
+    returns null until it is open, so it asks for the employees only when somebody presses Assign (the #85 lesson, again).
+    (g) *Two services, one set of sentences.* Finance cannot import the gateway's file, so `departmentReview.ts` exists twice and a test
+    in each service reads both and fails if a sentence differs; the structural parts are covered by each service's own tests.
+    (h) *Found.* Every `REQ_*` notification fell through to `/dashboard` in `NotificationsDrawer` (it had no case for them). Fixed
+    afterwards, on the user's word: one rule before the switch sends any `REQ_*` notice to `/procurement/requisitions/<requisitionId>`
+    (My Queue when no id), an explicit `data.link` still wins; the fix was made without running tests, so run
+    `NotificationsDrawerDepartmentReview.test.tsx` (it covers two of the types) and add a case for an older type such as
+    `REQ_INVENTORY_CHECK_REQUIRED` when the tests are run together. Not changed: `employees(is_active: false)` maps to status `'inactive'`, which the CHECK
+    (`active`, `on_leave`, `terminated`) never allows, so it returns nothing; the assignee needs `procurement.po.view` to reach My Queue
+    (`/procurement` is gated) though the notification link and `/expense-review/:id` need nothing; the assignee's claim page draws the
+    claim's receipts read only (`EntityAttachments readOnly`: the GraphQL attachment query is scoped to the claim's company and asks for
+    no finance permission, so this works without `finance.expenses.view`; I first wrote here that they could not see receipts, which was
+    only true of my page until I added the panel: check what a query really gates before documenting a limit); both approve calls accept
+    an optional note, kept on the row and shown to the approver, but no screen asks for one yet; the requisition queue row for an assignee reads "Department review pending" like the approvers' rows (the queue does not know
+    which role a row is for).
+    Tests: `services/gateway/tests/requisition-department-review.test.ts` (62: the rules, every refusal leaving nothing written, the
+    real schema through ApolloServer, the queue, the stale row), `services/finance/tests/expense-claim-department-review.test.ts` (51, real
+    Postgres through the routes; the assignee is a plain user with no permission), web `RequisitionDetailDepartmentReview.test.tsx` (27),
+    `ExpenseClaimDetailDepartmentReview.test.tsx` (22), `ExpenseClaimReviewPage.test.tsx` (16), `DepartmentReview.test.tsx` (25),
+    `NotificationsDrawerDepartmentReview.test.tsx` (6) and the new blocks in `MyQueuePageFinance.test.tsx` and `MyQueuePageReview.test.tsx`
+    (one older test there changed on purpose: "a person with no finance permission is shown nothing from Finance and the service is not
+    asked" now allows the one question every signed-in person is asked, the claims assigned to them). Mutation-checked: 20 gateway, 22
+    finance and 36 web mutations, all killed in the end (G4, G9, F3, F4, F12, F15 and W23 each survived first and named a missing test).
+    Full suites after the last change: web 268 files / 4,360 tests, gateway 120 / 1,766, finance 20 / 301, worker 4 / 41, all three
+    `tsc` clean. Lint: the new files are clean; on the legacy files only prettier wrapping is left on the changed lines (those files carry
+    hundreds of older findings, #37). Needs migration 339 on dev AND test (done locally), the gateway, finance and worker restarted
+    (the worker needs the new cases or the notices are only logged, #60). Not verified in a browser or in Arabic on a real page.
+    Related to #24, #34, #38, #57, #60, #85, #123.
+
+144. **The organizer review moved BEFORE the approval, and one status now means three things.** The user (2026-12-01): bring the
+    organizer review ahead of the first approval so there is no second Re-approval stage; Finance's audit can still send a purchase
+    order back to the organizer review. New order: Draft, Inventory check, Store pricing, Market pricing, Price verification,
+    **Organizer review**, Pending approval, Approved, Items Bought, Sourcing. Decisions (the user's, asked with options): the organizer
+    CONFIRMS or SENDS BACK (to market pricing, inventory check or draft, with flagged lines and a reason; direct supply only to draft);
+    every road into approval passes it (Direct Supply, the all-from-stock shortcut, the full pricing route); a Finance return is
+    approved at the ONE approval (Pending approval); requisitions already in the review after buying are left to finish on the old
+    screens; Finish Buying forks the child POs straight to Sourcing again (no review behind it). Consequence the user accepted by
+    choosing it: nobody re-checks the buyers' purchases after buying except the tolerance sign-off at Items Bought and Finance's audit
+    (the old "a PO Admin must approve the organizer's own purchases" rule is gone with the review).
+    (a) *One status, three meanings.* `organizer_review` is now (1) the check before approval (never approved, nothing bought),
+    (2) a Finance return (a purchase order is held in `returned_to_organizer`), (3) a review left over from before the change (approved,
+    purchases exist, no held PO). The discriminator is `requisitionWasApprovedGW` (an `approve` row in `requisition_approval_log` OR
+    any purchase order of the requisition: the second half exists so a migrated requisition with no approve row can never be mistaken
+    for mode 1). Modes 2 and 3 keep every purchase mutation (`editReviewPurchase`, `confirmReview`, ...): they go through
+    `loadRequisitionInReviewGW`, which now REFUSES mode 1 (otherwise `confirmReview` could fork child POs before the approval).
+    Mode 1 has its own two mutations, `confirmOrganizerCheck` / `sendBackOrganizerCheck`, loaded by `loadRequisitionForOrganizerCheckGW`
+    (the reverse refusal: an approved requisition is refused). `requisition(id)` sends `organizer_check { caller_can_act }` only in mode
+    1 and the purchases `review` object only in modes 2 and 3.
+    (b) *The approval step has two jobs.* At `pending_approval` a requisition with a held purchase order is the approval of the
+    organizer's changes (`approveReview` / `rejectReview`, loaded as `'approval'`, which accepts `review_approval` OR `pending_approval`
+    with a held PO); every ordinary approval mutation (`approveRequisition`, `rejectRequisitionApproval`, the two send-backs and
+    `assignRequisitionToDepartment`) now refuses while a PO is held (`assertNotReturnedPOApprovalGW`), because running the ordinary
+    approval again would issue stock and snapshot prices a second time. The page hides the ordinary approval bar and the department
+    notice while the review panel is active (`OrganizerReviewPanel` treats `pending_approval` as its approval step; the server sends
+    the review there only when a PO is held). `callerCanAssignDepartment` is false in that state, and My Queue keeps the department
+    head, the assigned approver and a department reviewer away from it (their gates are for the ordinary approval).
+    (c) *State machine.* New edges: `price_verification` / `draft` (direct supply) / `inventory_check` (shortcut) to `organizer_review`
+    keep their old action names (`submit_for_approval`, `submit_direct_supply`, `confirm_inventory_check`: the log and the performance
+    tab read them); `organizer_review` to `pending_approval` (`confirm_organizer_check`, and `submit_review_to_approval` for a Finance
+    return), to `draft` / `market_pricing` / `inventory_check` (the existing `reject*` action names, so the log colours them),
+    `pending_approval` to `sourcing` (`approve_review`) and back to `organizer_review` (`reject_review`), `items_bought` to `sourcing`
+    (`finish_buying`; the old edge to `organizer_review` is gone). The status also moved in the lists: sequence 5, in the Approve phase
+    of the progress bar. `packages/workflow` must be rebuilt (#9). `forkChildPurchaseOrders` takes `items_bought` as a starting status
+    and skips the purchases-review blocks (quantity settling, approved-totals refresh, stock cover) when it does.
+    (d) *Left as it was.* A flag raised by the organizer carries `flagged_from_status = 'organizer_review'` and he (or an admin) may
+    resolve it; an admin-only rule still applies to edit requests at `organizer_review` (it is not in the auto-apply list, so he
+    cannot edit lines himself in the check: he sends it back); the legacy `review_approval` status, its store keeper sign-off and
+    the stock actions in the review stay for reviews that were open when this shipped; Finance returns still exclude stock; emergency
+    requisitions do not exist as a requisition path. Rejections by the organizer are not counted in the performance tab's "sent back"
+    figures (its credited-step map has no entry for `organizer_review`).
+    (e) *Finish Buying still returns to the review when unapproved changes remain.* A review left over from before the change that is
+    sent back to the buyers keeps what the organizer changed (an edited purchase, an added or removed item, stock taken, a replaced
+    receipt). Forking straight to Sourcing when the buyers finish again would skip the PO Admin's approval of exactly those changes, so
+    `finishBuyingRequisitionCore` returns to `organizer_review` (edge `items_bought` -> `organizer_review`, action `finish_buying`) when
+    `reviewCountsGW` finds any such mark, and forks straight to Sourcing otherwise. A requisition that went through the new flow never has
+    those marks (the purchases review is unreachable for it), so it always forks.
+    (f) *A requisition held for a Finance return is at `pending_approval`, so the ordinary approval and its send-backs refuse it*
+    (`assertNotReturnedPOApprovalGW`), and a second PO cannot be sent back while that approval waits (the send-back check accepts both
+    `review_approval` and `pending_approval` with a held PO).
+    (g) *What the tests taught.* The flow change broke about 210 existing gateway tests, none a bug: fixtures that expected the review after
+    buying, or that approved or rejected a requisition that now waits at `organizer_review`. Two helpers in `tests/review-helpers.ts` carry it:
+    `confirmCheck(reqId, ctx)` (the organizer's confirmation, a no-op when the requisition is not in the check) and `toLegacyReview(reqId, lines)`
+    (rebuilds the review-after-buying state from a requisition that has just finished buying, for the tests of the mechanisms the Finance
+    return and the leftover reviews still use). A rule that moves a step is a fixture change in every suite that walks through it: grep every
+    caller of the actions on both sides of the moved step before running the suite (#112).
+    (h) *Verification.* Gateway 120 files / 1,781 tests, finance 301, worker 41, web 270 files / 4,396, all four `tsc` clean. New tests: gateway
+    `requisition-organizer-review.test.ts` (the check: buttons per person, confirm and send back with flags and reasons, the refusals in both
+    directions between the check and the purchases review, the answer to an open flag, Finish Buying forking to Sourcing) and one in
+    `po-return-to-organizer-review.test.ts` (the one approval for a held PO); web `RequisitionDetailOrganizerCheck.test.tsx`,
+    `RequisitionsPageExpenseTotal.test.tsx` (the system admin's Amount column and per-currency total), and the Discount % blocks in
+    `ItemsBoughtPage.test.tsx` and `lib/__tests__/purchaseDiscount.test.ts`. Mutation-checked: 10 gateway mutations (one survived first, the
+    confirm-time answer to an open flag, because the resubmit step already answers it: it needed a planted flag), 11 on the check bar, 12 on
+    Discount %, 10 on the expense total (one survived first, the currency order, because with two currencies "reversed" equals "sorted": it
+    needed a third currency in the middle). Not verified: any of it in a browser, in Arabic on a real page, or on a phone; the release of stock
+    reservations when the organizer sends a stock requisition back past the inventory check has no test. Needs `packages/workflow` rebuilt,
+    gateway and web restarted, no migration.
+    Related to #115, #122, #129, #143.
+
+145. **A rule written for "the requisition line" meets the fork's two shapes: after the purchase orders exist the line can BE its PO line.**
     Finance returned NF-PO-2026-0184 with "use it from factory" on one line (NF-REQ-2026-0174), and the organizer's menu in the reopened
     review offered only Remove item: #129 had left stock out of a reopened review on purpose, assuming a returned PO only needs price,
     quantity, currency, add or remove. The user asked for "Use stock instead" there, all of an item or part (decided: whole or part; the
@@ -4720,3 +5212,4 @@ Don't re-derive, check these first.
     browser or on production (NF-REQ-2026-0174 can use it after the deploy). Tests: `services/gateway/tests/requisition-reopened-use-stock.test.ts`
     (18, real Postgres through the real mutations: whole, part, approval with the store keeper, both shapes, two purchases, Undo, every
     refusal, a new round, the real schema), `OrganizerReviewReopened.test.tsx` (menu rules). Related to #117, #118, #120, #123, #129, #131, #45.
+

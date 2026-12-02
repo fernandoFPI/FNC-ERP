@@ -23,7 +23,8 @@ export function ProjectFinancialSummaryCard({ model }: { model: FinancialSummary
     textAlign: 'end',
   }
   const td: React.CSSProperties = {
-    padding: '9px 6px',
+    fontSize: '13px',
+    padding: '7px 6px',
     borderBottom: `1px solid ${theme.border}`,
     textAlign: 'end',
     verticalAlign: 'top',
@@ -53,7 +54,7 @@ export function ProjectFinancialSummaryCard({ model }: { model: FinancialSummary
           <span
             style={{
               display: 'block',
-              fontSize: '11.5px',
+              fontSize: '11px',
               color: theme.textSecondary,
               fontWeight: 400,
               marginTop: '1px',
@@ -216,7 +217,7 @@ export function ProjectFinancialSummaryCard({ model }: { model: FinancialSummary
           </tbody>
         </table>
       </div>
-      <p style={{ margin: '12px 0 0', fontSize: '12px', color: theme.textSecondary }}>
+      <p style={{ margin: '10px 0 0', fontSize: '11px', color: theme.textSecondary }}>
         {t('proj.detail.fsNote')}
       </p>
     </div>

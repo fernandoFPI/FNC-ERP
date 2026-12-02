@@ -29,7 +29,7 @@ export const STOCK_COST_WATCH_STATUSES = [
   'pending_approval',
   'approved',
   'items_bought',
-  // the organizer review sits between Items Bought and Sourcing; its from-stock Store Outs are still unconfirmed (migration 329)
+  // the organizer review: before the approval (playbook #144), or the purchases review (a Finance return, or one left over from before); its from-stock Store Outs are still unconfirmed
   'organizer_review',
   'review_approval',
   'sourcing',

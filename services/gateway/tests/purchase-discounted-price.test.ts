@@ -15,7 +15,7 @@ import {
   effectivePriceSql,
   effectiveUnitPrice,
 } from '../src/lib/purchaseDiscount.js'
-import { passReview } from './review-helpers.js'
+import { passReview, confirmCheck, toLegacyReview } from './review-helpers.js'
 
 const COMPANY_ID = 'f0000000-0000-0000-0000-000000000009'
 const EMAIL_PREFIX = 'disc-price-test-'
@@ -105,6 +105,7 @@ async function reachBuying(): Promise<{ reqId: string; lines: string[] }> {
     asAdmin('organizer'),
   )) as { id: string }
   await M.submitRequisitionDirectSupply(null, { id: created.id }, asAdmin('organizer'))
+  await confirmCheck(created.id, ctxFor('admin'))
   await M.approveRequisition(null, { id: created.id }, ctxFor('admin'))
   const lines = (
     await pool.query<{ id: string }>(`SELECT id FROM po_lines WHERE requisition_id=$1 ORDER BY line_number`, [created.id])
@@ -289,6 +290,7 @@ describe('what the page reads', () => {
     const { reqId, lines } = await reachBuying()
     await record(lines[0]!, { price: 42.5, discounted: 40 })
     await record(lines[1]!, { price: 38, vendorId: vendorB })
+    await toLegacyReview(reqId, lines)
     const res = await server.executeOperation(
       {
         query: `query($id: ID!) { requisition(id: $id) {
@@ -369,7 +371,8 @@ describe('changing a purchase in the review', () => {
     expect((await purchaseRow(p.id)).over_tolerance).toBe(true)
     // an over-tolerance purchase holds the requisition at Items Bought until someone else signs it off
     await M.approveTolerancePurchase(null, { purchaseId: p.id }, ctxFor('admin'))
-    expect(await statusOf(reqId)).toBe('organizer_review')
+    expect(await statusOf(reqId)).toBe('sourcing')
+    await toLegacyReview(reqId, lines)
 
     await M.editReviewPurchase(null, { purchaseId: p.id, discountedUnitPrice: 40 }, ctxFor('organizer'))
     const row = await purchaseRow(p.id)
@@ -384,6 +387,7 @@ describe('changing a purchase in the review', () => {
     const { reqId, lines } = await reachBuying()
     const p = await record(lines[0]!, { price: 42.5, discounted: 40 })
     await record(lines[1]!, { price: 40, vendorId: vendorB })
+    await toLegacyReview(reqId, lines)
     await M.editReviewPurchase(null, { purchaseId: p.id, qty: 4 }, ctxFor('organizer'))
     await M.editReviewPurchase(null, { purchaseId: p.id, discountedUnitPrice: null }, ctxFor('organizer'))
     let row = await purchaseRow(p.id)
@@ -403,6 +407,7 @@ describe('changing a purchase in the review', () => {
     const { reqId, lines } = await reachBuying()
     const p = await record(lines[0]!, { price: 42.5, discounted: 40 })
     await record(lines[1]!, { price: 40, vendorId: vendorB })
+    await toLegacyReview(reqId, lines)
     await M.editReviewPurchase(null, { purchaseId: p.id, actualUnitPrice: 43 }, ctxFor('organizer'))
     const row = await purchaseRow(p.id)
     expect(Number(row.actual_unit_price)).toBe(43)
@@ -413,9 +418,10 @@ describe('changing a purchase in the review', () => {
   })
 
   it('refuses a discount above the quoted price, or a quoted price below the discount, and changes nothing', async () => {
-    const { lines } = await reachBuying()
+    const { reqId, lines } = await reachBuying()
     const p = await record(lines[0]!, { price: 42.5, discounted: 40 })
     await record(lines[1]!, { price: 40, vendorId: vendorB })
+    await toLegacyReview(reqId, lines)
     await expect(
       M.editReviewPurchase(null, { purchaseId: p.id, discountedUnitPrice: 50 }, ctxFor('organizer')),
     ).rejects.toThrow(/cannot be higher than the price the vendor quoted/)
@@ -428,9 +434,10 @@ describe('changing a purchase in the review', () => {
   })
 
   it('says "nothing to change" for the values it already has, and asks for something when nothing is given', async () => {
-    const { lines } = await reachBuying()
+    const { reqId, lines } = await reachBuying()
     const p = await record(lines[0]!, { price: 42.5, discounted: 40 })
     await record(lines[1]!, { price: 40, vendorId: vendorB })
+    await toLegacyReview(reqId, lines)
     await expect(
       M.editReviewPurchase(null, { purchaseId: p.id, discountedUnitPrice: 40 }, ctxFor('organizer')),
     ).rejects.toThrow(/nothing to change/)
@@ -440,9 +447,10 @@ describe('changing a purchase in the review', () => {
   })
 
   it('the discount argument is in the real schema, and null removes it', async () => {
-    const { lines } = await reachBuying()
+    const { reqId, lines } = await reachBuying()
     const p = await record(lines[0]!, { price: 42.5, discounted: 40 })
     await record(lines[1]!, { price: 40, vendorId: vendorB })
+    await toLegacyReview(reqId, lines)
     const mutation = `mutation($id: ID!, $d: Float) { editReviewPurchase(purchaseId: $id, discountedUnitPrice: $d) { id actual_unit_price discounted_unit_price } }`
     const res = await server.executeOperation(
       { query: mutation, variables: { id: p.id, d: null } },
@@ -461,6 +469,7 @@ describe('an item added in the review', () => {
     const { reqId, lines } = await reachBuying()
     await record(lines[0]!, { price: 40 })
     await record(lines[1]!, { price: 40, vendorId: vendorB })
+    await toLegacyReview(reqId, lines)
     await M.addReviewLine(
       null,
       {
@@ -510,6 +519,7 @@ describe('an item added in the review', () => {
     const { reqId, lines } = await reachBuying()
     await record(lines[0]!, { price: 40 })
     await record(lines[1]!, { price: 40, vendorId: vendorB })
+    await toLegacyReview(reqId, lines)
     await expect(
       M.addReviewLine(
         null,
@@ -541,6 +551,7 @@ describe('a line removed in the review', () => {
     const { reqId, lines } = await reachBuying()
     await record(lines[0]!, { price: 42.5, discounted: 40 })
     await record(lines[1]!, { price: 38, vendorId: vendorB })
+    await toLegacyReview(reqId, lines)
     await M.removeReviewLine(
       null,
       { requisitionId: reqId, lineId: lines[0]!, reason: 'Not needed' },

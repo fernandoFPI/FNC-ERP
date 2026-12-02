@@ -13,7 +13,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { pool } from '@fnc-erp/db'
 import { resolvers } from '../src/graphql/resolvers.js'
-import { passReview } from './review-helpers.js'
+import { passReview, confirmCheck } from './review-helpers.js'
 
 const TEST_COMPANY_ID = 'f0000000-0000-0000-0000-000000000009'
 const TEST_USER_EMAIL = 'stock-lines-completion-test@fnc-erp.local'
@@ -115,6 +115,7 @@ async function makeProjectReq(opts: {
 
   if (fromStock >= qty) {
     // 100% from stock: confirm skips straight to pending_approval
+    await confirmCheck(reqId, ctx)
     await resolvers.Mutation.approveRequisition(null, { id: reqId }, ctx as never)
     return { reqId, lineId, productId }
   }
@@ -129,6 +130,7 @@ async function makeProjectReq(opts: {
     { id: reqId, lineAdjustments: [{ lineId, verifiedPrice: 10 }] },
     ctx as never,
   )
+  await confirmCheck(reqId, ctx)
   await resolvers.Mutation.approveRequisition(null, { id: reqId }, ctx as never)
   if (opts.shortRest) {
     await resolvers.Mutation.markRequisitionLineShort(null, { lineId, reason: 'vendor discontinued the item' }, ctx as never)
@@ -318,6 +320,7 @@ async function makeProjectReqAtItemsBought(opts: {
     { id: reqId, lineAdjustments: [{ lineId, verifiedPrice: 10 }] },
     ctx as never,
   )
+  await confirmCheck(reqId, ctx)
   await resolvers.Mutation.approveRequisition(null, { id: reqId }, ctx as never)
   expect(await statusOf(reqId)).toBe('items_bought')
   return { reqId, lineId, productId }

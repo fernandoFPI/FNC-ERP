@@ -134,3 +134,59 @@ describe('My Queue and the organizer review', () => {
     expect(screen.getAllByText('الموافقة على التغييرات').length).toBeGreaterThan(0)
   })
 })
+
+// "Assign to department" (migration 339, playbook #143): a requisition handed to an employee for a first approval. The server puts it in
+// that employee's queue (and keeps it in the approvers'); the row says it is waiting on the department review, so nobody presses Approve
+// on a requisition whose final approval is held.
+describe('a requisition assigned for a department review', () => {
+  const assigned = {
+    ...req('r-dept', 'REQ-DEPT', 'pending_approval'),
+    dept_review_status: 'pending',
+  }
+  const reviewed = {
+    ...req('r-dept-done', 'REQ-DEPT-DONE', 'pending_approval'),
+    dept_review_status: 'approved',
+  }
+  async function openWith(list: unknown[]) {
+    mockUseQuery.mockReturnValue({
+      data: { myRequisitionApprovalQueue: list, myPOQueue: [] },
+      loading: false,
+      refetch: vi.fn(),
+    })
+    const MyQueuePage = (await import('../MyQueuePage')).default
+    return render(
+      <MemoryRouter initialEntries={['/procurement/queue']}>
+        <ThemeProvider>
+          <MyQueuePage />
+        </ThemeProvider>
+      </MemoryRouter>,
+    )
+  }
+
+  it('words the row "Department review pending" while the employee has not decided', async () => {
+    await openWith([assigned])
+    const r = within(rowOf('REQ-DEPT'))
+    expect(r.getByText('Department review pending')).toBeInTheDocument()
+    expect(r.queryByText('Approve or reject')).toBeNull()
+  })
+
+  it('goes back to the usual wording once the employee approved: the final approval is open again', async () => {
+    await openWith([reviewed])
+    const r = within(rowOf('REQ-DEPT-DONE'))
+    expect(r.queryByText('Department review pending')).toBeNull()
+  })
+
+  it('still counts it under "Needs my approval": it is a pending approval either way', async () => {
+    await openWith([assigned])
+    expect(screen.getByRole('button', { name: /needs my approval/i })).toHaveTextContent('1')
+  })
+
+  it('reads in Arabic with no raw key', async () => {
+    await act(async () => {
+      await i18n.changeLanguage('ar')
+    })
+    await openWith([assigned])
+    expect(document.body.textContent).not.toMatch(/deptReview\./)
+    expect(screen.getAllByText('مراجعة القسم قيد الانتظار').length).toBeGreaterThan(0)
+  })
+})

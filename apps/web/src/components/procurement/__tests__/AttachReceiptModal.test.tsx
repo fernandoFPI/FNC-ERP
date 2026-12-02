@@ -592,3 +592,117 @@ describe('using a photo the requisition already has', () => {
     )
   })
 })
+
+// A purchase that already has a receipt gets another one (playbook #141): the same dialog in its replacing form.
+describe('replacing the receipt of a purchase that has one', () => {
+  function showReplacing(others: Others = []) {
+    return render(
+      <ThemeProvider>
+        <AttachReceiptModal
+          purchase={PURCHASE}
+          replacing
+          others={others}
+          onClose={onClose}
+          onAttached={onAttached}
+        />
+      </ThemeProvider>,
+    )
+  }
+  beforeEach(() => {
+    mutationFns.ReplaceReviewPurchaseReceipt = vi.fn<unknown[], unknown>().mockResolvedValue({
+      data: { replaceReviewPurchaseReceipt: { id: 'req-1', status: 'organizer_review' } },
+    })
+  })
+
+  it('says it replaces a receipt, and that a PO Admin has to approve it', () => {
+    showReplacing()
+    expect(screen.getByText('Change the receipt')).toBeInTheDocument()
+    expect(
+      screen.getByText(/Circular Light: 3 @ 11,000.00 IQD already has a receipt/),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/a PO Admin has to approve the change/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Replace' })).toBeInTheDocument()
+    expect(screen.queryByText('Attach a receipt')).toBeNull()
+  })
+
+  it('uploads the file, then REPLACES the receipt (never the attach mutation), and says it changed', async () => {
+    showReplacing()
+    pick(photo('right-bill.jpg'))
+    fireEvent.click(screen.getByRole('button', { name: 'Replace' }))
+    await waitFor(() => {
+      expect(onAttached).toHaveBeenCalledTimes(1)
+    })
+    expect(callArg('ReplaceReviewPurchaseReceipt').variables).toEqual({
+      purchaseId: 'purchase-5',
+      fileId: 'file-9',
+    })
+    expect(mutationFns.AttachReviewPurchaseReceipt).not.toHaveBeenCalled()
+    expect(addToast).toHaveBeenCalledWith({ message: 'Receipt changed.', type: 'success' })
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks for the new file first and sends nothing without one', () => {
+    showReplacing()
+    fireEvent.click(screen.getByRole('button', { name: 'Replace' }))
+    expect(addToast).toHaveBeenCalledWith({ message: 'Attach the receipt', type: 'error' })
+    expect(mutationFns.RequestUploadUrl).not.toHaveBeenCalled()
+    expect(mutationFns.ReplaceReviewPurchaseReceipt).not.toHaveBeenCalled()
+  })
+
+  it('can take a photo another purchase already has, by its attachment id, through the replace mutation', async () => {
+    clientQuery.mockImplementation((arg: { query: unknown; variables: Record<string, string> }) => {
+      if (operationName(arg.query) === 'EntityAttachments')
+        return Promise.resolve({
+          data: {
+            entityAttachments: [
+              {
+                id: 'att-2a',
+                file: { id: 'file-2a', originalFilename: 'bill-1.jpg', mimeType: 'image/jpeg' },
+              },
+            ],
+          },
+        })
+      return Promise.resolve({ data: { fileDownloadUrl: { downloadUrl: 'https://files.test/x' } } })
+    })
+    showReplacing([{ id: 'purchase-2', caption: 'Spout Light 18W · Cash Purchase' }])
+    fireEvent.click(screen.getByRole('button', { name: 'Use a photo already here' }))
+    fireEvent.click((await screen.findAllByTestId('existing-photo'))[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Use this photo' }))
+    await waitFor(() => {
+      expect(onAttached).toHaveBeenCalledTimes(1)
+    })
+    expect(callArg('ReplaceReviewPurchaseReceipt').variables).toEqual({
+      purchaseId: 'purchase-5',
+      reuseAttachmentId: 'att-2a',
+    })
+    expect(mutationFns.AttachReviewPurchaseReceipt).not.toHaveBeenCalled()
+    expect(addToast).toHaveBeenCalledWith({ message: 'Receipt changed.', type: 'success' })
+  })
+
+  it("shows the server's own words when it refuses, and stays open", async () => {
+    mutationFns.ReplaceReviewPurchaseReceipt = vi
+      .fn<unknown[], unknown>()
+      .mockRejectedValue(new Error("That photo is already this purchase's receipt"))
+    showReplacing()
+    pick(photo())
+    fireEvent.click(screen.getByRole('button', { name: 'Replace' }))
+    await waitFor(() => {
+      expect(addToast).toHaveBeenCalledWith({
+        message: "That photo is already this purchase's receipt",
+        type: 'error',
+      })
+    })
+    expect(onAttached).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('reads in Arabic too', async () => {
+    await i18n.changeLanguage('ar')
+    showReplacing()
+    expect(screen.getByText(i18n.t('req.review.changeReceiptTitle'))).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: i18n.t('req.review.changeReceiptSave') }),
+    ).toBeInTheDocument()
+    expect(document.body.textContent).not.toMatch(/req\.review\./)
+  })
+})
