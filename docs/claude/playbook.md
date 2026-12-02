@@ -5304,3 +5304,72 @@ Don't re-derive, check these first.
     mutations (13 server, 14 web), all killed after one phone test was added; left untested on purpose: the company filter of the reasons
     query (the requisition itself is already company-checked) and the closed-reason filter on the read (the review is null once the purchase
     orders exist). Needs migration 341 on dev AND test, then gateway restarted. Related to #36, #112, #115, #116, #117, #118, #141, #144.
+
+148. **A required input added to a create form and its mutation: three tests broke for different reasons, and a native `required` on a
+    field the walkthrough cannot fill silently kills the submit.** The request: a "purpose" box on the New Requisition form, typed by the
+    creator ("what is the reason for this PO"), required for General Stock and Project Supply, and shown in the requisition's All details
+    together with where a project requisition is delivered (jobsite or inventory). Decisions: the column is `requisitions.reason`
+    (migration 342, nullable TEXT, so every older requisition and every other purpose simply has none), NOT `purpose`, which already
+    means the KIND of requisition (stock, project, direct_supply, ...): two words for two things, so a reader of the code never has to
+    guess which one a field is. The server is the authority (`lib/requisitionReason.ts`: trimmed, empty refused with "Write the purpose of
+    this requisition" for stock, project and the default no-purpose case, at most 1000 characters, stored trimmed) and runs right after the
+    lines check, before any number or row is taken; the GraphQL argument is NULLABLE (#38, #112) so an older browser tab gets that sentence
+    and not a validation error. The form's "what is still missing" list (#97b) carries the item, so the checklist card, the phone bar and
+    the refusal toast agree; it sits after the destination and before the branch and the lines, and is not asked in the walkthrough (tour)
+    mode, which has no real choice to make.
+    (a) *Native `required` is a second, silent gate.* The first version gave the Textarea `required`, and the tour-mode test ("bypasses
+    Project Supply validation and submits when tour mode is active") stopped calling the mutation: the browser (and jsdom) refuse
+    `requestSubmit()` on a form with an empty required field BEFORE the handler runs, and in tour mode the reason is deliberately never
+    typed. The asterisk is in the label text instead, and the real refusal is the checklist's own toast. Same family as #85(3) (the
+    `min="0"` that stopped a submit). When a form has its own validation list, do not add the HTML attribute as well.
+    (b) *Adding a required input is a fixture change in every caller (#112).* 79 gateway test calls to `createRequisition` got a reason
+    (a regex inserted it into the literal `{ input: { ... } }` calls; one shared `input` object that two calls spread was found by
+    the full run, not by the regex), and 16 web form tests needed the reason typed (placeholder "Why is this needed?"); the checklist
+    test's expected lists changed order and length for stock and project supply (reason is the second item for stock, third for project).
+    (c) *Detail page.* All details shows "Purpose of this request" only when the requisition has one (full width, line breaks kept, long
+    words wrapped) and "Delivery" ("Straight to the jobsite" / "Into inventory (Store In)") whenever `delivery_destination` is set; both
+    stay behind the toggle. Keys are in `req.form` and `req.detail` (checked to resolve in those exact groups in both languages, #26).
+    Not done: the reason is not shown on the requisition list, the purchase order page or the printout, it cannot be edited after creation
+    (no edit-request field for it), and no screen asks for it on Manufacturing, Direct Supply, Expense or Advance. Not verified in a browser
+    or in Arabic on the real page.
+    Tests: `services/gateway/tests/g1-requisition-creation-defaults.test.ts` (real Postgres through the real resolvers: missing, blank and
+    left-out refused for stock and project with nothing written, 1001 refused and 1000 accepted, stored trimmed and returned by the query,
+    not asked for direct supply; 5 mutations killed), web `RequisitionFormChecklist.test.tsx` (the item and its order per purpose, spaces
+    only still to do, only stock and project ask), `RequisitionForm.test.tsx` and `RequisitionFormDirectSupply.test.tsx` (the trimmed
+    reason is sent), and the "purpose of the request and delivery" block in `RequisitionDetail.test.tsx` (6, English and Arabic); 5 web
+    mutations killed (one first read "no tests", a compile error from a `false &&` that the type checker refuses: not a kill, retried with
+    a type-safe change). Tooling trap: applying several mutations to one file in a batch and then restoring each from its own backup left
+    the file in a half-mutated state (each backup holds the previous mutation); apply, test and restore one mutation at a time, and diff
+    the file against the original afterwards. Needs migration 342 on dev AND test (#11) and the gateway restarted. Related to #97, #112, #38, #26.
+
+149. **A field that exists on the record but not on the screen that fixes it ("in case they forgot"), and a reference the route never
+    checked.** The request: a Project box on the edit screens of an expense and an advance, for someone who forgot to attach one. Read
+    first: `expense_claims.project_id` has existed since migration 281 and the New Requisition form sends it, but the claim EDITOR (the
+    screen a person uses to fix a rejected or draft claim, `ExpenseClaimEditor`) had no Project box and the revise route
+    (`POST /:id/revise`) did not accept the field, so a forgotten project could never be added once the claim existed. The advance side
+    already had it: `MyAdvanceModal` (the editor of a rejected advance request) carries "Project (optional)" and its revise route takes
+    `project_id`, so nothing was built there (the user first said "edit invoice", then "sorry, advance"; checked before building, the
+    box was already there; say so rather than adding a second one). A project invoice is always tied to its project, so no invoice screen
+    needed it.
+    Built for the expense claim: the revise route takes `project_id` (left out keeps the stored one, null clears it, an id sets it) and the
+    editor has a Project select that offers the same list as the requisition form (`PROJECTS_QUERY`, `includeAll`, so it follows the
+    person's project access), shows "No project" for none, keeps naming the claim's own project when the list does not hold it, and sends
+    `project_id` ONLY when changed (the #58 pattern: saving a line edit never rewrites it).
+    (a) *The reference was never judged.* `request-self` stored whatever project id arrived, with no company check (a foreign key does not
+    care which company owns the row): the same class as #114 / #85b. A new `claimProjectProblem` (`lib/claimProject.ts`) refuses a project
+    of another company or an unknown id ("Project not found", 422) on BOTH the create and the revise, before a claim number is taken; on
+    revise only a CHOICE is judged (the project the claim already holds, sent back unchanged, passes). Nothing else on the claim changes on
+    a refusal (tested).
+    (b) *A Select with a `placeholder` prepends its own empty row (#101).* I gave the box both an explicit "No project" option and a
+    `placeholder`, and the test found two "No project" options; the explicit option alone is enough.
+    (c) *Adding Apollo to a component that was REST-only is a fixture change in every test that mounts it (#85d).* Four test files that
+    render the editor (the editor, its city test, the employee's popup, the claim page) had no Apollo provider and 23 tests failed until each
+    got a hoisted, stable `useQuery` mock; the editor is mounted only while someone is editing, so the project list is fetched only then.
+    Not done: nothing re-checks the project at approval or posting beyond what already happened; the line-level project on an expense claim
+    is untouched; an advance can no longer be given a project once it has left the request stage (that was already so). Not verified in a
+    browser or in Arabic on the real page.
+    Tests: `services/finance/tests/expense-claim-project.test.ts` (real Postgres through the routes, 13: saved, optional, another company's
+    and unknown id refused with no claim left, revise keeps / sets / changes / clears, foreign and unknown refused with nothing else changed,
+    unchanged id passes, reads show the project; 5 mutations killed), `apps/web/src/components/finance/__tests__/ExpenseClaimEditorProject.test.tsx`
+    (8: the box, the query, sent only when changed, set / change / clear, a project the list lacks, Arabic; 4 mutations killed). Related to
+    #57, #58, #85, #101, #114, #146.
