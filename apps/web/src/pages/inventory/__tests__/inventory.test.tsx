@@ -302,7 +302,9 @@ describe('LotsPage', () => {
       lot_number: 'LOT-2026-001',
       product_id: 'p1',
       product_name: 'Black Ink',
-      expiry_date: '2027-01-01',
+      // far in the future on purpose: the page calls anything within 30 days of today "expiring", so a near date
+      // turns the "OK" badge into "Expiring" as the calendar moves (this fixture was '2027-01-01' and failed on 2026-12-02)
+      expiry_date: '2099-01-01',
       created_at: '2026-01-15T10:00:00Z',
       current_qty: '50',
       current_location_name: 'Main Warehouse',

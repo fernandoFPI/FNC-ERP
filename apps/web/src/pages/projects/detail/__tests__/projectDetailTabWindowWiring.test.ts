@@ -6,7 +6,8 @@ import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'
 import path from 'node:path'
 
-const src = fs.readFileSync(path.resolve(__dirname, '../ProjectDetail.tsx'), 'utf8')
+// line endings normalised: a Windows checkout has CRLF, and the pins below match text that spans lines
+const src = fs.readFileSync(path.resolve(__dirname, '../ProjectDetail.tsx'), 'utf8').replace(/\r\n/g, '\n')
 const count = (needle: string) => src.split(needle).length - 1
 const between = (from: string, to: string) => {
   const a = src.indexOf(from)
