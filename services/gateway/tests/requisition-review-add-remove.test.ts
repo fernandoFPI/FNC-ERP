@@ -1697,6 +1697,23 @@ describe('taking part of a line from stock in the review', () => {
       return b
     }
 
+    it('a purchase bought for a typed total keeps its share of the total when part of it is taken from stock, and Undo puts the whole total back (playbook #151)', async () => {
+      const b = await reviewBought()
+      // 10 pieces bought for 401 in all (a total that is not quantity x a round price)
+      await pool.query(`UPDATE po_line_purchases SET line_total=401, actual_unit_price=40.1 WHERE id=$1`, [b.purchases[0]])
+      const totalOf = async () =>
+        Number(
+          (await pool.query<{ t: string | null }>(`SELECT line_total::text AS t FROM po_line_purchases WHERE id=$1`, [b.purchases[0]])).rows[0]!.t,
+        )
+      await replacePart(b.reqId, b.lines[0]!, 4)
+      expect(Number((await purchasesOf(b.lines[0]!))[0]!.qty)).toBe(6)
+      // 6 of 10 pieces: 60% of 401 (the unit price stays), not 6 x a rounded price
+      expect(await totalOf()).toBe(240.6)
+      await undo(b.reqId, b.lines[0]!)
+      expect(Number((await purchasesOf(b.lines[0]!))[0]!.qty)).toBe(10)
+      expect(await totalOf()).toBe(401)
+    })
+
     it('a smaller quantity takes it off the purchase, keeps the rest bought with its receipt, and reserves only that much', async () => {
       const b = await reviewBought()
       await replacePart(b.reqId, b.lines[0]!, 4)

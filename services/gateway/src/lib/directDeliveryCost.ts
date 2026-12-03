@@ -1,4 +1,5 @@
 import type { PoolClient } from '@fnc-erp/db'
+import { lineAmountSql } from './purchaseTotal.js'
 
 // The project cost of a PO line that was delivered straight to a jobsite (recordDirectDelivery), and what a
 // price edit or a vendor return does to it. One place for every path that can change that cost, so they cannot
@@ -18,7 +19,8 @@ type Exec = Pick<PoolClient, 'query'>
 
 /**
  * A delivery of `qty` units of a PO line adds qty x unit_price to the project cost of that line, in the line's own
- * currency. The caller has already checked the PO is a project PO delivered to the jobsite.
+ * currency (for a line bought for a TYPED total, that share of the total: playbook #151, so the whole quantity costs exactly the
+ * total). The caller has already checked the PO is a project PO delivered to the jobsite.
  */
 export async function addDirectDeliveryCost(
   exec: Exec,
@@ -29,7 +31,7 @@ export async function addDirectDeliveryCost(
   await exec.query(
     `INSERT INTO project_cost_actuals (project_id, source_type, source_id, cost_category, amount, currency_code, entry_date)
      SELECT po.linked_project_id, 'po_direct_delivery', pl.id, 'materials',
-            ROUND($2::numeric * pl.unit_price, 4), pl.currency_code, $3::date
+            ${lineAmountSql('$2::numeric')}, pl.currency_code, $3::date
      FROM po_lines pl JOIN purchase_orders po ON po.id = pl.po_id
      WHERE pl.id = $1 AND po.linked_project_id IS NOT NULL AND $2::numeric * pl.unit_price > 0
      ON CONFLICT (source_id) WHERE source_type = 'po_direct_delivery' AND source_id IS NOT NULL
@@ -48,7 +50,7 @@ export async function repriceDirectDeliveryCost(exec: Exec, lineIds: string[]): 
   if (lineIds.length === 0) return
   await exec.query(
     `UPDATE project_cost_actuals pca
-     SET amount = ROUND(pl.qty_received * pl.unit_price, 4), currency_code = pl.currency_code
+     SET amount = ${lineAmountSql('pl.qty_received')}, currency_code = pl.currency_code
      FROM po_lines pl
      WHERE pca.source_type = 'po_direct_delivery' AND pca.source_id = pl.id AND pl.id = ANY($1::uuid[])
        AND COALESCE(NULLIF(pl.fx_rate_to_base, 0), 1) = 1

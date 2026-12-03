@@ -13,6 +13,9 @@
 //    `qty_ordered - qty_from_stock - qty_received`, never below zero, at the price paid (or quoted). A line that is
 //    received is already actual (delivered to the jobsite) or is stock (cost reaches the project when it is issued), so
 //    counting it as committed too would charge the project twice. A line covered from stock was never bought.
+//    A line bought for a TYPED total (playbook #151) commits that share of the total, so what is left is exact.
+
+import { typedTotalSql } from './purchaseTotal.js'
 
 /** Statuses of a purchase order that can still hold something ordered and not received. Before approval nothing is
  *  committed; once completed or closed everything is settled. */
@@ -38,8 +41,10 @@ export const COMMITTED_PO_STATUSES_SQL = `(${COMMITTED_PO_STATUSES.map((s) => `'
  * Committed / Remaining Budget (the `project` query), so the two screens cannot disagree (playbook #92: the header used to
  * add up the whole header total of every PO that was not `completed`, so closed POs counted as committed).
  */
-export const COMMITTED_LINE_VALUE_SQL = `GREATEST(pl.qty_ordered - COALESCE(pl.qty_from_stock, 0) - COALESCE(pl.qty_received, 0), 0)
-                      * COALESCE(pl.actual_unit_price, pl.unit_price, 0)`
+export const COMMITTED_LINE_VALUE_SQL = `(CASE WHEN ${typedTotalSql('pl')}
+         THEN GREATEST(pl.qty_ordered - COALESCE(pl.qty_received, 0), 0) * pl.total_price / pl.qty_ordered
+         ELSE GREATEST(pl.qty_ordered - COALESCE(pl.qty_from_stock, 0) - COALESCE(pl.qty_received, 0), 0)
+              * COALESCE(pl.actual_unit_price, pl.unit_price, 0) END)`
 
 export type CostControlCategory =
   | 'labor'

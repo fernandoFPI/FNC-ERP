@@ -499,7 +499,7 @@ describe('changing a purchase', () => {
     await expect(edit(b.purchases[0]!, 0)).rejects.toThrow(/greater than 0/)
     await expect(edit(b.purchases[0]!, undefined, -1)).rejects.toThrow(/greater than 0/)
     await expect(edit(b.purchases[0]!, 10, 12.5)).rejects.toThrow(/nothing to change/)
-    await expect(M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: b.purchases[0] }, asAdmin('organizer'))).rejects.toThrow(/new quantity, a new price, a price after discount or a new currency/)
+    await expect(M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: b.purchases[0] }, asAdmin('organizer'))).rejects.toThrow(/new quantity, a new price, a line total, a price after discount or a new currency/)
   })
 
   it('only the organizer or an admin may change it, and only in the review', async () => {

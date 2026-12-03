@@ -1402,3 +1402,161 @@ describe('price after discount', () => {
     expect(total).toEqual([{ currency: 'USD', amount: 5 * 40 + 2 * 10 }])
   })
 })
+
+// The line total of a purchase (migration 343, playbook #151): the Change form can take the total the vendor charged for the whole
+// quantity. It is the exact money; the unit price shown is worked out from it. 67,000 for 30 pieces has no exact unit price.
+describe('line total', () => {
+  const openEdit = () => {
+    fireEvent.click(within(row('Pipe 20mm')).getByRole('button', { name: 'Change' }))
+  }
+  const qtyBox = () =>
+    screen.getByRole<HTMLInputElement>('spinbutton', { name: 'Quantity: Pipe 20mm' })
+  const priceBox = () =>
+    screen.getByRole<HTMLInputElement>('spinbutton', { name: 'Unit price: Pipe 20mm' })
+  const discountBox = () =>
+    screen.getByRole<HTMLInputElement>('spinbutton', { name: 'Price after discount: Pipe 20mm' })
+  const totalBox = () =>
+    screen.getByRole<HTMLInputElement>('spinbutton', { name: 'Line total: Pipe 20mm' })
+  const withTotal = (lineTotal: string | null) =>
+    requisition({
+      lines: [
+        {
+          id: 'l1',
+          line_number: 1,
+          description: 'Copper pipe',
+          product_name: 'Pipe 20mm',
+          purchases: [
+            purchase({ qty: '30', actual_unit_price: '2233.3333', line_total: lineTotal }),
+          ],
+        },
+      ],
+    })
+  const lastVariables = () =>
+    (
+      mutationFns.EditReviewPurchase.mock.calls.at(-1)?.[0] as {
+        variables: Record<string, unknown>
+      }
+    ).variables
+
+  it('the Change form has the box: empty for a purchase typed as a unit price, filled for one typed as a total', () => {
+    const { unmount } = show(withTotal(null))
+    openEdit()
+    expect(totalBox().value).toBe('')
+    expect(totalBox()).toHaveAttribute('placeholder', 'Total')
+    unmount()
+    show(withTotal('67000'))
+    openEdit()
+    expect(totalBox().value).toBe('67000')
+    expect(priceBox().value).toBe('2233.3333')
+  })
+
+  it('a typed total is sent alone: no unit price, no discount, and nothing else that did not change', () => {
+    show(withTotal(null))
+    openEdit()
+    fireEvent.change(totalBox(), { target: { value: '67000' } })
+    clickSave()
+    expect(mutationFns.EditReviewPurchase).toHaveBeenCalledTimes(1)
+    expect(lastVariables()).toEqual({ reason: REASON, purchaseId: 'p1', lineTotal: 67000 })
+  })
+
+  it('shows the unit price worked out from the total while it is typed, and drops a typed discount', () => {
+    show(withTotal(null))
+    openEdit()
+    fireEvent.change(discountBox(), { target: { value: '2000' } })
+    fireEvent.change(totalBox(), { target: { value: '60000' } })
+    expect(priceBox().value).toBe('2000')
+    expect(discountBox().value).toBe('')
+  })
+
+  it('typing a unit price afterwards drops the total and goes back to quantity x price', () => {
+    show(withTotal('67000'))
+    openEdit()
+    fireEvent.change(priceBox(), { target: { value: '2300' } })
+    expect(totalBox().value).toBe('')
+    clickSave()
+    expect(lastVariables()).toEqual({ reason: REASON, purchaseId: 'p1', actualUnitPrice: 2300 })
+  })
+
+  it('typing a discount drops the total too', () => {
+    show(withTotal('67000'))
+    openEdit()
+    fireEvent.change(discountBox(), { target: { value: '2000' } })
+    expect(totalBox().value).toBe('')
+  })
+
+  it('a quantity change alone scales the total with it, so what is shown is what the server will keep', () => {
+    show(withTotal('67000'))
+    openEdit()
+    fireEvent.change(qtyBox(), { target: { value: '15' } })
+    expect(totalBox().value).toBe('33500')
+    expect(priceBox().value).toBe('2233.3333')
+    clickSave()
+    expect(lastVariables()).toEqual({ reason: REASON, purchaseId: 'p1', qty: 15, lineTotal: 33500 })
+  })
+
+  it('a total the person typed does not follow the quantity: the total stays and the price is worked out again', () => {
+    show(withTotal('67000'))
+    openEdit()
+    fireEvent.change(totalBox(), { target: { value: '60000' } })
+    fireEvent.change(qtyBox(), { target: { value: '20' } })
+    expect(totalBox().value).toBe('60000')
+    expect(priceBox().value).toBe('3000')
+  })
+
+  it('typing the same total again closes the form and sends nothing', () => {
+    show(withTotal('67000'))
+    openEdit()
+    fireEvent.change(totalBox(), { target: { value: '67000' } })
+    clickSave()
+    expect(mutationFns.EditReviewPurchase).not.toHaveBeenCalled()
+  })
+
+  it('typing the exact total over a rounded unit price is a change (30 x 2233.3333 is 66,999.999)', () => {
+    show(withTotal(null))
+    openEdit()
+    fireEvent.change(totalBox(), { target: { value: '67000' } })
+    clickSave()
+    expect(lastVariables().lineTotal).toBe(67000)
+  })
+
+  it('a total of zero is refused with a sentence and nothing is sent', () => {
+    show(withTotal('67000'))
+    openEdit()
+    fireEvent.change(totalBox(), { target: { value: '0' } })
+    expect(totalBox()).toHaveAttribute('aria-invalid', 'true')
+    clickSave()
+    expect(addToast).toHaveBeenCalledWith({
+      message: 'The quantity and the price must be above zero',
+      type: 'error',
+    })
+    expect(mutationFns.EditReviewPurchase).not.toHaveBeenCalled()
+  })
+
+  it('a changed total still needs a reason', () => {
+    show(withTotal('67000'))
+    openEdit()
+    fireEvent.change(totalBox(), { target: { value: '60000' } })
+    clickSave(null)
+    expect(addToast).toHaveBeenCalledWith({
+      message: 'Write the reason for this change',
+      type: 'error',
+    })
+    expect(mutationFns.EditReviewPurchase).not.toHaveBeenCalled()
+  })
+
+  it('the row and the line total read the exact total, not quantity x the rounded price', async () => {
+    show(withTotal('67000'))
+    // opened, the line says what the purchase cost: the typed total, not 30 x 2,233.3333 = 66,999.999
+    fireEvent.click(screen.getByRole('button', { name: 'Show details for Pipe 20mm' }))
+    expect(screen.getByText(/= 67,000 USD/)).toBeInTheDocument()
+    const { reviewLineTotals } = await import('../OrganizerReviewPanel')
+    const total = reviewLineTotals({
+      id: 'l',
+      purchases: [
+        purchase({ qty: '30', actual_unit_price: '2233.3333', line_total: '67000' }),
+        purchase({ id: 'p9', qty: '2', actual_unit_price: '10', line_total: null }),
+      ],
+    } as never)
+    expect(total).toEqual([{ currency: 'USD', amount: 67000 + 20 }])
+  })
+})

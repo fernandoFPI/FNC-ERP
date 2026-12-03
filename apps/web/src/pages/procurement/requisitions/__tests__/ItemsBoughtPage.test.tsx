@@ -1209,7 +1209,9 @@ describe('ItemsBoughtPage: the record-a-purchase card', () => {
         lineId: string
         vendorId: string
         qty: number
-        actualUnitPrice: number
+        // the unit price, or the line total (exactly one of the two is sent)
+        actualUnitPrice?: number
+        lineTotal?: number
         discountedUnitPrice?: number
         currencyCode: string
         receiptFileId: string
@@ -1738,6 +1740,219 @@ describe('ItemsBoughtPage: the record-a-purchase card', () => {
 
   // The price after the vendor's discount (migration 336): optional, per unit, in the same currency as the price. When it is
   // filled it is the price that counts (the total, the purchase order); the actual price above is information only.
+  // The total the vendor charged for the whole quantity (migration 343, playbook #151): typed instead of a unit price when it does not
+  // divide evenly. It is the exact money of the purchase; the unit price shown is worked out from it.
+  describe('line total', () => {
+    const totalBox = () =>
+      screen.getByRole<HTMLInputElement>('spinbutton', {
+        name: 'Or type the total for the whole quantity',
+      })
+    const discountBox = () =>
+      screen.getByRole<HTMLInputElement>('spinbutton', { name: 'Price after discount (optional)' })
+    const percentBox = () =>
+      screen.getByRole<HTMLInputElement>('spinbutton', { name: 'Discount %' })
+    const recordCash = async () => {
+      const { container } = await open()
+      fireEvent.click(within(card('line-1')).getByRole('button', { name: 'Cash' }))
+      attach(container)
+    }
+    const clickRecord = () => {
+      fireEvent.click(within(card('line-1')).getByRole('button', { name: 'Record purchase' }))
+    }
+
+    it('is an empty, optional box with a line saying when to use it, in the same currency as the price', async () => {
+      await open()
+      expect(totalBox().value).toBe('')
+      expect(
+        within(card('line-1')).getByText(
+          /Use this when the vendor gave one total that does not divide evenly/,
+        ),
+      ).toBeInTheDocument()
+      const pill = screen.getByRole<HTMLSelectElement>('combobox', {
+        name: 'Currency of the line total',
+      })
+      expect(pill.value).toBe('IQD')
+    })
+
+    it('a purchase typed as a unit price is sent exactly as before: no total key at all', async () => {
+      await recordCash()
+      clickRecord()
+      await waitFor(() => {
+        expect(recordCalls).toHaveBeenCalledTimes(1)
+      })
+      expect('lineTotal' in lastRecord()).toBe(false)
+      expect(lastRecord().actualUnitPrice).toBe(100)
+    })
+
+    it('typing a total shows the unit price worked out from it, keeps the total as the line total and switches the discount off', async () => {
+      await open()
+      fireEvent.change(totalBox(), { target: { value: '1000.01' } })
+      // 1000.01 / 10 pieces
+      expect(price().value).toBe('100.001')
+      expect(within(card('line-1')).getByText('1,000.01 IQD')).toBeInTheDocument()
+      expect(discountBox()).toBeDisabled()
+      expect(percentBox()).toBeDisabled()
+      expect(
+        within(card('line-1')).getByText(/The unit price above is worked out from this total/),
+      ).toBeInTheDocument()
+    })
+
+    it('records the total and NOT the unit price (the server works the price out itself), and no discount', async () => {
+      await recordCash()
+      fireEvent.change(totalBox(), { target: { value: '1000.01' } })
+      clickRecord()
+      await waitFor(() => {
+        expect(recordCalls).toHaveBeenCalledTimes(1)
+      })
+      expect(lastRecord()).toMatchObject({ lineTotal: 1000.01, qty: 10 })
+      expect('actualUnitPrice' in lastRecord()).toBe(false)
+      expect('discountedUnitPrice' in lastRecord()).toBe(false)
+    })
+
+    it('the unit price follows the quantity while a total is typed (the total is the money, so the price is derived)', async () => {
+      await open()
+      fireEvent.change(totalBox(), { target: { value: '1000' } })
+      expect(price().value).toBe('100')
+      fireEvent.change(qty(), { target: { value: '8' } })
+      expect(price().value).toBe('125')
+    })
+
+    it('typing a unit price afterwards goes back to quantity x price: the total is dropped and the price is what is sent', async () => {
+      await recordCash()
+      fireEvent.change(totalBox(), { target: { value: '1000.01' } })
+      fireEvent.change(price(), { target: { value: '105' } })
+      expect(totalBox().value).toBe('')
+      expect(discountBox()).not.toBeDisabled()
+      clickRecord()
+      await waitFor(() => {
+        expect(recordCalls).toHaveBeenCalledTimes(1)
+      })
+      expect(lastRecord().actualUnitPrice).toBe(105)
+      expect('lineTotal' in lastRecord()).toBe(false)
+    })
+
+    it('a discount typed before the total is cleared once a total is typed (the total already is what was paid)', async () => {
+      await recordCash()
+      fireEvent.change(discountBox(), { target: { value: '90' } })
+      expect(discountBox().value).toBe('90')
+      fireEvent.change(totalBox(), { target: { value: '900' } })
+      expect(discountBox().value).toBe('')
+      clickRecord()
+      await waitFor(() => {
+        expect(recordCalls).toHaveBeenCalledTimes(1)
+      })
+      expect('discountedUnitPrice' in lastRecord()).toBe(false)
+      expect(lastRecord().lineTotal).toBe(900)
+    })
+
+    it('clearing the total brings the discount boxes back and records by unit price again', async () => {
+      await recordCash()
+      fireEvent.change(totalBox(), { target: { value: '900' } })
+      fireEvent.change(totalBox(), { target: { value: '' } })
+      expect(discountBox()).not.toBeDisabled()
+      clickRecord()
+      await waitFor(() => {
+        expect(recordCalls).toHaveBeenCalledTimes(1)
+      })
+      expect(lastRecord().actualUnitPrice).toBe(100)
+      expect('lineTotal' in lastRecord()).toBe(false)
+    })
+
+    it('a discount typed before the total does not come back when the total is cleared again', async () => {
+      await open()
+      fireEvent.change(discountBox(), { target: { value: '90' } })
+      fireEvent.change(totalBox(), { target: { value: '900' } })
+      fireEvent.change(totalBox(), { target: { value: '' } })
+      expect(discountBox().value).toBe('')
+      expect(percentBox().value).toBe('')
+    })
+
+    it('a purchase recorded for a total is listed with that total next to quantity @ the derived price', async () => {
+      mockReq([
+        baseLine({
+          qty: '30',
+          purchases: [
+            {
+              id: 'p-total',
+              vendor_id: 'vendor-1',
+              vendor_name: 'Al-Rasheed Hardware',
+              currency_code: 'IQD',
+              qty: '30',
+              actual_unit_price: '2233.3333',
+              line_total: '67000',
+              bought_by: 'user-buyer',
+              bought_by_name: 'Buyer One',
+              bought_at: '2026-01-01T00:00:00.000Z',
+              over_tolerance: false,
+              tolerance_approved_by: null,
+              receipt_file_id: 'file-1',
+              receipt_filename: 'receipt.jpg',
+            },
+          ],
+        }),
+      ])
+      const ItemsBoughtPage = (await import('../ItemsBoughtPage')).default
+      wrap(<ItemsBoughtPage />)
+      // 30 x 2,233.3333 would read 66,999.99: the purchase says what was actually paid
+      expect(screen.getByTestId('line-total-note')).toHaveTextContent('= 67,000 IQD')
+    })
+
+    it('a purchase recorded for a unit price shows no total note', async () => {
+      mockReq([
+        baseLine({
+          purchases: [
+            {
+              id: 'p-price',
+              vendor_id: 'vendor-1',
+              vendor_name: 'Al-Rasheed Hardware',
+              currency_code: 'IQD',
+              qty: '10',
+              actual_unit_price: '100',
+              bought_by: 'user-buyer',
+              bought_by_name: 'Buyer One',
+              bought_at: '2026-01-01T00:00:00.000Z',
+              over_tolerance: false,
+              tolerance_approved_by: null,
+              receipt_file_id: 'file-1',
+              receipt_filename: 'receipt.jpg',
+            },
+          ],
+        }),
+      ])
+      const ItemsBoughtPage = (await import('../ItemsBoughtPage')).default
+      wrap(<ItemsBoughtPage />)
+      expect(screen.queryByTestId('line-total-note')).toBeNull()
+    })
+
+    it('a total of zero is marked, explained and never recorded', async () => {
+      await recordCash()
+      fireEvent.change(totalBox(), { target: { value: '0' } })
+      expect(totalBox()).toHaveAttribute('aria-invalid', 'true')
+      expect(
+        within(card('line-1')).getByText(
+          'The line total must be greater than 0 — clear the box to enter a unit price instead',
+        ),
+      ).toBeInTheDocument()
+      clickRecord()
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(recordCalls).not.toHaveBeenCalled()
+    })
+
+    it('is emptied once the purchase is recorded, so the next one starts from the unit price', async () => {
+      await recordCash()
+      fireEvent.change(totalBox(), { target: { value: '900' } })
+      clickRecord()
+      await waitFor(() => {
+        expect(recordCalls).toHaveBeenCalledTimes(1)
+      })
+      await waitFor(() => {
+        expect(totalBox().value).toBe('')
+      })
+    })
+  })
+
   describe('price after discount', () => {
     const discount = () =>
       screen.getByRole<HTMLInputElement>('spinbutton', { name: 'Price after discount (optional)' })

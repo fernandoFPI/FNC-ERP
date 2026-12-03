@@ -16,6 +16,7 @@ import { VENDORS_QUERY } from '../../graphql/procurement'
 import { uploadErrorDetail } from '../../lib/uploadMimeType'
 import { useReceiptUpload } from '../../hooks/useReceiptUpload'
 import { discountProblem } from '../../lib/purchaseDiscount'
+import { derivedUnitPriceText } from '../../lib/purchaseTotal'
 
 // Migration 330, playbook #116. In the organizer review he can add an item that was bought and forgotten: the line and its
 // purchase are created together, with the receipt. It skips the inventory check and the pricing steps, so the PO Admin's approval
@@ -65,6 +66,9 @@ export function AddReviewItemModal({
   const [price, setPrice] = useState('')
   // The price after the vendor's discount: optional; when it is filled it is the price that counts.
   const [discounted, setDiscounted] = useState('')
+  // What the vendor charged for the whole quantity (migration 343): when it is typed it is the exact money and the unit price is
+  // worked out from it; typing a unit price drops it again. Empty means the unit price is what was entered.
+  const [total, setTotal] = useState('')
   const [currency, setCurrency] = useState(defaultCurrency ?? 'IQD')
   const [file, setFile] = useState<File | null>(null)
   // Why the item is added: required (the approver reads it)
@@ -118,6 +122,7 @@ export function AddReviewItemModal({
     setVendorId('')
     setPrice('')
     setDiscounted('')
+    setTotal('')
     setCurrency(defaultCurrency ?? 'IQD')
     setFile(null)
     setReason('')
@@ -144,7 +149,10 @@ export function AddReviewItemModal({
 
   async function save() {
     const quantity = parseFloat(qty)
-    const unitPrice = parseFloat(price)
+    const totalMode = total.trim() !== ''
+    const totalNumber = parseFloat(total)
+    // with a typed total the unit price is worked out from it and never sent
+    const unitPrice = totalMode ? parseFloat(derivedUnitPriceText(total, qty)) : parseFloat(price)
     if (!productId && !description.trim()) {
       fail(t('req.review.addErrName'))
       return
@@ -157,11 +165,16 @@ export function AddReviewItemModal({
       fail(t('req.review.addErrVendor'))
       return
     }
-    if (!(unitPrice > 0)) {
+    if (totalMode && !(totalNumber > 0)) {
+      fail(t('req.review.addErrTotal'))
+      return
+    }
+    if (!totalMode && !(unitPrice > 0)) {
       fail(t('req.review.addErrPrice'))
       return
     }
-    const discountIssue = discountProblem(unitPrice, discounted)
+    // (a typed total already is what was paid, so a discount does not apply to it)
+    const discountIssue = totalMode ? null : discountProblem(unitPrice, discounted)
     if (discountIssue) {
       fail(
         t(
@@ -203,8 +216,11 @@ export function AddReviewItemModal({
             qty: quantity,
             uom: uom.trim() || undefined,
             vendorId,
-            actualUnitPrice: unitPrice,
-            ...(discounted.trim() === '' ? {} : { discountedUnitPrice: parseFloat(discounted) }),
+            // The unit price OR the line total, never both (the server refuses both).
+            ...(totalMode ? { lineTotal: totalNumber } : { actualUnitPrice: unitPrice }),
+            ...(totalMode || discounted.trim() === ''
+              ? {}
+              : { discountedUnitPrice: parseFloat(discounted) }),
             currencyCode: currency,
             receiptFileId,
             reason: reason.trim(),
@@ -308,8 +324,13 @@ export function AddReviewItemModal({
             {t('req.review.addPriceLabel')}
           </div>
           <MoneyField
-            value={price}
-            onChange={setPrice}
+            // While a total is typed the price is worked out from it (a reference, to four decimals)
+            value={total.trim() !== '' ? derivedUnitPriceText(total, qty) : price}
+            onChange={(v) => {
+              // typing a unit price goes back to quantity x price: a typed total is dropped
+              setPrice(v)
+              setTotal('')
+            }}
             ariaLabel={t('req.review.addPriceLabel')}
             currency={currency}
             onCurrencyChange={setCurrency}
@@ -338,9 +359,39 @@ export function AddReviewItemModal({
             currencies={[currency]}
             currencyAriaLabel={t('req.review.addDiscountCurrencyAria')}
             invalid={discountProblem(price, discounted) !== null}
+            // a typed total already is what was paid, after any discount
+            disabled={total.trim() !== ''}
           />
           <div style={{ fontSize: '12px', color: theme.textSecondary, marginTop: '6px' }}>
             {t('req.review.addDiscountHint')}
+          </div>
+        </div>
+        <div>
+          <div
+            style={{
+              fontSize: '12px',
+              fontWeight: 500,
+              color: theme.textSecondary,
+              marginBottom: '6px',
+            }}
+          >
+            {t('req.review.addTotalLabel')}
+          </div>
+          <MoneyField
+            value={total}
+            onChange={(v) => {
+              setTotal(v)
+              if (v.trim() !== '') setDiscounted('')
+            }}
+            ariaLabel={t('req.review.addTotalLabel')}
+            currency={currency}
+            onCurrencyChange={setCurrency}
+            currencies={[currency]}
+            currencyAriaLabel={t('req.review.addTotalCurrencyAria')}
+            invalid={total.trim() !== '' && !(parseFloat(total) > 0)}
+          />
+          <div style={{ fontSize: '12px', color: theme.textSecondary, marginTop: '6px' }}>
+            {t('req.review.addTotalHint')}
           </div>
         </div>
         <div>
