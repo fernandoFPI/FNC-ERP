@@ -82,12 +82,15 @@ interface Opts {
   purpose?: string
   organizerCheck?: { caller_can_act: boolean } | null
   callerCanApprove?: boolean
+  /** Line 1 carries an open flag raised in this step (null/undefined: no flag) */
+  flagFrom?: string | null
 }
 function mockReq({
   status = 'organizer_review',
   purpose = 'stock',
   organizerCheck = { caller_can_act: true },
   callerCanApprove = false,
+  flagFrom = null,
 }: Opts = {}) {
   mockUseQuery.mockImplementation(
     (doc: unknown, opts?: { variables?: Record<string, unknown> }) => {
@@ -134,7 +137,22 @@ function mockReq({
             department_review: null,
             organizer_check: organizerCheck,
             currencyTotals: [{ currency_code: 'USD', subtotal: '250', line_count: 2 }],
-            lines: [line('line-1', 1, 'Pipe 2in'), line('line-2', 2, 'Valve 1in')],
+            lines: [
+              {
+                ...line('line-1', 1, 'Pipe 2in'),
+                ...(flagFrom === null
+                  ? {}
+                  : {
+                      flag_reason: 'wrong',
+                      flagged_at: '2026-01-16T10:00:00.000Z',
+                      flagged_from_status: flagFrom,
+                      flagged_by_name: 'Fernando Kakony',
+                      flag_addressed_at: null,
+                      flag_resolved_at: null,
+                    }),
+              },
+              line('line-2', 2, 'Valve 1in'),
+            ],
             approval_log: [],
             edit_requests: [],
             review: null,
@@ -323,5 +341,20 @@ describe('what is NOT the check', () => {
   it('the stage is called Organizer review on the page', async () => {
     await open()
     expect(screen.getAllByText('Organizer review').length).toBeGreaterThan(0)
+  })
+})
+
+// A flag says which step raised it. It used to say "Pending approval" for every flag except price verification, so a line flagged by
+// the organizer and sent back to Draft read "by Fernando during Pending approval" although it was flagged in Organizer review.
+describe('the step a flag was raised in is named on the flagged line', () => {
+  const flagNote = () => screen.getByText(/^by Fernando Kakony during /)
+  it.each([
+    ['organizer_review', 'Organizer review'],
+    ['price_verification', 'Price verification'],
+    ['pending_approval', 'Pending approval'],
+    ['review_approval', 'Re-approval'],
+  ])('a flag raised in %s reads "during %s"', async (from, label) => {
+    await open({ status: 'draft', organizerCheck: null, flagFrom: from })
+    expect(flagNote()).toHaveTextContent(`by Fernando Kakony during ${label}`)
   })
 })
