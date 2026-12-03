@@ -58,6 +58,11 @@ import {
 } from '../lib/directSupply.js'
 import { toPurchaseTotalSql } from '../lib/lineToPurchase.js'
 import {
+  FREEZE_LINE_INVENTORY_COST_SQL,
+  FREEZE_REQUISITION_INVENTORY_COST_SQL,
+  inventoryCostSelectSql,
+} from '../lib/inventoryCostFreeze.js'
+import {
   discountedPriceProblem,
   effectivePriceSql,
   effectiveUnitPrice,
@@ -3468,9 +3473,13 @@ async function reapplyHeldPurchaseOrdersGW(
         cost_center_id: string | null
         approved_unit_price: string | null
         purchase_id: string
+        approved_inventory_cost: string | null
+        approved_inventory_cost_currency: string | null
+        inventory_cost_frozen_at: string | null
       }>(
         `SELECT po_id, requisition_id, line_number, description, product_id, unit_price, initial_unit_price, actual_unit_price,
-                currency_code, uom, account_id, cost_center_id, approved_unit_price, purchase_id
+                currency_code, uom, account_id, cost_center_id, approved_unit_price, purchase_id,
+                approved_inventory_cost, approved_inventory_cost_currency, inventory_cost_frozen_at
            FROM po_lines WHERE id=$1`,
         [rootId],
       )
@@ -3488,9 +3497,11 @@ async function reapplyHeldPurchaseOrdersGW(
       `INSERT INTO po_lines
          (po_id, requisition_id, line_number, description, product_id, qty_ordered, unit_price, initial_unit_price,
           actual_unit_price, currency_code, uom, total_price, account_id, cost_center_id, approved_unit_price,
-          qty_from_stock, in_stock, origin_line_id, purchase_id, audit_status)
+          qty_from_stock, in_stock, origin_line_id, purchase_id, audit_status,
+          approved_inventory_cost, approved_inventory_cost_currency, inventory_cost_frozen_at)
        SELECT $1, $2, $3, $4, $5, plp.qty, $6::numeric, $7::numeric, $8::numeric, $9, $10, plp.qty * COALESCE($6::numeric, 0),
-              $11, $12, $13::numeric, 0, false, $14, plp.id, 'pending'
+              $11, $12, $13::numeric, 0, false, $14, plp.id, 'pending',
+              $16::numeric, $17::varchar, $18::timestamptz
          FROM po_line_purchases plp WHERE plp.id=$15`,
       [
         x.po_id,
@@ -3508,6 +3519,9 @@ async function reapplyHeldPurchaseOrdersGW(
         x.approved_unit_price,
         rootId,
         x.purchase_id,
+        x.approved_inventory_cost,
+        x.approved_inventory_cost_currency,
+        x.inventory_cost_frozen_at,
       ],
     )
   }
@@ -4164,9 +4178,14 @@ async function forkChildPurchaseOrders(
       cost_center_id: string | null
       approved_unit_price: string | null
       short_marked_at: string | null
+      // the Inventory cost frozen at approval (migration 344): a line made from this one carries it
+      approved_inventory_cost: string | null
+      approved_inventory_cost_currency: string | null
+      inventory_cost_frozen_at: string | null
     }>(
       `SELECT id, qty_ordered, qty_from_stock, description, product_id, uom, account_id, cost_center_id,
-              approved_unit_price, short_marked_at
+              approved_unit_price, short_marked_at, approved_inventory_cost, approved_inventory_cost_currency,
+              inventory_cost_frozen_at
        FROM po_lines WHERE requisition_id=$1 AND po_id IS NULL ORDER BY line_number`,
       [reqId],
     )
@@ -4314,8 +4333,9 @@ async function forkChildPurchaseOrders(
               `INSERT INTO po_lines
                  (po_id, requisition_id, line_number, description, product_id, qty_ordered, unit_price,
                   initial_unit_price, actual_unit_price, currency_code, uom, total_price, account_id, cost_center_id,
-                  approved_unit_price, qty_from_stock, in_stock, origin_line_id, purchase_id)
-               VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$7,$8,$9,$10,$11,$12,$13,0,false,$14,$15)`,
+                  approved_unit_price, qty_from_stock, in_stock, origin_line_id, purchase_id,
+                  approved_inventory_cost, approved_inventory_cost_currency, inventory_cost_frozen_at)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$7,$8,$9,$10,$11,$12,$13,0,false,$14,$15,$16,$17,$18)`,
               [
                 childId,
                 reqId,
@@ -4332,6 +4352,9 @@ async function forkChildPurchaseOrders(
                 line.approved_unit_price,
                 line.id,
                 entry.id,
+                line.approved_inventory_cost,
+                line.approved_inventory_cost_currency,
+                line.inventory_cost_frozen_at,
               ],
             )
           }
@@ -5472,8 +5495,9 @@ async function fetchFullPurchaseOrderGW(
               pol.store_price, pol.store_price_currency,
               -- the item's own Cost in inventory (products.standard_cost), for reference. Not the
               -- store_price above, which is what the store keeper typed on this line. 0 means "no
-              -- cost recorded" (a deliberate reset), so it comes back as NULL rather than a price.
-              NULLIF(p.standard_cost, 0) AS inventory_cost, p.cost_currency AS inventory_cost_currency,
+              -- cost recorded" (a deliberate reset), so it comes back as NULL rather than a price. Frozen on the
+              -- line at approval (migration 344): buying the item afterwards changes the product's Cost, not this.
+              ${inventoryCostSelectSql('pol', 'p')},
               pol.market_price, pol.market_price_currency, pol.verified_price, pol.verified_price_currency,
               pol.in_stock, pol.qty_from_stock,
               pol.source_location_id, sl.name AS source_location_name,
@@ -13429,8 +13453,8 @@ export const resolvers = {
                   pol.requested_currency_code, pol.fx_rate_to_base,
                   pol.actual_unit_price,
                   pol.store_price, pol.store_price_currency,
-                  -- see the PO lines query: the item's Cost in inventory, NULL when none is recorded
-                  NULLIF(p.standard_cost, 0) AS inventory_cost, p.cost_currency AS inventory_cost_currency,
+                  -- see the PO lines query: the item's Cost in inventory, NULL when none is recorded; frozen at approval
+                  ${inventoryCostSelectSql('pol', 'p')},
                   -- stale stock cost (lib/staleStockCost.ts): how old the item's Cost is, and whether that is over the limit in a stage where it matters
                   ${costAgeDaysSql('p')} AS cost_age_days,
                   ${costStaleSql('p', '(SELECT rq0.status FROM requisitions rq0 WHERE rq0.id = pol.requisition_id)')} AS cost_stale,
@@ -38767,6 +38791,9 @@ const phase5MutationResolvers = {
         `UPDATE po_lines SET approved_unit_price = unit_price WHERE requisition_id=$1`,
         [args.id],
       )
+      // The Inventory cost shown on each catalog line is frozen the same way (migration 344): once the requisition is
+      // approved, buying and receiving the item changes the product's Cost, never the figure this requisition was approved on.
+      await client.query(FREEZE_REQUISITION_INVENTORY_COST_SQL, [args.id])
 
       // Snapshot per-currency totals — same query getRequisitionCurrencyTotals
       // runs live, frozen here as a fact about this specific approval moment.
@@ -40252,6 +40279,8 @@ const phase5MutationResolvers = {
         ],
       )
       const lineId = requireId(lineRes.rows.at(0)?.id, 'The line could not be added')
+      // an added catalog item is frozen when it is added: it is past approval, so its Inventory cost must not move either
+      if (i.productId) await client.query(FREEZE_LINE_INVENTORY_COST_SQL, [lineId])
       const purchase = await client.query<{ id: string }>(
         `INSERT INTO po_line_purchases
            (po_line_id, vendor_id, currency_code, qty, actual_unit_price, discounted_unit_price, bought_by, over_tolerance, line_total)

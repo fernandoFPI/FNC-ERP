@@ -373,6 +373,32 @@ describe('use stock instead of part of a purchase', () => {
     expect(outs).toHaveLength(1)
     expect(Number(outs[0]!.qty_issued)).toBe(2)
   })
+
+  it('the order line the split makes carries the Inventory cost frozen at approval, like the item it was made from (playbook #152)', async () => {
+    const f = await reopened()
+    // This fixture gives the line its product after the requisition was approved, so approval froze nothing here: put the state
+    // approval writes (a Cost of 42 USD, frozen) on the item, and check that the split copies it.
+    await pool.query(
+      `UPDATE po_lines SET approved_inventory_cost=42, approved_inventory_cost_currency='USD', inventory_cost_frozen_at=NOW() WHERE id=$1`,
+      [f.lines[0]],
+    )
+    await replace(f, f.lines[0]!, 2)
+    await submit(f)
+    await approve(f)
+    const made = (await poLines(f.poA)).find((l) => l.purchase_id === f.purchases[0])!
+    expect(made.id).not.toBe(f.lines[0]) // the split really happened: the purchase is a NEW line
+    const rows = await pool.query<{ id: string; cost: string | null; ccy: string | null; frozen: boolean }>(
+      `SELECT id, approved_inventory_cost::text AS cost, approved_inventory_cost_currency AS ccy,
+              inventory_cost_frozen_at IS NOT NULL AS frozen
+         FROM po_lines WHERE id = ANY($1::uuid[])`,
+      [[f.lines[0], made.id]],
+    )
+    expect(rows.rows).toHaveLength(2)
+    // both are frozen at the same figure and currency (the new line copied it, it did not read the product again)
+    expect(rows.rows.map((r) => r.frozen)).toEqual([true, true])
+    expect(rows.rows.map((r) => parseFloat(r.cost!))).toEqual([42, 42])
+    expect(rows.rows.map((r) => r.ccy)).toEqual(['USD', 'USD'])
+  })
 })
 
 const storeOutQty = async (reqId: string, lineId: string) =>
