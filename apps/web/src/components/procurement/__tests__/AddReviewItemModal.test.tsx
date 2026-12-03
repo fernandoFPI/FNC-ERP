@@ -628,3 +628,92 @@ describe('price after discount', () => {
     expect(discountBox()).toHaveValue(null)
   })
 })
+
+// The total the vendor charged for the whole quantity (migration 343, playbook #151): typed instead of a unit price when it does not
+// divide evenly. It is the exact money of the new purchase; the unit price shown is worked out from it.
+describe('line total', () => {
+  const totalBox = () => screen.getByLabelText('Or type the total for the whole quantity')
+  const discountBox = () => screen.getByLabelText('Price after discount (optional)')
+  const input = () => callArg('AddReviewLine').variables.input as Record<string, unknown>
+
+  it('is an optional box with a line saying when to use it, in the same currency as the price', () => {
+    show()
+    expect(totalBox()).toHaveValue(null)
+    expect(
+      screen.getByText(/Use this when the vendor gave one total that does not divide evenly/),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText('Currency of the line total')).toHaveValue('USD')
+  })
+
+  it('an item typed as a unit price is sent exactly as before: no total key', async () => {
+    show()
+    fillAll()
+    save()
+    await waitFor(() => {
+      expect(onAdded).toHaveBeenCalled()
+    })
+    expect('lineTotal' in input()).toBe(false)
+    expect(input().actualUnitPrice).toBe(7.25)
+  })
+
+  it('a typed total is sent without a unit price and without a discount, and the price box shows it worked out', async () => {
+    show()
+    typeInto('Item name', 'Forgotten bolts')
+    typeReason('It was bought and forgotten')
+    typeInto('Quantity', '30')
+    choose('Select vendor...', 'Dar Steel')
+    attach(receipt())
+    fireEvent.change(totalBox(), { target: { value: '67000' } })
+    // 67,000 / 30
+    expect(priceBox()).toHaveValue(2233.3333)
+    save()
+    await waitFor(() => {
+      expect(onAdded).toHaveBeenCalled()
+    })
+    expect(input()).toMatchObject({ lineTotal: 67000, qty: 30 })
+    expect('actualUnitPrice' in input()).toBe(false)
+    expect('discountedUnitPrice' in input()).toBe(false)
+  })
+
+  it('typing a unit price afterwards drops the total, and a typed discount is dropped when a total is typed', async () => {
+    show()
+    fillAll({ price: '7.25' })
+    fireEvent.change(discountBox(), { target: { value: '6' } })
+    fireEvent.change(totalBox(), { target: { value: '30' } })
+    expect(discountBox()).toHaveValue(null)
+    expect(discountBox()).toBeDisabled()
+    fireEvent.change(priceBox(), { target: { value: '8' } })
+    expect(totalBox()).toHaveValue(null)
+    expect(discountBox()).not.toBeDisabled()
+    save()
+    await waitFor(() => {
+      expect(onAdded).toHaveBeenCalled()
+    })
+    expect(input().actualUnitPrice).toBe(8)
+    expect('lineTotal' in input()).toBe(false)
+  })
+
+  it('a total of zero is marked and refused before anything is sent', () => {
+    show()
+    fillAll()
+    fireEvent.change(totalBox(), { target: { value: '0' } })
+    expect(totalBox()).toHaveAttribute('aria-invalid', 'true')
+    save()
+    expect(addToast).toHaveBeenCalledWith({
+      message:
+        'The line total must be greater than 0 — clear the box to enter a unit price instead',
+      type: 'error',
+    })
+    expect(mutationFns.RequestUploadUrl).not.toHaveBeenCalled()
+    expect(mutationFns.AddReviewLine).not.toHaveBeenCalled()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('is emptied when the dialog is closed, so the next item starts from the unit price', () => {
+    show()
+    fireEvent.change(totalBox(), { target: { value: '500' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onClose).toHaveBeenCalled()
+    expect(totalBox()).toHaveValue(null)
+  })
+})

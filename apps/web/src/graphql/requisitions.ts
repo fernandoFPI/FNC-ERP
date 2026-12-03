@@ -211,6 +211,7 @@ export const REQUISITION_QUERY = gql`
           qty
           actual_unit_price
           discounted_unit_price
+          line_total
           bought_at
           bought_by
           bought_by_name
@@ -724,6 +725,7 @@ export const REQUISITION_ITEMS_BOUGHT_QUERY = gql`
           qty
           actual_unit_price
           discounted_unit_price
+          line_total
           bought_by
           bought_by_name
           bought_at
@@ -747,6 +749,7 @@ export const EDIT_REVIEW_PURCHASE = gql`
     $qty: Float
     $actualUnitPrice: Float
     $discountedUnitPrice: Float
+    $lineTotal: Float
     $currencyCode: String
     $reason: String
   ) {
@@ -755,6 +758,7 @@ export const EDIT_REVIEW_PURCHASE = gql`
       qty: $qty
       actualUnitPrice: $actualUnitPrice
       discountedUnitPrice: $discountedUnitPrice
+      lineTotal: $lineTotal
       currencyCode: $currencyCode
       reason: $reason
     ) {
@@ -762,6 +766,7 @@ export const EDIT_REVIEW_PURCHASE = gql`
       qty
       actual_unit_price
       discounted_unit_price
+      line_total
       currency_code
       review_original_qty
       review_original_price
@@ -963,6 +968,7 @@ export const RECORD_LINE_PURCHASE = gql`
       qty
       actual_unit_price
       discounted_unit_price
+      line_total
       bought_by
       bought_by_name
       bought_at

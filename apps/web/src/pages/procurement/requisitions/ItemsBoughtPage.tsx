@@ -36,6 +36,12 @@ import {
   percentTextFromDiscountedPrice,
   purchaseUnitPrice,
 } from '../../../lib/purchaseDiscount'
+import {
+  derivedUnitPriceText,
+  hasLineTotal,
+  lineTotalProblem,
+  purchaseMoney,
+} from '../../../lib/purchaseTotal'
 import { useTheme } from '../../../theme/ThemeContext'
 import { usePermission } from '../../../hooks/usePermission'
 import { usePagePadding } from '../../../hooks/usePagePadding'
@@ -112,6 +118,8 @@ interface Purchase {
   actual_unit_price: string
   /** The unit price after the vendor's discount (migration 336); when set it is the price that counts. */
   discounted_unit_price?: string | null
+  /** What the vendor charged for the whole quantity (migration 343); the unit price is then derived from it. */
+  line_total?: string | null
   bought_by?: string | null
   bought_by_name?: string | null
   bought_at: string
@@ -354,6 +362,10 @@ export default function ItemsBoughtPage() {
   // the actual price when that changes); typing the price after discount directly removes it, and the box then shows the percentage
   // that price works out to. Never stored: the server only ever gets the price after discount.
   const [purchaseDiscountPct, setPurchaseDiscountPct] = useState<Record<string, string>>({})
+  // What the vendor charged for the whole quantity, per line, when the buyer typed a total instead of a unit price (migration 343,
+  // playbook #151). While it is there the total is the exact money of the purchase and the unit price shown is worked out from it;
+  // typing the unit price or a discount drops it again. Empty means the buyer works from the unit price, as always.
+  const [purchaseTotal, setPurchaseTotal] = useState<Record<string, string>>({})
   const [purchaseCurrency, setPurchaseCurrency] = useState<Record<string, string>>({})
   const [pendingFiles, setPendingFiles] = useState<Record<string, File[]>>({})
   const [sameReceiptForAll, setSameReceiptForAll] = useState(false)
@@ -525,7 +537,13 @@ export default function ItemsBoughtPage() {
     // is only needed when the actual purchase differs.
     const qty = parseFloat(purchaseQty[lineId] || String(line ? remainingToBuy(line) : 0))
     const defaultPrice = line?.approved_unit_price ?? line?.unit_price ?? '0'
-    const price = parseFloat(purchasePrice[lineId] || defaultPrice)
+    // A typed total is the money; the unit price is then worked out from it and never sent (the server derives the same)
+    const totalText = purchaseTotal[lineId] ?? ''
+    const totalMode = totalText.trim() !== ''
+    const totalNumber = parseFloat(totalText)
+    const price = totalMode
+      ? parseFloat(derivedUnitPriceText(totalText, String(qty)))
+      : parseFloat(purchasePrice[lineId] || defaultPrice)
     const files = sameReceiptForAll ? globalReceiptFiles : (pendingFiles[lineId] ?? [])
     if (!vendorSel) {
       addToast({ type: 'error', message: t('req.bought.selectAVendor') })
@@ -535,13 +553,18 @@ export default function ItemsBoughtPage() {
       addToast({ type: 'error', message: t('req.bought.qtyMustBeGreaterThan0') })
       return false
     }
-    if (!(price > 0)) {
+    if (totalMode && lineTotalProblem(totalText) !== null) {
+      addToast({ type: 'error', message: t('req.bought.lineTotalMustBeGreaterThan0') })
+      return false
+    }
+    if (!totalMode && !(price > 0)) {
       addToast({ type: 'error', message: t('req.bought.actualPriceMustBeGreaterThan') })
       return false
     }
-    const discountText = purchaseDiscounted[lineId] ?? ''
+    // (a typed total already is what was paid, so a discount does not apply to it)
+    const discountText = totalMode ? '' : (purchaseDiscounted[lineId] ?? '')
     // a percentage that is not a discount (0, 100 or more) would otherwise be dropped silently: the price after it is empty
-    if (percentProblem(purchaseDiscountPct[lineId] ?? '') !== null) {
+    if (!totalMode && percentProblem(purchaseDiscountPct[lineId] ?? '') !== null) {
       addToast({ type: 'error', message: t('req.bought.discountPercentRange') })
       return false
     }
@@ -597,7 +620,8 @@ export default function ItemsBoughtPage() {
             lineId,
             vendorId,
             qty,
-            actualUnitPrice: price,
+            // The unit price OR the line total, never both (the server refuses both).
+            ...(totalMode ? { lineTotal: totalNumber } : { actualUnitPrice: price }),
             // Only when the buyer typed one: a purchase without a discount is sent exactly as before.
             ...(discountedPrice === null ? {} : { discountedUnitPrice: discountedPrice }),
             currencyCode,
@@ -630,6 +654,7 @@ export default function ItemsBoughtPage() {
       setPurchasePrice((prev) => ({ ...prev, [lineId]: '' }))
       setPurchaseDiscounted((prev) => ({ ...prev, [lineId]: '' }))
       setPurchaseDiscountPct((prev) => ({ ...prev, [lineId]: '' }))
+      setPurchaseTotal((prev) => ({ ...prev, [lineId]: '' }))
       // In "same receipt for all" mode, keep the shared files selected so
       // the next line can reuse them too — only clear the per-line ones
       // otherwise.
@@ -749,7 +774,13 @@ export default function ItemsBoughtPage() {
   // The logic it calls (handleUploadAndRecord and the setters) is the page's own and unchanged.
   function renderEntryCard(line: ReqLine, remaining: number) {
     const qtyValue = purchaseQty[line.id] || (remaining > 0 ? String(remaining) : '')
-    const priceValue = purchasePrice[line.id] || (line.approved_unit_price ?? line.unit_price)
+    // A typed total (playbook #151): the money is exactly what was typed and the unit price shown is worked out from it.
+    const totalText = purchaseTotal[line.id] ?? ''
+    const totalMode = totalText.trim() !== ''
+    const totalIssue = lineTotalProblem(totalText)
+    const priceValue = totalMode
+      ? derivedUnitPriceText(totalText, qtyValue)
+      : purchasePrice[line.id] || (line.approved_unit_price ?? line.unit_price)
     // Typed as possibly missing: nothing is chosen until the buyer picks one, and then the line's own currency applies
     // (the same order handleUploadAndRecord uses when it records).
     const chosenCurrency = purchaseCurrency[line.id] as string | undefined
@@ -761,7 +792,7 @@ export default function ItemsBoughtPage() {
     const priceNumber = parseFloat(priceValue)
     // The price after the vendor's discount: when it is typed and valid it is the price that counts, so the preview total
     // uses it; the price above is then information only.
-    const discountText = purchaseDiscounted[line.id] ?? ''
+    const discountText = totalMode ? '' : (purchaseDiscounted[line.id] ?? '')
     const discountIssue = discountProblem(priceValue, discountText)
     const discountedNumber =
       discountText.trim() !== '' && discountIssue === null ? parseFloat(discountText) : null
@@ -770,7 +801,9 @@ export default function ItemsBoughtPage() {
     const percentIssue = percentProblem(typedPercent ?? '')
     const percentValue = typedPercent ?? percentTextFromDiscountedPrice(priceValue, discountText)
     // Only a preview for the buyer; the server stores qty and price, never this product.
-    const previewTotal = qtyNumber * (discountedNumber ?? priceNumber)
+    const previewTotal = totalMode
+      ? parseFloat(totalText)
+      : qtyNumber * (discountedNumber ?? priceNumber)
     // What the line under the discount box says: what is wrong, the saving once it is valid, or what the box is for.
     let discountNote = t('req.bought.discountedPriceHint')
     if (percentIssue !== null) discountNote = t('req.bought.discountPercentRange')
@@ -885,6 +918,8 @@ export default function ItemsBoughtPage() {
                   value={priceValue}
                   onChange={(v) => {
                     setPurchasePrice((prev) => ({ ...prev, [line.id]: v }))
+                    // typing a unit price goes back to quantity x price: a typed total is dropped
+                    setPurchaseTotal((prev) => ({ ...prev, [line.id]: '' }))
                     // a percentage the buyer typed applies to the new price
                     if (typedPercent !== undefined && typedPercent !== '')
                       setPurchaseDiscounted((prev) => ({
@@ -929,6 +964,8 @@ export default function ItemsBoughtPage() {
                     currencies={[currencyValue]}
                     currencyAriaLabel={t('req.bought.discountedCurrency')}
                     invalid={discountIssue !== null}
+                    // a typed total already is what was paid, after any discount
+                    disabled={totalMode}
                   />
                 </div>
                 <div style={{ width: isPhone ? '104px' : '120px', flexShrink: 0 }}>
@@ -945,6 +982,7 @@ export default function ItemsBoughtPage() {
                     }}
                     ariaLabel={t('req.bought.discountPercent')}
                     invalid={percentIssue !== null}
+                    disabled={totalMode}
                   />
                 </div>
               </div>
@@ -959,6 +997,46 @@ export default function ItemsBoughtPage() {
                 }}
               >
                 {discountNote}
+              </div>
+            </div>
+            {/* The total the vendor charged for the whole quantity, for when it does not divide evenly into a unit price */}
+            <div style={{ marginTop: '12px' }}>
+              <div style={fieldLabel}>{t('req.bought.lineTotalBox')}</div>
+              <MoneyField
+                value={totalMode ? totalText : ''}
+                onChange={(v) => {
+                  setPurchaseTotal((prev) => ({ ...prev, [line.id]: v }))
+                  if (v.trim() !== '') {
+                    // the total already is what was paid: any discount typed before no longer applies
+                    setPurchaseDiscounted((prev) => ({ ...prev, [line.id]: '' }))
+                    setPurchaseDiscountPct((prev) => {
+                      const next = { ...prev }
+                      Reflect.deleteProperty(next, line.id)
+                      return next
+                    })
+                  }
+                }}
+                ariaLabel={t('req.bought.lineTotalBox')}
+                currency={currencyValue}
+                onCurrencyChange={(c) => {
+                  setPurchaseCurrency((prev) => ({ ...prev, [line.id]: c }))
+                }}
+                currencies={[currencyValue]}
+                currencyAriaLabel={t('req.bought.lineTotalCurrency')}
+                invalid={totalIssue !== null}
+              />
+              <div
+                style={{
+                  fontSize: '12px',
+                  color: totalIssue !== null ? theme.danger : theme.textSecondary,
+                  marginTop: '6px',
+                }}
+              >
+                {totalIssue !== null
+                  ? t('req.bought.lineTotalMustBeGreaterThan0')
+                  : totalMode
+                    ? t('req.bought.priceFromTotal')
+                    : t('req.bought.lineTotalHint')}
               </div>
             </div>
             {previewTotal > 0 && (
@@ -1563,6 +1641,11 @@ export default function ItemsBoughtPage() {
                       </span>
                       <span style={{ color: theme.textSecondary }}>
                         {fmtN(p.qty)} @ {fmtN(purchaseUnitPrice(p))} {p.currency_code}
+                        {hasLineTotal(p) && (
+                          <span data-testid="line-total-note" style={{ marginInlineStart: '6px' }}>
+                            = {fmtN(purchaseMoney(p))} {p.currency_code}
+                          </span>
+                        )}
                         {hasDiscount(p) && (
                           <span data-testid="quoted-note" style={{ marginInlineStart: '6px' }}>
                             {t('req.bought.quotedNote', { price: fmtN(p.actual_unit_price) })}

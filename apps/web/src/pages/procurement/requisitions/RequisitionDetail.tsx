@@ -2697,10 +2697,10 @@ export default function RequisitionDetail() {
                               <span style={{ fontSize: '11px', color: theme.textMuted }}>
                                 {t('req.detail.flaggedByDuring', {
                                   name: l.flagged_by_name ?? t('req.detail.someone'),
+                                  // the step the flag was raised in (organizer review and re-approval flags used to read
+                                  // "Pending approval" because only price verification was known here)
                                   stage: getRequisitionStatusLabel(
-                                    l.flagged_from_status === 'price_verification'
-                                      ? 'price_verification'
-                                      : 'pending_approval',
+                                    l.flagged_from_status ?? 'pending_approval',
                                   ),
                                 })}
                               </span>

@@ -254,7 +254,7 @@
     # record any purchase himself; otherwise submitReviewForApproval asks a PO Admin, who approveReview's (creating the
     # purchase orders) or rejectReview's (back to the organizer, with a reason). sendBackToBuying returns the requisition
     # to the buyers, optionally removing purchases so they are recorded again.
-    editReviewPurchase(purchaseId: ID!, qty: Float, actualUnitPrice: Float, discountedUnitPrice: Float, currencyCode: String, reason: String): POLinePurchase!
+    editReviewPurchase(purchaseId: ID!, qty: Float, actualUnitPrice: Float, discountedUnitPrice: Float, lineTotal: Float, currencyCode: String, reason: String): POLinePurchase!
     confirmReview(requisitionId: ID!): Requisition!
     submitReviewForApproval(requisitionId: ID!, notes: String): Requisition!
     approveReview(requisitionId: ID!): Requisition!
@@ -2763,6 +2763,9 @@
     # The unit price AFTER the vendor's discount (migration 336). When set it is the price that counts everywhere; the
     # quoted actual_unit_price then stays as information only. Null means no discount.
     discounted_unit_price: String
+    # What the vendor charged for the whole quantity (migration 343), when the buyer typed a total instead of a unit price.
+    # It IS the money of the purchase; the unit price is then a derived, rounded reference. Null = quantity x price.
+    line_total: String
     receipt_attachment_id: ID
     receipt_file_id: ID
     receipt_filename: String
@@ -2791,8 +2794,11 @@
     lineId: ID!
     vendorId: ID!
     qty: Float!
-    actualUnitPrice: Float!
+    # Exactly one of actualUnitPrice and lineTotal (migration 343): the server refuses neither or both. Nullable so a purchase
+    # can be entered as the total the vendor charged when that does not divide evenly into a unit price.
+    actualUnitPrice: Float
     discountedUnitPrice: Float
+    lineTotal: Float
     currencyCode: String!
     receiptFileId: ID
   }
@@ -3129,8 +3135,10 @@
     qty: Float!
     uom: String
     vendorId: ID!
-    actualUnitPrice: Float!
+    # Exactly one of actualUnitPrice and lineTotal (migration 343)
+    actualUnitPrice: Float
     discountedUnitPrice: Float
+    lineTotal: Float
     currencyCode: String!
     receiptFileId: ID!
     # Why the item is added. Required by the server (migration 341); nullable in the schema so an older browser tab gets the

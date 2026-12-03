@@ -26,6 +26,7 @@ import type { MenuItem } from './ListKit'
 import { useFocusRing } from '../ui/keyboardFocus'
 import { menuFocusRing } from '../ui/menuStyles'
 import { discountProblem, hasDiscount, purchaseUnitPrice } from '../../lib/purchaseDiscount'
+import { derivedUnitPriceText, hasLineTotal, purchaseMoney, round4 } from '../../lib/purchaseTotal'
 import {
   APPROVE_REVIEW,
   CONFIRM_REVIEW,
@@ -63,6 +64,8 @@ export interface ReviewPurchaseRow {
   actual_unit_price: string
   /** The unit price after the vendor's discount (migration 336). When set it is the price that counts; the quoted one is information only. */
   discounted_unit_price?: string | null
+  /** What the vendor charged for the whole quantity (migration 343): the exact money of the purchase; the unit price is derived from it. */
+  line_total?: string | null
   bought_by?: string | null
   bought_by_name?: string | null
   over_tolerance: boolean
@@ -359,6 +362,10 @@ export function useOrganizerReview(
     price: string
     /** The price after the vendor's discount; empty means no discount. */
     discounted: string
+    /** What the vendor charged for the whole quantity (migration 343); empty means the buyer works from the unit price. */
+    total: string
+    /** True once the person typed in the total box (until then it only follows the quantity). */
+    totalTouched: boolean
     currency: string
     /** Why the purchase is changed: required (the approver reads it). */
     reason: string
@@ -506,6 +513,8 @@ export function useOrganizerReview(
       qty: String(num(p.qty)),
       price: String(num(p.actual_unit_price)),
       discounted: hasDiscount(p) ? String(num(p.discounted_unit_price)) : '',
+      total: hasLineTotal(p) ? String(num(p.line_total)) : '',
+      totalTouched: false,
       currency: p.currency_code,
       reason: '',
     })
@@ -513,9 +522,38 @@ export function useOrganizerReview(
   const saveEdit = (p: ReviewPurchaseRow) => {
     if (!editing) return
     const qty = parseFloat(editing.qty)
-    const price = parseFloat(editing.price)
-    if (!(qty > 0) || !(price > 0)) {
+    // A typed total is the money of the purchase and the unit price is worked out from it (playbook #151).
+    const totalMode = editing.total.trim() !== ''
+    const totalNumber = parseFloat(editing.total)
+    const price = totalMode
+      ? parseFloat(derivedUnitPriceText(editing.total, editing.qty))
+      : parseFloat(editing.price)
+    if (!(qty > 0) || (totalMode && !(totalNumber > 0)) || (!totalMode && !(price > 0))) {
       addToast({ message: t('req.review.numbersMustBePositive'), type: 'error' })
+      return
+    }
+    if (totalMode) {
+      // only the total (and the quantity and currency) are sent: the total already is what was paid, after any discount
+      const totalChanged = Math.abs(totalNumber - purchaseMoney(p)) > 0.00005
+      const qtyChangedT = Math.abs(qty - num(p.qty)) > 0.00005
+      const currencyChangedT = editing.currency !== p.currency_code
+      if (!totalChanged && !qtyChangedT && !currencyChangedT) {
+        setEditing(null)
+        return
+      }
+      if (editing.reason.trim() === '') {
+        addToast({ message: t('req.review.changeReasonRequired'), type: 'error' })
+        return
+      }
+      void editPurchase({
+        variables: {
+          purchaseId: p.id,
+          reason: editing.reason.trim(),
+          qty: qtyChangedT ? qty : undefined,
+          lineTotal: totalChanged ? totalNumber : undefined,
+          currencyCode: currencyChangedT ? editing.currency : undefined,
+        },
+      })
       return
     }
     // The price after discount is optional: empty means no discount, otherwise it must be above 0 and not above the quoted price.
@@ -717,7 +755,23 @@ export function ReviewPurchasesCell({
                   placeholder="0"
                   invalid={!(parseFloat(editing.qty) > 0)}
                   onChange={(v) => {
-                    ctl.setEditing({ ...editing, qty: v })
+                    // A total that follows the quantity (the person has not typed one): the unit price stays, so the total scales
+                    // with it, exactly as the server does. A total the person typed stays as typed.
+                    const qtyNow = parseFloat(v)
+                    const initialTotal = hasLineTotal(p) ? num(p.line_total) : 0
+                    const follow =
+                      editing.total !== '' &&
+                      !editing.totalTouched &&
+                      initialTotal > 0 &&
+                      qtyNow > 0 &&
+                      num(p.qty) > 0
+                    ctl.setEditing({
+                      ...editing,
+                      qty: v,
+                      total: follow
+                        ? String(round4((initialTotal * qtyNow) / num(p.qty)))
+                        : editing.total,
+                    })
                   }}
                   ariaLabel={t('req.review.qtyOf', { item: f.lineName })}
                 />
@@ -725,10 +779,16 @@ export function ReviewPurchasesCell({
                   @
                 </span>
                 <LinePriceInput
-                  value={editing.price}
-                  invalid={!(parseFloat(editing.price) > 0)}
+                  // While a total is typed the price is worked out from it (and only a reference)
+                  value={
+                    editing.total.trim() !== ''
+                      ? derivedUnitPriceText(editing.total, editing.qty)
+                      : editing.price
+                  }
+                  invalid={editing.total.trim() === '' && !(parseFloat(editing.price) > 0)}
                   onChange={(v) => {
-                    ctl.setEditing({ ...editing, price: v })
+                    // typing a unit price goes back to quantity x price: the typed total is dropped
+                    ctl.setEditing({ ...editing, price: v, total: '', totalTouched: false })
                   }}
                   ariaLabel={t('req.review.priceOf', { item: f.lineName })}
                 />
@@ -738,9 +798,19 @@ export function ReviewPurchasesCell({
                   placeholder={t('req.review.afterDiscountPlaceholder')}
                   invalid={discountProblem(editing.price, editing.discounted) !== null}
                   onChange={(v) => {
-                    ctl.setEditing({ ...editing, discounted: v })
+                    ctl.setEditing({ ...editing, discounted: v, total: '', totalTouched: false })
                   }}
                   ariaLabel={t('req.review.discountedPriceOf', { item: f.lineName })}
+                />
+                {/* What the vendor charged for the whole quantity: the exact money, when it does not divide into a unit price. */}
+                <LinePriceInput
+                  value={editing.total}
+                  placeholder={t('req.review.totalPlaceholder')}
+                  invalid={editing.total.trim() !== '' && !(parseFloat(editing.total) > 0)}
+                  onChange={(v) => {
+                    ctl.setEditing({ ...editing, total: v, totalTouched: true, discounted: '' })
+                  }}
+                  ariaLabel={t('req.review.totalOf', { item: f.lineName })}
                 />
                 <select
                   aria-label={t('req.review.currencyOf', { item: f.lineName })}
@@ -1149,7 +1219,7 @@ export function ReviewLineDetails({
               >
                 <span style={{ ...small, color: theme.textPrimary }}>
                   {fmt(p.qty)} @ {fmt(purchaseUnitPrice(p))} {p.currency_code} ={' '}
-                  {fmt(num(p.qty) * purchaseUnitPrice(p))} {p.currency_code}
+                  {fmt(purchaseMoney(p))} {p.currency_code}
                   <QuotedNote purchase={p} />
                 </span>
                 {/* No View button here on a desktop: the receipts of every purchase are in the "Receipts & photos" window above the table. */}
@@ -1234,7 +1304,7 @@ export function ReviewLineDetails({
 export function reviewLineTotals(line: ReviewLineRow): { currency: string; amount: number }[] {
   const sums = new Map<string, number>()
   for (const p of line.purchases ?? [])
-    sums.set(p.currency_code, (sums.get(p.currency_code) ?? 0) + num(p.qty) * purchaseUnitPrice(p))
+    sums.set(p.currency_code, (sums.get(p.currency_code) ?? 0) + purchaseMoney(p))
   return [...sums.entries()].map(([currency, amount]) => ({ currency, amount }))
 }
 

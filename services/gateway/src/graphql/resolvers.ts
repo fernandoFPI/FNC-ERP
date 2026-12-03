@@ -63,6 +63,17 @@ import {
   effectiveUnitPrice,
 } from '../lib/purchaseDiscount.js'
 import {
+  derivedUnitPrice,
+  lineAmountSql,
+  lineTotalProblem,
+  moneyDiffers,
+  planPurchasePrice,
+  purchaseMoney,
+  purchaseMoneySql,
+  round4,
+  scaleLineTotal,
+} from '../lib/purchaseTotal.js'
+import {
   canActOnReview,
   canApproveReview,
   describeReviewEdit,
@@ -3231,6 +3242,7 @@ async function removeReviewLineReopenedGW(
       `SELECT plp.id, plp.bought_by,
               jsonb_build_object(
                 'vendor', v.name, 'qty', plp.qty::text, 'price', ${effectivePriceSql('plp')}::text,
+                'total', ${purchaseMoneySql('plp')}::text,
                 'currency', plp.currency_code, 'had_receipt', plp.receipt_attachment_id IS NOT NULL,
                 'bought_by', COALESCE(NULLIF(TRIM(u.first_name || ' ' || u.last_name), ''), u.email)
               ) AS snapshot
@@ -3506,9 +3518,11 @@ async function reapplyHeldPurchaseOrdersGW(
       qty: string
       actual_unit_price: string
       discounted_unit_price: string | null
+      line_total: string | null
       currency_code: string
     }>(
-      `SELECT plp.id, plp.po_line_id, plp.qty, plp.actual_unit_price, plp.discounted_unit_price, plp.currency_code
+      `SELECT plp.id, plp.po_line_id, plp.qty, plp.actual_unit_price, plp.discounted_unit_price, plp.line_total,
+              plp.currency_code
          FROM po_line_purchases plp JOIN po_lines root ON root.id = plp.po_line_id
         WHERE root.requisition_id=$1 AND plp.vendor_id=$2 ORDER BY plp.bought_at, plp.id`,
       [reqId, po.vendor_id],
@@ -3518,11 +3532,12 @@ async function reapplyHeldPurchaseOrdersGW(
       purchase_id: string | null
       qty_ordered: string
       unit_price: string | null
+      total_price: string | null
       currency_code: string
       qty_received: string | null
       description: string | null
     }>(
-      `SELECT id, purchase_id, qty_ordered, unit_price, currency_code, qty_received, description
+      `SELECT id, purchase_id, qty_ordered, unit_price, total_price, currency_code, qty_received, description
          FROM po_lines WHERE po_id=$1 FOR UPDATE`,
       [po.id],
     )
@@ -3536,6 +3551,13 @@ async function reapplyHeldPurchaseOrdersGW(
     for (const pu of purchases.rows) {
       const qty = parseFloat(pu.qty)
       const price = effectiveUnitPrice(pu.actual_unit_price, pu.discounted_unit_price)
+      // what the purchase costs: its typed total, else quantity x price (migration 343)
+      const money = purchaseMoney({
+        qty,
+        list: pu.actual_unit_price,
+        discounted: pu.discounted_unit_price,
+        lineTotal: pu.line_total,
+      })
       const line = lineByPurchase.get(pu.id)
       if (line) {
         const cur = {
@@ -3544,7 +3566,12 @@ async function reapplyHeldPurchaseOrdersGW(
           currency: line.currency_code,
         }
         const next = { qty, price, currency: pu.currency_code }
-        if (!purchaseChangesLine(cur, next)) continue
+        // a changed total with an unchanged unit price (typed over a rounded price) still changes the money of the line
+        const moneyChanged =
+          line.total_price !== null &&
+          Math.abs(parseFloat(line.total_price) - money) > 0.00005 &&
+          pu.line_total !== null
+        if (!purchaseChangesLine(cur, next) && !moneyChanged) continue
         const received = parseFloat(line.qty_received ?? '0')
         if (received - qty > 0.00005)
           throw new Error(
@@ -3552,9 +3579,9 @@ async function reapplyHeldPurchaseOrdersGW(
           )
         await client.query(
           `UPDATE po_lines SET qty_ordered=$2, unit_price=$3, actual_unit_price=$3, currency_code=$4,
-                  total_price=$2::numeric * $3::numeric
+                  total_price=$5::numeric
             WHERE id=$1`,
-          [line.id, qty, price, pu.currency_code],
+          [line.id, qty, price, pu.currency_code, money],
         )
         repriceIds.push(line.id)
         changed++
@@ -3577,10 +3604,10 @@ async function reapplyHeldPurchaseOrdersGW(
         await client.query(
           `UPDATE po_lines
               SET po_id=$2, line_number=$3, qty_ordered=$4, unit_price=$5, actual_unit_price=$5,
-                  initial_unit_price=COALESCE(initial_unit_price,$5), currency_code=$6, total_price=$4::numeric * $5::numeric,
+                  initial_unit_price=COALESCE(initial_unit_price,$5), currency_code=$6, total_price=$8::numeric,
                   purchase_id=$7, review_added_at=NULL, review_added_by=NULL
             WHERE id=$1`,
-          [pu.po_line_id, po.id, next.rows[0]?.n ?? 1, qty, price, pu.currency_code, pu.id],
+          [pu.po_line_id, po.id, next.rows[0]?.n ?? 1, qty, price, pu.currency_code, pu.id, money],
         )
         added++
         needsReceipt = true
@@ -3734,6 +3761,8 @@ interface UndoEntryGW {
     after_qty: number
     before: {
       qty: number | string
+      // the typed total the purchase held (migration 343); absent in entries made before it existed
+      line_total?: number | string | null
       review_original_qty: number | string | null
       review_original_price: number | string | null
       review_original_currency: string | null
@@ -4149,9 +4178,10 @@ async function forkChildPurchaseOrders(
       qty: string
       actual_unit_price: string
       discounted_unit_price: string | null
+      line_total: string | null
     }>(
       `SELECT plp.id, plp.po_line_id, plp.vendor_id, plp.currency_code, plp.qty, plp.actual_unit_price,
-              plp.discounted_unit_price
+              plp.discounted_unit_price, plp.line_total
        FROM po_line_purchases plp JOIN po_lines pl ON pl.id=plp.po_line_id
        WHERE pl.requisition_id=$1 AND pl.po_id IS NULL
        ORDER BY plp.bought_at`,
@@ -4242,7 +4272,14 @@ async function forkChildPurchaseOrders(
           // The price that counts: the one after the vendor's discount when the buyer gave one (migration 336); the quoted
           // price stays on the purchase as information only.
           const price = effectiveUnitPrice(entry.actual_unit_price, entry.discounted_unit_price)
-          const totalPrice = qty * price
+          // The money of the purchase: the total the buyer typed when there is one (the price is then only its derived
+          // reference), otherwise quantity x price (migration 343).
+          const totalPrice = purchaseMoney({
+            qty,
+            list: entry.actual_unit_price,
+            discounted: entry.discounted_unit_price,
+            lineTotal: entry.line_total,
+          })
 
           if (mutateOriginal && i === 0) {
             // actual_unit_price mirrors unit_price here — the buyer's
@@ -13419,6 +13456,7 @@ export const resolvers = {
                      'vendor_name', v.name, 'currency_code', plp.currency_code, 'qty', plp.qty,
                      'actual_unit_price', plp.actual_unit_price,
                      'discounted_unit_price', plp.discounted_unit_price,
+                     'line_total', plp.line_total,
                      'receipt_attachment_id', plp.receipt_attachment_id,
                      -- G1 Phase 3 Milestone A screen 3 — resolved the same
                      -- way getPOLinePurchaseForReturn does for a single
@@ -13577,6 +13615,8 @@ export const resolvers = {
                FROM (
                  SELECT COALESCE(plp.review_original_currency, plp.currency_code) AS cur,
                         CASE WHEN pl.review_added_at IS NOT NULL THEN 0
+                             -- a purchase nobody changed counts at its own money (its typed total when it has one)
+                             WHEN plp.review_original_qty IS NULL AND plp.review_original_price IS NULL THEN ${purchaseMoneySql('plp')}
                              ELSE COALESCE(plp.review_original_qty, plp.qty) * COALESCE(plp.review_original_price, ${effectivePriceSql('plp')}) END AS was,
                         0 AS now,
                         0 AS purchases
@@ -13584,20 +13624,20 @@ export const resolvers = {
                   WHERE pl.requisition_id = $1
                  UNION ALL
                  -- what is bought now, in the purchase's CURRENT currency (the organizer may have changed it)
-                 SELECT plp.currency_code AS cur, 0 AS was, plp.qty * ${effectivePriceSql('plp')} AS now, 1 AS purchases
+                 SELECT plp.currency_code AS cur, 0 AS was, ${purchaseMoneySql('plp')} AS now, 1 AS purchases
                    FROM po_line_purchases plp JOIN po_lines pl ON pl.id = plp.po_line_id
                   WHERE pl.requisition_id = $1
                  UNION ALL
                  -- what stock replaced in this review (migration 333): it was bought when the review began, unless the line was added in it
                  SELECT rp->>'currency' AS cur,
-                        (rp->>'qty')::numeric * (rp->>'price')::numeric AS was,
+                        COALESCE((rp->>'total')::numeric, (rp->>'qty')::numeric * (rp->>'price')::numeric) AS was,
                         0 AS now,
                         0 AS purchases
                    FROM po_lines rpl, jsonb_array_elements(rpl.review_replaced) rp
                   WHERE rpl.requisition_id = $1 AND rpl.review_added_at IS NULL
                  UNION ALL
                  SELECT rp->>'currency' AS cur,
-                        (rp->>'qty')::numeric * (rp->>'price')::numeric AS was,
+                        COALESCE((rp->>'total')::numeric, (rp->>'qty')::numeric * (rp->>'price')::numeric) AS was,
                         0 AS now,
                         0 AS purchases
                    FROM requisition_review_removed_lines rl, jsonb_array_elements(rl.purchases) rp
@@ -17300,12 +17340,17 @@ export const resolvers = {
           for (const item of input.items) {
             const line = lineFor(item.po_line_id)
             await client.query(
+              // line_total is written here (it used to be generated as quantity x assessed price): a return at the original
+              // price of a line bought for a TYPED total takes back exactly that share of the total (playbook #151).
               `INSERT INTO po_return_items
                  (return_id, po_line_id, description, quantity_returned,
-                  original_unit_price, assessed_unit_price, damage_notes)
-               VALUES ($1,$2,$3,$4,$5::numeric,
-                       CASE WHEN $8 THEN $5::numeric ELSE $6::numeric END,
-                       $7)`,
+                  original_unit_price, assessed_unit_price, damage_notes, line_total)
+               SELECT $1::uuid, $2::uuid, $3::text, $4::numeric, $5::numeric,
+                      CASE WHEN $8::boolean THEN $5::numeric ELSE $6::numeric END,
+                      $7::text,
+                      CASE WHEN $8::boolean THEN ${lineAmountSql('$4::numeric', 'pl')}
+                           ELSE ROUND($4::numeric * $6::numeric, 4) END
+                 FROM po_lines pl WHERE pl.id = $2::uuid`,
               [
                 id,
                 item.po_line_id,
@@ -39230,10 +39275,14 @@ const phase5MutationResolvers = {
         lineId: string
         vendorId: string
         qty: number
-        actualUnitPrice: number
+        // The unit price, OR the line total below (exactly one of the two, playbook #151).
+        actualUnitPrice?: number | null
         // The unit price after the vendor's discount (migration 336). When given it is the price that counts; the quoted
         // actualUnitPrice then stays on the purchase as information only.
         discountedUnitPrice?: number | null
+        // What the vendor charged for the whole quantity (migration 343): the exact money of the purchase, when it does not
+        // divide evenly into a unit price. The unit price is then derived from it.
+        lineTotal?: number | null
         currencyCode: string
         receiptFileId?: string
       }
@@ -39242,12 +39291,24 @@ const phase5MutationResolvers = {
   ) => {
     if (!ctx.auth) throw new Error('Unauthorized')
     const auth = ctx.auth as GWAuth
-    const { lineId, vendorId, qty, actualUnitPrice, currencyCode, receiptFileId } = args.input
-    const discountedUnitPrice = args.input.discountedUnitPrice ?? null
+    const { lineId, vendorId, qty, currencyCode, receiptFileId } = args.input
     if (!(qty > 0)) throw new Error('qty must be greater than 0')
-    if (!(actualUnitPrice > 0)) throw new Error('actualUnitPrice must be greater than 0')
-    const discountProblem = discountedPriceProblem(actualUnitPrice, discountedUnitPrice)
-    if (discountProblem) throw new Error(discountProblem)
+    if (args.input.lineTotal == null && !((args.input.actualUnitPrice ?? 0) > 0))
+      throw new Error('actualUnitPrice must be greater than 0')
+    // A unit price (quantity x price is the money) or a line total (the money, with the price derived): one rule for both.
+    const priced = planPurchasePrice(
+      { qty, list: 0, discounted: null, lineTotal: null },
+      {
+        qty,
+        list: args.input.actualUnitPrice ?? null,
+        discountGiven: true,
+        discounted: args.input.discountedUnitPrice ?? null,
+        lineTotal: args.input.lineTotal ?? null,
+      },
+    )
+    const actualUnitPrice = priced.list
+    const discountedUnitPrice = priced.discounted
+    const lineTotal = priced.lineTotal
     // The price that counts (tolerance, totals, the purchase order): the one after the discount when there is one.
     const priceThatCounts = effectiveUnitPrice(actualUnitPrice, discountedUnitPrice)
 
@@ -39365,8 +39426,8 @@ const phase5MutationResolvers = {
       // person to both record and clear their own over-tolerance purchase.
       const inserted = await client.query<{ id: string }>(
         `INSERT INTO po_line_purchases
-           (po_line_id, vendor_id, currency_code, qty, actual_unit_price, discounted_unit_price, bought_by, over_tolerance)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+           (po_line_id, vendor_id, currency_code, qty, actual_unit_price, discounted_unit_price, bought_by, over_tolerance, line_total)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
         [
           lineId,
           vendorId,
@@ -39376,6 +39437,7 @@ const phase5MutationResolvers = {
           discountedUnitPrice,
           auth.userId,
           overTolerance,
+          lineTotal,
         ],
       )
       purchaseId = inserted.rows[0].id
@@ -39823,6 +39885,8 @@ const phase5MutationResolvers = {
       // The unit price after the vendor's discount (migration 336). Passing the argument sets it (null removes the discount);
       // leaving it out keeps what the purchase has.
       discountedUnitPrice?: number | null
+      // What the vendor charged for the whole quantity (migration 343): the exact money, the unit price is derived from it.
+      lineTotal?: number | null
       currencyCode?: string | null
       // why the purchase is changed: required (migration 341), the approver reads it
       reason?: string | null
@@ -39834,8 +39898,16 @@ const phase5MutationResolvers = {
     const reason = reviewChangeReason(args.reason)
     const newCurrency = args.currencyCode?.trim().toUpperCase() || null
     const discountGiven = 'discountedUnitPrice' in args
-    if (args.qty == null && args.actualUnitPrice == null && newCurrency == null && !discountGiven)
-      throw new Error('Give a new quantity, a new price, a price after discount or a new currency')
+    if (
+      args.qty == null &&
+      args.actualUnitPrice == null &&
+      args.lineTotal == null &&
+      newCurrency == null &&
+      !discountGiven
+    )
+      throw new Error(
+        'Give a new quantity, a new price, a line total, a price after discount or a new currency',
+      )
     if (newCurrency != null && !/^[A-Z]{3}$/.test(newCurrency))
       throw new Error('currencyCode must be a three-letter currency code')
     if (args.qty != null && !(args.qty > 0)) throw new Error('qty must be greater than 0')
@@ -39887,6 +39959,7 @@ const phase5MutationResolvers = {
         qty: string
         actual_unit_price: string
         discounted_unit_price: string | null
+        line_total: string | null
         currency_code: string
         review_original_qty: string | null
         review_original_price: string | null
@@ -39900,7 +39973,7 @@ const phase5MutationResolvers = {
         short_marked_at: string | null
         description: string
       }>(
-        `SELECT plp.id, plp.po_line_id, plp.qty, plp.actual_unit_price, plp.discounted_unit_price, plp.currency_code,
+        `SELECT plp.id, plp.po_line_id, plp.qty, plp.actual_unit_price, plp.discounted_unit_price, plp.line_total, plp.currency_code,
                 plp.review_original_qty, plp.review_original_price, plp.review_original_currency,
                 plp.over_tolerance, plp.tolerance_approved_by,
                 pl.qty_ordered, pl.qty_from_stock, pl.approved_unit_price, pl.currency_code AS line_currency,
@@ -39917,17 +39990,39 @@ const phase5MutationResolvers = {
       const currentList = parseFloat(p.actual_unit_price)
       const currentDiscounted =
         p.discounted_unit_price != null ? parseFloat(p.discounted_unit_price) : null
-      const nextList = args.actualUnitPrice ?? currentList
-      const nextDiscounted = discountGiven ? (args.discountedUnitPrice ?? null) : currentDiscounted
-      const discountProblem = discountedPriceProblem(nextList, nextDiscounted)
-      if (discountProblem) throw new Error(discountProblem)
+      const currentTotal = p.line_total != null ? parseFloat(p.line_total) : null
+      // A typed line total makes the total the money and derives the price; a typed price or discount drops the total; a
+      // quantity alone keeps the unit price, so a total scales with it (lib/purchaseTotal.ts, playbook #151).
+      const plan = planPurchasePrice(
+        {
+          qty: parseFloat(p.qty),
+          list: currentList,
+          discounted: currentDiscounted,
+          lineTotal: currentTotal,
+        },
+        {
+          qty: args.qty,
+          list: args.actualUnitPrice,
+          discountGiven,
+          discounted: args.discountedUnitPrice,
+          lineTotal: args.lineTotal,
+        },
+      )
+      const nextList = plan.list
+      const nextDiscounted = plan.discounted
+      const currentMoney = purchaseMoney({
+        qty: p.qty,
+        list: currentList,
+        discounted: currentDiscounted,
+        lineTotal: currentTotal,
+      })
       const current = {
         qty: parseFloat(p.qty),
         price: effectiveUnitPrice(currentList, currentDiscounted),
         currency: p.currency_code,
       }
       const next = {
-        qty: args.qty ?? current.qty,
+        qty: plan.qty,
         price: effectiveUnitPrice(nextList, nextDiscounted),
         currency: newCurrency ?? current.currency,
       }
@@ -39935,6 +40030,7 @@ const phase5MutationResolvers = {
         Math.abs(next.qty - current.qty) < 0.00005 &&
         Math.abs(next.price - current.price) < 0.00005 &&
         Math.abs(nextList - currentList) < 0.00005 &&
+        Math.abs(plan.money - currentMoney) < 0.00005 &&
         (nextDiscounted ?? -1) === (currentDiscounted ?? -1) &&
         next.currency === current.currency
       )
@@ -39980,7 +40076,7 @@ const phase5MutationResolvers = {
       })
       await client.query(
         `UPDATE po_line_purchases
-            SET qty=$2, actual_unit_price=$3, discounted_unit_price=$11, currency_code=$9, over_tolerance=$4, tolerance_approved_by=$5,
+            SET qty=$2, actual_unit_price=$3, discounted_unit_price=$11, line_total=$12, currency_code=$9, over_tolerance=$4, tolerance_approved_by=$5,
                 review_original_qty=$6, review_original_price=$7, review_original_currency=$10,
                 review_edited_by=CASE WHEN $6::numeric IS NULL AND $7::numeric IS NULL THEN NULL ELSE $8::uuid END,
                 review_edited_at=CASE WHEN $6::numeric IS NULL AND $7::numeric IS NULL THEN NULL ELSE NOW() END
@@ -39997,6 +40093,7 @@ const phase5MutationResolvers = {
           next.currency,
           originals.currency,
           nextDiscounted,
+          plan.lineTotal,
         ],
       )
       await recordReviewReasonGW(client, reqId, 'purchase_edit', p.id, reason, auth.userId)
@@ -40039,9 +40136,12 @@ const phase5MutationResolvers = {
         qty: number
         uom?: string | null
         vendorId: string
-        actualUnitPrice: number
+        // The unit price, OR the line total below (exactly one of the two, playbook #151).
+        actualUnitPrice?: number | null
         // The unit price after the vendor's discount (migration 336); when given it is the price that counts.
         discountedUnitPrice?: number | null
+        // What the vendor charged for the whole quantity (migration 343); the unit price is derived from it.
+        lineTotal?: number | null
         currencyCode: string
         receiptFileId: string
         // why the item is added: required (migration 341), the approver reads it
@@ -40055,12 +40155,22 @@ const phase5MutationResolvers = {
     const i = args.input
     const reason = reviewChangeReason(i.reason)
     if (!(i.qty > 0)) throw new Error('qty must be greater than 0')
-    if (!(i.actualUnitPrice > 0)) throw new Error('actualUnitPrice must be greater than 0')
-    const discounted = i.discountedUnitPrice ?? null
-    const discountProblem = discountedPriceProblem(i.actualUnitPrice, discounted)
-    if (discountProblem) throw new Error(discountProblem)
+    if (i.lineTotal == null && !((i.actualUnitPrice ?? 0) > 0))
+      throw new Error('actualUnitPrice must be greater than 0')
+    const priced = planPurchasePrice(
+      { qty: i.qty, list: 0, discounted: null, lineTotal: null },
+      {
+        qty: i.qty,
+        list: i.actualUnitPrice ?? null,
+        discountGiven: true,
+        discounted: i.discountedUnitPrice ?? null,
+        lineTotal: i.lineTotal ?? null,
+      },
+    )
+    const discounted = priced.discounted
+    const actualUnitPrice = priced.list
     // The line's own price (and its approved price) is the price that counts, so it is not flagged against nothing.
-    const priceThatCounts = effectiveUnitPrice(i.actualUnitPrice, discounted)
+    const priceThatCounts = effectiveUnitPrice(actualUnitPrice, discounted)
     const currency = i.currencyCode.trim().toUpperCase()
     if (!/^[A-Z]{3}$/.test(currency)) throw new Error('Choose the currency of the purchase')
     const typed = (i.description ?? '').trim()
@@ -40127,7 +40237,7 @@ const phase5MutationResolvers = {
            (requisition_id, line_number, description, product_id, qty_ordered, unit_price, initial_unit_price,
             approved_unit_price, total_price, uom, requested_currency_code, currency_code, review_added_by, review_added_at)
          VALUES ($1, (SELECT COALESCE(MAX(line_number),0)+1 FROM po_lines WHERE requisition_id=$1),
-                 $2, $3, $4, $5, $5, $5, $4::numeric * $5::numeric, $6, $7, $7, $8, NOW())
+                 $2, $3, $4, $5, $5, $5, COALESCE($9::numeric, $4::numeric * $5::numeric), $6, $7, $7, $8, NOW())
          RETURNING id`,
         [
           i.requisitionId,
@@ -40138,14 +40248,15 @@ const phase5MutationResolvers = {
           uom,
           currency,
           auth.userId,
+          priced.lineTotal,
         ],
       )
       const lineId = requireId(lineRes.rows.at(0)?.id, 'The line could not be added')
       const purchase = await client.query<{ id: string }>(
         `INSERT INTO po_line_purchases
-           (po_line_id, vendor_id, currency_code, qty, actual_unit_price, discounted_unit_price, bought_by, over_tolerance)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,false) RETURNING id`,
-        [lineId, i.vendorId, currency, i.qty, i.actualUnitPrice, discounted, auth.userId],
+           (po_line_id, vendor_id, currency_code, qty, actual_unit_price, discounted_unit_price, bought_by, over_tolerance, line_total)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,false,$8) RETURNING id`,
+        [lineId, i.vendorId, currency, i.qty, actualUnitPrice, discounted, auth.userId, priced.lineTotal],
       )
       const purchaseId = requireId(purchase.rows.at(0)?.id, 'The purchase could not be recorded')
       await attachPurchaseReceiptGW(client, purchaseId, i.receiptFileId, auth.userId)
@@ -40157,9 +40268,8 @@ const phase5MutationResolvers = {
           i.requisitionId,
           auth.userId,
           `Added ${description}: ${i.qty} × ${priceThatCounts} ${currency} from ${vendorName}` +
-            (discounted !== null
-              ? ` (quoted ${i.actualUnitPrice}, after discount ${discounted})`
-              : '') +
+            (priced.lineTotal !== null ? ` (line total ${priced.lineTotal})` : '') +
+            (discounted !== null ? ` (quoted ${actualUnitPrice}, after discount ${discounted})` : '') +
             `. Reason: ${reason}`,
         ],
       )
@@ -40289,6 +40399,7 @@ const phase5MutationResolvers = {
         `SELECT plp.id, plp.bought_by,
                 jsonb_build_object(
                   'vendor', v.name, 'qty', plp.qty::text, 'price', ${effectivePriceSql('plp')}::text,
+                  'total', ${purchaseMoneySql('plp')}::text,
                   'currency', plp.currency_code, 'had_receipt', plp.receipt_attachment_id IS NOT NULL,
                   'bought_by', COALESCE(NULLIF(TRIM(u.first_name || ' ' || u.last_name), ''), u.email)
                 ) AS snapshot
@@ -40755,6 +40866,8 @@ const phase5MutationResolvers = {
                   'vendor', v.name,
                   'qty', COALESCE(plp.review_original_qty, plp.qty)::text,
                   'price', COALESCE(plp.review_original_price, ${effectivePriceSql('plp')})::text,
+                  'total', (CASE WHEN plp.review_original_qty IS NULL AND plp.review_original_price IS NULL
+                                 THEN ${purchaseMoneySql('plp')} END)::text,
                   'currency', COALESCE(plp.review_original_currency, plp.currency_code),
                   'had_receipt', plp.receipt_attachment_id IS NOT NULL,
                   'bought_by', COALESCE(NULLIF(TRIM(u.first_name || ' ' || u.last_name), ''), u.email)
@@ -40929,6 +41042,8 @@ const phase5MutationResolvers = {
             after_qty: step.after,
             before: {
               qty: p.full.qty,
+              // a typed total scales with the quantity, so it is put back with it (migration 343)
+              line_total: p.full.line_total ?? null,
               review_original_qty: p.full.review_original_qty ?? null,
               review_original_price: p.full.review_original_price ?? null,
               review_original_currency: p.full.review_original_currency ?? null,
@@ -40938,7 +41053,8 @@ const phase5MutationResolvers = {
           })
           await client.query(
             `UPDATE po_line_purchases
-                SET qty=$2, review_original_qty=$3, review_original_price=$4, review_original_currency=$5,
+                SET line_total=CASE WHEN line_total IS NULL THEN NULL ELSE ROUND(line_total * $2::numeric / qty, 4) END,
+                    qty=$2, review_original_qty=$3, review_original_price=$4, review_original_currency=$5,
                     review_edited_by=CASE WHEN $3::numeric IS NULL AND $4::numeric IS NULL THEN NULL ELSE $6::uuid END,
                     review_edited_at=CASE WHEN $3::numeric IS NULL AND $4::numeric IS NULL THEN NULL ELSE NOW() END
               WHERE id=$1`,
@@ -41215,7 +41331,8 @@ const phase5MutationResolvers = {
         await client.query(
           `UPDATE po_line_purchases
               SET qty=$2::numeric, review_original_qty=$3::numeric, review_original_price=$4::numeric,
-                  review_original_currency=$5, review_edited_by=$6::uuid, review_edited_at=$7::timestamptz
+                  review_original_currency=$5, review_edited_by=$6::uuid, review_edited_at=$7::timestamptz,
+                  line_total=$8::numeric
             WHERE id=$1`,
           [
             r.id,
@@ -41225,6 +41342,7 @@ const phase5MutationResolvers = {
             r.before.review_original_currency,
             r.before.review_edited_by,
             r.before.review_edited_at,
+            r.before.line_total ?? null,
           ],
         )
 
@@ -43444,7 +43562,7 @@ const phase5MutationResolvers = {
       await client.query(
         `UPDATE po_line_purchases plp
             SET qty = pl.qty_ordered, actual_unit_price = pl.unit_price, discounted_unit_price = NULL,
-                currency_code = pl.currency_code
+                line_total = NULL, currency_code = pl.currency_code
            FROM po_lines pl
           WHERE pl.purchase_id = plp.id AND pl.po_id = $1
             AND (plp.qty <> pl.qty_ordered

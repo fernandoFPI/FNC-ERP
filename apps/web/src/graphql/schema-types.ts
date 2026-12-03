@@ -124,10 +124,11 @@ export type ActivityResourceAssignment = {
 };
 
 export type AddReviewLineInput = {
-  actualUnitPrice: Scalars['Float']['input'];
+  actualUnitPrice?: InputMaybe<Scalars['Float']['input']>;
   currencyCode: Scalars['String']['input'];
   description?: InputMaybe<Scalars['String']['input']>;
   discountedUnitPrice?: InputMaybe<Scalars['Float']['input']>;
+  lineTotal?: InputMaybe<Scalars['Float']['input']>;
   productId?: InputMaybe<Scalars['ID']['input']>;
   qty: Scalars['Float']['input'];
   reason?: InputMaybe<Scalars['String']['input']>;
@@ -4440,6 +4441,7 @@ export type MutationEditReviewPurchaseArgs = {
   actualUnitPrice?: InputMaybe<Scalars['Float']['input']>;
   currencyCode?: InputMaybe<Scalars['String']['input']>;
   discountedUnitPrice?: InputMaybe<Scalars['Float']['input']>;
+  lineTotal?: InputMaybe<Scalars['Float']['input']>;
   purchaseId: Scalars['ID']['input'];
   qty?: InputMaybe<Scalars['Float']['input']>;
   reason?: InputMaybe<Scalars['String']['input']>;
@@ -6563,6 +6565,7 @@ export type PoLinePurchase = {
   finance_flagged_at?: Maybe<Scalars['String']['output']>;
   finance_flagged_by?: Maybe<Scalars['String']['output']>;
   id: Scalars['ID']['output'];
+  line_total?: Maybe<Scalars['String']['output']>;
   over_tolerance: Scalars['Boolean']['output'];
   po_line_id: Scalars['ID']['output'];
   qty: Scalars['String']['output'];
@@ -9483,10 +9486,11 @@ export type RechargeRequestInput = {
 };
 
 export type RecordLinePurchaseInput = {
-  actualUnitPrice: Scalars['Float']['input'];
+  actualUnitPrice?: InputMaybe<Scalars['Float']['input']>;
   currencyCode: Scalars['String']['input'];
   discountedUnitPrice?: InputMaybe<Scalars['Float']['input']>;
   lineId: Scalars['ID']['input'];
+  lineTotal?: InputMaybe<Scalars['Float']['input']>;
   qty: Scalars['Float']['input'];
   receiptFileId?: InputMaybe<Scalars['ID']['input']>;
   vendorId: Scalars['ID']['input'];
