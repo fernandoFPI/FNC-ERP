@@ -5479,3 +5479,48 @@ Don't re-derive, check these first.
     part, damage return, trigger default, committed); web `lib/__tests__/purchaseTotal.test.ts` (8), the "line total" blocks in
     `ItemsBoughtPage.test.tsx` (13), `OrganizerReviewPanel.test.tsx` (13) and `AddReviewItemModal.test.tsx` (6). Related to #6 (money
     recomputed in several places), #56 (a copy that does not follow its source), #124 (the discount it sits beside) and #36.
+
+152. **A reference column that reads the live product while the document it sits on is already approved.** The "Inventory cost"
+    column of a requisition (and of its child purchase orders) was `NULLIF(p.standard_cost, 0)` read straight from the product, so
+    buying and receiving the item, which updates the product's Cost, changed the figure on a requisition that had been approved on
+    the old one. What did NOT move, and so was left alone: the line's own store price (copied at the inventory check) and the Store
+    Out line's cost (copied from it when the draft is made; confirming reads that stored cost). Fix (migration 344, the user's
+    choice: freeze at approval, rebuild what can be rebuilt): `po_lines.approved_inventory_cost`,
+    `approved_inventory_cost_currency` and `inventory_cost_frozen_at`. `approveRequisition` freezes every catalog line in the same
+    transaction as `approved_unit_price`; before approval the column still follows the product (it is a reference while the
+    requisition is worked on). One SQL fragment (`services/gateway/src/lib/inventoryCostFreeze.ts`, `inventoryCostSelectSql`) is
+    used by BOTH line builders (the PO lines query and the requisition lines query: a field added to one builder only reads empty
+    on the other page, #43), and the three statements that make a line from an approved one copy the frozen columns: the fork's
+    extra purchase lines, the split on a returned order, and an item the organizer adds in a review (frozen when added, by a
+    per-line statement: the requisition-wide one would also freeze older unrebuilt lines at today's Cost).
+    Design points worth keeping.
+    (a) *A separate marker, not a NULL cost.* "No cost was recorded at approval" is a real frozen answer, so `inventory_cost_frozen_at`
+    says whether a line was frozen; the cost column alone could not tell "frozen, empty" from "never frozen". A cost of 0 is stored as
+    NULL (a deliberate reset), exactly as the live read does.
+    (b) *The freeze never overwrites.* Both freeze statements carry `inventory_cost_frozen_at IS NULL`, so a second path, a re-run or a
+    later review can never replace what approval wrote first.
+    (c) *The backfill says what it can know.* `scripts/backfill-approved-inventory-cost.ts` (compiled by the gateway build, run on the VPS
+    like the other backfills: dry run by default, `--apply --actor-email` writes in one transaction, one audit row per line, then a
+    re-read of the COMMITTED data) rebuilds the Cost at the requisition's first `approve` row from `product_cost_history`: `history`
+    (the last logged change at or before the approval), `unchanged` (nothing logged for the product before or after, and the approval
+    is later than the history begins, so the live Cost is the Cost at approval). It does NOT guess: `review` (the first logged change
+    came after the approval; the Cost before it is that change's `old_cost`, but its currency is not recorded, and #96 shows currency
+    flips with a magnitude jump) is listed for a person, and `unknown` (approved before the history began, 20 Sept 2026) is left live.
+    `inventory_cost_frozen_at` is set to the approval time, so the line says when its figure was true. A line with no catalog product,
+    a requisition never approved and one that only has a Finance re-approval (`approve_review`) are not candidates.
+    How to spot the class: a screen on an approved document whose "reference" number moves while the document does not; ask what the
+    number is joined to (`LEFT JOIN products p ... p.standard_cost`) and when it should have stopped following it.
+    Traps met. (1) *A test fixture that gives the line its product AFTER approval* (the reopened-review fixture does) freezes nothing,
+    so a "the copy carries the frozen figure" test failed even unmutated, and the mutation that removes the copy then looked KILLED for
+    the wrong reason; the test now writes the frozen state onto the item itself and asserts the copy. Always run the unmutated test
+    before trusting a kill. (2) A phantom column in my own test query (`po_lines.created_at` does not exist: #1) broke five tests at
+    once. (3) A mutation run edits the files it tests: the commit was held until it finished and every mutated file was compared with
+    its backup (identical).
+    Not done: the web needs no change (the GraphQL fields are the same); the older whole-flow PO approval path was not changed (no live
+    PO uses it); the "cost unchanged for N days" warning still reads the live Cost on purpose (#111); the lines in the `review` and
+    `unknown` groups keep following the live Cost until a person decides. Needs migration 344 on dev AND test (#11) and the gateway
+    restarted. Tests: `services/gateway/tests/inventory-cost-frozen-at-approval.test.ts` (9, real Postgres through the real approval, fork
+    and schema), `backfill-approved-inventory-cost.test.ts` (13: every rule, a dry run writing nothing, company scope, audit, a second
+    run), a case in `requisition-reopened-use-stock.test.ts` (the split) and the older `po-lines-inventory-cost.test.ts` unchanged and
+    green; 19 mutations, all killed (one, the split copy, only after its test was fixed). Related to #43 (two builders, one field), #56
+    (a copy that does not follow its source), #96 (currency flips) and #111 (the live Cost's age).
