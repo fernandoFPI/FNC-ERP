@@ -5421,3 +5421,61 @@ Don't re-derive, check these first.
     refuses, what it sends, what happens on success and on a refusal, Arabic) and the "undo a jobsite delivery" block in
     `pages/procurement/__tests__/poGoodsReceivedPage.test.tsx` (the page wiring: permission, purpose, destination, status, a line
     on a confirmed receipt, the edit lock, the call and the reload). Related to #45, #65, #105, #112, #148.
+
+151. **A vendor's lump sum does not fit a four-decimal unit price, and money recomputed as quantity x price drifts from the
+    total that was actually paid.** A Finance-flagged purchase in the organizer review (30 pieces, 67,000 IQD in all) could only
+    be typed as a unit price: 67,000 / 30 = 2,233.3333..., and 30 x 2,233.3333 = 66,999.999, so the exact figure could never be
+    entered. Evidence: `po_line_purchases.actual_unit_price` and `discounted_unit_price` are `NUMERIC(20,4)`, and every total was
+    computed as quantity x price (`qty_ordered * unit_price` in the resolvers, the jobsite cost, the committed figure, the return
+    item's generated `line_total`). Fix (option B, the user's choice after a recommendation): migration 343,
+    `po_line_purchases.line_total` (nullable; NULL = the buyer typed a unit price, so every older purchase is unchanged). A typed
+    total IS the exact money of the purchase and the unit price becomes a derived, rounded reference; a total and a unit price, or a
+    total and a price after discount, are refused together (the total already is what was paid), and the server owns the rule in one
+    place (`services/gateway/src/lib/purchaseTotal.ts`: `planPurchasePrice`, `purchaseMoney`, `purchaseMoneySql`), mirrored for the
+    page in `apps/web/src/lib/purchaseTotal.ts` (the page keeps no second copy of the arithmetic). Inputs: Items Bought's entry card,
+    the review's Change form and Add an item each have a "total for the whole quantity" box (`lineTotal` on `recordLinePurchase`,
+    `editReviewPurchase`, `addReviewLine`; `actualUnitPrice` became nullable on the two inputs so an older tab still works).
+    What reads the exact total now (found by grepping `unit_price`, `actual_unit_price` and `po_line_purchases`, not by the screen
+    reported): the fork (the child PO line's `total_price`, so the PO total, the AP invoice, the advance settlement and the completion
+    journal, which already read `total_price`, are exact); the reapply of a returned order; the review's "was / now" totals and the
+    snapshots of removed lines and replaced purchases; the jobsite delivery cost and its re-price; what a vendor return takes off;
+    and what Cost Control counts as committed.
+    Design points worth keeping.
+    (a) *No second copy on the PO line.* The PO line already holds `total_price` apart from `unit_price`, so no new column is needed
+    there. The readers that used `qty x unit_price` need to know the line was bought for a typed total: `typedTotalSql` says so when
+    `total_price` is NOT the rounded product yet is within what a rounded four-decimal price can explain (`qty x 0.00005`), and has no
+    stock part. Any other line (a plain price, or a total that drifted for another reason, such as an old edit) keeps the old
+    per-unit arithmetic, so no existing number changes. `lineAmountSql(qty)` then takes that quantity's SHARE of the total, so a full
+    delivery or return is exactly the total and a part is its proportion.
+    (b) *A generated column had to become a plain one.* `po_return_items.line_total` was `GENERATED ALWAYS AS (quantity_returned x
+    assessed_unit_price)`, which could never hold a share of a typed total. Migration 343 drops the expression (existing values stay),
+    a BEFORE INSERT trigger gives any row inserted without a value the old product (so scripts and older code cannot leave a NULL),
+    and `createPOReturn` writes the share. A damage return stays quantity x the assessed price (someone assessed that price).
+    (c) *What a change means in the review.* A total typed makes the total the money; a typed price or discount puts the purchase
+    back to quantity x price; a quantity alone keeps the UNIT PRICE, so a typed total scales with it (the Change form shows the
+    scaled total, so what is shown is what the server keeps). Correcting a total by a rounding amount only (the unit price is the
+    same) is deliberately NOT a change that needs a PO Admin: the approval counts compare price and quantity, and a thousandth is not
+    worth an approval; the money is still applied (`moneyChanged` in the reapply, the strict `0.00005` compare in "nothing to
+    change").
+    (d) *Stock stays per unit, on purpose.* Inventory keeps one unit cost to four decimals (Store In's `qty x unit_price` is the value
+    of what was received), so the shelf can differ from the purchase by less than half a ten-thousandth per unit (0.001 on the 30
+    pieces). The domain rule says so; do not "fix" it by storing a total on stock.
+    Traps met. (1) *A passing first run proves nothing.* All 14 cost tests and 25 flow tests passed on the first run; the mutation
+    check (22 gateway, 23 web) is what showed the tests mean something. 2 web mutations survived and each named a missing test: a
+    discount typed before the total that came back when the total was cleared, and the recorded-purchase line not showing the total.
+    (2) A requisition's reapply test expected a PO Admin for a 0.001 correction; the rule above says it is a plain confirm. (3) A
+    shell command whose heredoc held test code failed to parse and ran nothing (#69 again, three times this session): write test files
+    with the file tool. (4) `eslint --fix` on a legacy file is not allowed (#37): findings on my own lines were listed with
+    `git diff -U0` ranges and fixed with ESLint's own fix ranges only (14 on first run, 0 after).
+    Taking part of a typed-total purchase from stock (`Use stock instead`) scales `line_total` with the quantity and Undo puts it back;
+    that was first written untested and now has a test in `requisition-review-add-remove.test.ts` (both mutations killed). Not covered
+    by an automated test, said plainly: the backfill scripts
+    (`backfill-direct-delivery-cost.ts` still re-prices with quantity x unit price) were NOT changed; a typed total is not offered on
+    the "Apply to all items" card (it makes no sense across different items); nothing was looked at in a browser, in Arabic on a real
+    page or on a phone. Needs migration 343 on dev AND test (#11), the gateway restarted, and `packages/db` is not involved.
+    Tests: `services/gateway/tests/purchase-line-total.test.ts` (27, real Postgres through the real mutations and the real schema:
+    the rule alone, record, the fork, the reopened review's edit, scale, price, typing over a rounded price, added item, review
+    totals) and `purchase-line-total-cost.test.ts` (14: the SQL rule, jobsite delivery whole and in parts, re-price, returns whole and
+    part, damage return, trigger default, committed); web `lib/__tests__/purchaseTotal.test.ts` (8), the "line total" blocks in
+    `ItemsBoughtPage.test.tsx` (13), `OrganizerReviewPanel.test.tsx` (13) and `AddReviewItemModal.test.tsx` (6). Related to #6 (money
+    recomputed in several places), #56 (a copy that does not follow its source), #124 (the discount it sits beside) and #36.
