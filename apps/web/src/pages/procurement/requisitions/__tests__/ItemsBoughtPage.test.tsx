@@ -1575,6 +1575,84 @@ describe('ItemsBoughtPage: the record-a-purchase card', () => {
       expect(screen.getByText('Vendor name')).toBeInTheDocument()
     })
 
+    describe('a vendor name that already exists (a second record would split the purchase orders)', () => {
+      const createVendorCalls = vi.fn<[unknown], Promise<unknown>>()
+      beforeEach(() => {
+        createVendorCalls.mockReset()
+        createVendorCalls.mockResolvedValue({ data: { createVendor: { id: 'v-new' } } })
+        mockUseMutation.mockImplementation((doc: unknown) => {
+          const opName = (
+            doc as { definitions?: { kind?: string; name?: { value?: string } }[] }
+          ).definitions?.find((d) => d.kind === 'OperationDefinition')?.name?.value
+          if (opName === 'CreateVendor') return [createVendorCalls, { loading: false }]
+          return [
+            vi.fn().mockResolvedValue({ data: { ensureCashPurchaseVendor: { id: 'vendor-cash' } } }),
+            { loading: false },
+          ]
+        })
+      })
+      const withVendors = (list: { id: string; name: string; is_cash_purchase: boolean; is_active?: boolean }[]) =>
+        mockWithVendors([baseLine({ id: 'line-1' })], list)
+      const typeName = async (name: string) => {
+        await open()
+        fireEvent.click(within(card('line-1')).getByRole('button', { name: '+ New vendor' }))
+        fireEvent.change(screen.getByPlaceholderText('e.g. Al-Rasheed Hardware'), { target: { value: name } })
+      }
+      const createButton = () => screen.getByRole('button', { name: 'Create' })
+
+      it('says so, holds Create back and offers the vendor that is there; capitals and extra spaces do not matter', async () => {
+        withVendors([vendor('v1', 'Alpha Co')])
+        await typeName('  alpha   CO ')
+        expect(screen.getByTestId('vendor-exists-notice')).toHaveTextContent(
+          'A vendor named “Alpha Co” already exists.',
+        )
+        expect(screen.getByRole('button', { name: 'Use Alpha Co' })).toBeInTheDocument()
+        expect(createButton()).toBeDisabled()
+        fireEvent.click(createButton())
+        expect(createVendorCalls).not.toHaveBeenCalled()
+      })
+
+      it('"Use" picks that vendor on the line, closes the box and creates nothing', async () => {
+        withVendors([vendor('v1', 'Alpha Co'), vendor('v2', 'Beta Co')])
+        await typeName('alpha co')
+        fireEvent.click(screen.getByRole('button', { name: 'Use Alpha Co' }))
+        expect(screen.queryByText('Vendor name')).toBeNull()
+        expect(createVendorCalls).not.toHaveBeenCalled()
+        expect(within(card('line-1')).getByText('Alpha Co')).toBeInTheDocument()
+      })
+
+      it('a name nobody uses still creates a vendor', async () => {
+        withVendors([vendor('v1', 'Alpha Co')])
+        await typeName('Gamma Co')
+        expect(screen.queryByTestId('vendor-exists-notice')).toBeNull()
+        expect(createButton()).toBeEnabled()
+        fireEvent.click(createButton())
+        await waitFor(() => expect(createVendorCalls).toHaveBeenCalledTimes(1))
+        expect(
+          (createVendorCalls.mock.calls[0]![0] as { variables: { input: { name: string } } }).variables.input
+            .name,
+        ).toBe('Gamma Co')
+      })
+
+      it('a deactivated vendor of that name does not count', async () => {
+        withVendors([{ ...vendor('v1', 'Alpha Co'), is_active: false }])
+        await typeName('Alpha Co')
+        expect(screen.queryByTestId('vendor-exists-notice')).toBeNull()
+        expect(createButton()).toBeEnabled()
+      })
+
+      it('the notice goes away when the name is changed again', async () => {
+        withVendors([vendor('v1', 'Alpha Co')])
+        await typeName('Alpha Co')
+        expect(screen.getByTestId('vendor-exists-notice')).toBeInTheDocument()
+        fireEvent.change(screen.getByPlaceholderText('e.g. Al-Rasheed Hardware'), {
+          target: { value: 'Alpha Co 2' },
+        })
+        expect(screen.queryByTestId('vendor-exists-notice')).toBeNull()
+        expect(createButton()).toBeEnabled()
+      })
+    })
+
     it('when one vendor is used for all items the lines lose their quick picks (the apply-to-all card has them)', async () => {
       mockReq([
         baseLine({ id: 'line-1', description: 'Cement bags' }),
