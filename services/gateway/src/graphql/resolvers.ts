@@ -49,6 +49,8 @@ import {
   resolveInvoiceHeader,
 } from '../lib/invoiceHeader.js'
 import { normalizeInvoiceUnit } from '../lib/invoiceUnit.js'
+import { assertInvoiceLineDescription } from '../lib/invoiceLineDescription.js'
+import { assertVendorNameFree } from '../lib/vendorName.js'
 import {
   DIRECT_SUPPLY_DESTINATION,
   childPurchaseOrderPurpose,
@@ -16080,6 +16082,8 @@ export const resolvers = {
       const i = args.input
       if (i.country_code && (i.country_code as string).length > 2)
         throw new Error('country_code must be a 2-character ISO code (e.g. IQ, US)')
+      // One record per supplier: a second vendor with the same name splits its purchases into several purchase orders.
+      await assertVendorNameFree(ctx.auth.companyId, i.name)
       const r = await query(
         `INSERT INTO vendors (company_id,name,legal_name,tax_id,currency_code,payment_terms_days,country_code,city,address,contact_name,contact_email,contact_phone,withholding_tax_rate,bank_name,is_active)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`,
@@ -16140,6 +16144,8 @@ export const resolvers = {
       const i = args.input
       if (i.country_code && (i.country_code as string).length > 2)
         throw new Error('country_code must be a 2-character ISO code (e.g. IQ, US)')
+      // Only a CHANGED name is judged, so a vendor that already shares its name with another can still be edited.
+      await assertVendorNameFree(ctx.auth.companyId, i.name, args.id)
       const r = await query(
         `UPDATE vendors SET name=COALESCE($3,name), legal_name=COALESCE($4,legal_name), tax_id=COALESCE($5,tax_id),
            currency_code=COALESCE($6,currency_code), payment_terms_days=COALESCE($7,payment_terms_days),
@@ -30277,6 +30283,7 @@ export const resolvers = {
           const lines = (i.lines as Record<string, unknown>[]) ?? []
           // Checked before a document number is taken, so a bad unit does not burn one.
           const lineUnits = lines.map((l) => normalizeInvoiceUnit(l.uom))
+          lines.forEach((l, idx) => assertInvoiceLineDescription(l.description, idx + 1))
           const num = await nextDocumentNumber(requireAuth(ctx).companyId, 'project_invoice', 'INV')
           const subtotalBeforeTax = lines.reduce(
             (s, l) => s + Number(l.qty ?? 1) * Number(l.unitCost ?? 0),
@@ -30430,6 +30437,9 @@ export const resolvers = {
       const lineUnits = (args.lines ?? []).map((l) =>
         l.uom === undefined ? undefined : normalizeInvoiceUnit(l.uom),
       )
+      for (const [idx, l] of (args.lines ?? []).entries()) {
+        assertInvoiceLineDescription(l.description, idx + 1)
+      }
       if (args.currencyCode && inv.status !== 'draft') {
         throw new Error('Currency can only be changed while the invoice is in draft status')
       }

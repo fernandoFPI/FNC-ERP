@@ -2450,7 +2450,8 @@ describe('RequisitionDetail: activity timeline and the phone header menu', () =>
       expect(items).toHaveLength(2)
       expect(within(items[0]).getByText('Submitted for inventory check')).toBeInTheDocument()
       expect(within(items[0]).getByText(/Sara Hassan \(store_keeper\)/)).toBeInTheDocument()
-      expect(within(items[0]).getByText('2026-01-16 09:30')).toBeInTheDocument()
+      // stored 09:30 UTC, shown in Baghdad time (UTC+3), 12 hours
+      expect(within(items[0]).getByText('2026-01-16 12:30 PM')).toBeInTheDocument()
       expect(within(items[1]).getByText('Confirmed the inventory check')).toBeInTheDocument()
     })
 

@@ -27,6 +27,7 @@ import {
 import { ATTACH_FILE } from '../../../graphql/hr'
 import { useAuthStore } from '../../../store/authStore'
 import { lineHandlerName } from '../../../lib/lineHandler'
+import { findExistingVendor } from '../../../lib/vendorName'
 import {
   discountedPriceFromPercent,
   discountPercent,
@@ -687,8 +688,26 @@ export default function ItemsBoughtPage() {
     }
   }
 
+  // A vendor of this name already exists: making a second record would split this supplier's purchases into several
+  // purchase orders (playbook #154), so the dialog offers the one that is there instead.
+  const existingVendorForName = findExistingVendor(vendors, quickCreateName)
+
+  function closeQuickCreate() {
+    setQuickCreateOpen(false)
+    setQuickCreateName('')
+    setQuickCreateLineId(null)
+  }
+
+  function handleUseExistingVendor() {
+    if (!existingVendorForName || !quickCreateLineId) return
+    if (quickCreateLineId === ALL_LINES_SENTINEL) applyVendorToAllLines(existingVendorForName.id)
+    else setSelectedVendor((prev) => ({ ...prev, [quickCreateLineId]: existingVendorForName.id }))
+    closeQuickCreate()
+  }
+
   async function handleQuickCreateVendor() {
     if (!quickCreateName.trim() || !quickCreateLineId) return
+    if (existingVendorForName) return
     setCreatingVendor(true)
     try {
       const result = await createVendor({
@@ -1937,7 +1956,7 @@ export default function ItemsBoughtPage() {
               variant="primary"
               size="sm"
               loading={creatingVendor}
-              disabled={!quickCreateName.trim()}
+              disabled={!quickCreateName.trim() || !!existingVendorForName}
               onClick={() => void handleQuickCreateVendor()}
             >
               {t('req.bought.create')}
@@ -1953,6 +1972,27 @@ export default function ItemsBoughtPage() {
           }}
           placeholder={t('req.bought.eGAlRasheedHardware')}
         />
+        {existingVendorForName && (
+          <div
+            role="status"
+            data-testid="vendor-exists-notice"
+            style={{
+              marginTop: '10px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '10px',
+              flexWrap: 'wrap',
+              fontSize: '13px',
+              color: theme.warning,
+            }}
+          >
+            <span>{t('req.bought.vendorAlreadyExists', { name: existingVendorForName.name })}</span>
+            <ActionButton variant="outline" size="sm" onClick={handleUseExistingVendor}>
+              {t('req.bought.vendorUseExisting', { name: existingVendorForName.name })}
+            </ActionButton>
+          </div>
+        )}
       </Modal>
 
       <Modal

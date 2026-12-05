@@ -46,8 +46,64 @@ describe('ActivityTimeline', () => {
     show([entry()])
     const item = screen.getByRole('listitem')
     expect(within(item).getByText(/Sara Hassan \(store_keeper\)/)).toBeInTheDocument()
-    expect(within(item).getByText('2026-01-16 09:30')).toBeInTheDocument()
+    // stored 09:30 UTC, shown in Baghdad time (UTC+3), 12 hours
+    expect(within(item).getByText('2026-01-16 12:30 PM')).toBeInTheDocument()
     expect(item.querySelector('time')).toHaveAttribute('datetime', '2026-01-16T09:30:00.000Z')
+  })
+
+  describe('times are Baghdad time, 12 hours, whatever the text looks like', () => {
+    // the real entries of NF-REQ-2026-0232, as Postgres sends them (UTC, a space, microseconds, "+00")
+    const real = [
+      ['2026-12-03 13:37:23.011172+00', '2026-12-03 4:37 PM'],
+      ['2026-12-03 13:49:13.691179+00', '2026-12-03 4:49 PM'],
+      ['2026-12-03 19:53:24.321713+00', '2026-12-03 10:53 PM'],
+      // 23:00 UTC is already the next day in Baghdad: the log used to show 2026-12-04 23:00
+      ['2026-12-04 23:00:08.246789+00', '2026-12-05 2:00 AM'],
+    ] as const
+
+    it.each(real)('%s reads %s', (stored, shown) => {
+      show([entry({ created_at: stored })])
+      expect(within(screen.getByRole('listitem')).getByText(shown)).toBeInTheDocument()
+    })
+
+    it('puts the real moment in the machine-readable attribute, not the text as it came', () => {
+      show([entry({ created_at: '2026-12-04 23:00:08.246789+00' })])
+      expect(screen.getByRole('listitem').querySelector('time')).toHaveAttribute(
+        'datetime',
+        '2026-12-04T23:00:08.246Z',
+      )
+    })
+
+    it('shows midnight and noon the 12-hour way', () => {
+      show([
+        entry({ id: 'e-1', created_at: '2026-12-04T21:00:00Z' }),
+        entry({ id: 'e-2', created_at: '2026-12-05T09:00:00Z' }),
+      ])
+      const [midnight, noon] = screen.getAllByRole('listitem')
+      expect(within(midnight).getByText('2026-12-05 12:00 AM')).toBeInTheDocument()
+      expect(within(noon).getByText('2026-12-05 12:00 PM')).toBeInTheDocument()
+    })
+
+    it('uses the Arabic AM / PM markers in Arabic, with Latin digits like every other date', async () => {
+      await i18n.changeLanguage('ar')
+      show([
+        entry({ id: 'e-1', created_at: '2026-12-03 13:37:23+00' }),
+        entry({ id: 'e-2', created_at: '2026-12-03 19:53:24+00' }),
+      ])
+      const [am, pm] = screen.getAllByRole('listitem')
+      expect(within(am).getByText('2026-12-03 4:37 م')).toBeInTheDocument()
+      expect(within(pm).getByText('2026-12-03 10:53 م')).toBeInTheDocument()
+      await act(async () => {
+        await i18n.changeLanguage('en')
+      })
+    })
+
+    it('shows text that is not a date as it is, so no entry loses its time', () => {
+      show([entry({ created_at: 'sometime last week' })])
+      expect(
+        within(screen.getByRole('listitem')).getByText('sometime last week'),
+      ).toBeInTheDocument()
+    })
   })
 
   it('shows the system when no person is behind the entry, and no position when there is none', () => {
