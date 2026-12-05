@@ -307,6 +307,9 @@ describe('after the employee approved', () => {
   it('approving sends the ordinary approve call', async () => {
     await openClaim(claim({ department_review: APPROVED }))
     fireEvent.click(getButton('Approve'))
+    // the note dialog comes first (migration 348); with no note typed the call is exactly the old one
+    expect(apiPost).not.toHaveBeenCalled()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Approve' }))
     await waitFor(() => {
       expect(apiPost).toHaveBeenCalledWith('/finance/expense-claims/claim-1/approve', {})
     })
@@ -426,12 +429,15 @@ describe('everyone else, and every other status', () => {
     })
     await openClaim(claim({ department_review: APPROVED }))
     fireEvent.click(getButton('Approve'))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Approve' }))
     await waitFor(() => {
       expect(h.addToast).toHaveBeenCalledWith({
         type: 'error',
         message: 'This is assigned to Sara Ali for a department review.',
       })
     })
+    // a refused approval keeps the dialog (and the note typed in it) open
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
 
   it('reads in Arabic with no raw key on the page', async () => {

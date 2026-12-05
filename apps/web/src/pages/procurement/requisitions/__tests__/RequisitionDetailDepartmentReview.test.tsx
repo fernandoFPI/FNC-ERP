@@ -371,6 +371,9 @@ describe('after the employee approved', () => {
   it('approving sends the ordinary approve call', async () => {
     await open('pending_approval', done)
     fireEvent.click(getButton('Approve'))
+    // the note dialog comes first (migration 348); with no note typed the call is exactly the old one
+    expect(mutation('ApproveRequisition')).not.toHaveBeenCalled()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Approve' }))
     expect(mutation('ApproveRequisition')).toHaveBeenCalledWith({ variables: { id: 'req-1' } })
   })
 })

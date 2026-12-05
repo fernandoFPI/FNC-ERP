@@ -221,6 +221,9 @@ describe('the organizer at the check before the approval', () => {
   it('Confirm sends the requisition id to confirmOrganizerCheck, and nothing else', async () => {
     await open()
     fireEvent.click(getButton(CONFIRM))
+    // the note dialog comes first (migration 348); with no note typed the call carries only the requisition id
+    expect(mutation('ConfirmOrganizerCheck')).not.toHaveBeenCalled()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: CONFIRM }))
     expect(mutation('ConfirmOrganizerCheck')).toHaveBeenCalledTimes(1)
     expect(mutation('ConfirmOrganizerCheck')).toHaveBeenCalledWith({
       variables: { requisitionId: 'req-1' },

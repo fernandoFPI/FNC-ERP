@@ -19,6 +19,12 @@ import { MyAdvanceModal } from '../../../components/finance/MyAdvanceModal'
 import { PrintPreviewModal } from '../../../components/finance/PrintPreviewModal'
 import { buildAdvanceHTML } from '../../../lib/advanceHtml'
 import { useCompany } from '../../../hooks/useCompany'
+import { ApprovalNoteField } from '../../../components/approval/ApprovalNoteField'
+import {
+  ApprovalNotesCard,
+  type ApprovalNote,
+} from '../../../components/approval/ApprovalNotesCard'
+import { noteToSend } from '../../../lib/approvalNote'
 
 interface Settlement {
   id: string
@@ -85,6 +91,8 @@ interface Advance {
   project_name?: string | null
   // The filer (or an admin) may correct and resend a rejected request; the server decides.
   can_revise?: boolean
+  // Notes approvers left when they approved (migration 348), oldest first. Absent on an older server.
+  approval_notes?: ApprovalNote[]
   settlements: Settlement[]
   returns: Return[]
 }
@@ -217,6 +225,8 @@ export default function EmployeeAdvanceDetail() {
   const [acting, setActing] = useState(false)
   const [showReject, setShowReject] = useState(false)
   const [showApprove, setShowApprove] = useState(false)
+  // The optional note typed in the approve dialog (migration 348); emptied every time the dialog opens.
+  const [approveNote, setApproveNote] = useState('')
   const [rejectReason, setRejectReason] = useState('')
   const [showSettlementForm, setShowSettlementForm] = useState(false)
   const [lines, setLines] = useState<LineForm[]>([emptyLine()])
@@ -289,12 +299,14 @@ export default function EmployeeAdvanceDetail() {
     void load()
   }, [load])
 
-  async function act(action: string, body?: Record<string, unknown>) {
-    if (!id) return
+  // True when the server accepted it, so the approve dialog can stay open (with the note) when it refuses.
+  async function act(action: string, body?: Record<string, unknown>): Promise<boolean> {
+    if (!id) return false
     setActing(true)
     try {
       await api.post(`/finance/advances/${id}/${action}`, body ?? {})
       void load()
+      return true
     } catch (err: unknown) {
       // Show the server's reason: a refused approval or void used to leave a button that seemed to do nothing.
       const apiError = err as { response?: { data?: { error?: { message?: string } } } }
@@ -302,6 +314,7 @@ export default function EmployeeAdvanceDetail() {
         type: 'error',
         message: apiError.response?.data?.error?.message ?? t('fin.advRequest.actionFailed'),
       })
+      return false
     } finally {
       setActing(false)
     }
@@ -734,6 +747,7 @@ export default function EmployeeAdvanceDetail() {
                     variant="primary"
                     size="sm"
                     onClick={() => {
+                      setApproveNote('')
                       setShowApprove(true)
                     }}
                     disabled={acting}
@@ -980,6 +994,11 @@ export default function EmployeeAdvanceDetail() {
               </div>
             )}
           </Card>
+          {(advance.approval_notes?.length ?? 0) > 0 && (
+            <div style={{ marginTop: '16px' }}>
+              <ApprovalNotesCard notes={advance.approval_notes} />
+            </div>
+          )}
         </div>
 
         {/* Settlements table */}
@@ -1584,6 +1603,12 @@ export default function EmployeeAdvanceDetail() {
                 <strong>{t('fin.advDetail.purpose')}</strong> {advance.purpose}
               </p>
             )}
+            <ApprovalNoteField
+              value={approveNote}
+              onChange={setApproveNote}
+              disabled={acting}
+              autoFocus
+            />
             <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', marginTop: '16px' }}>
               <Button
                 variant="ghost"
@@ -1598,8 +1623,8 @@ export default function EmployeeAdvanceDetail() {
                 variant="primary"
                 size="sm"
                 onClick={() => void (async () => {
-                  await act('approve')
-                  setShowApprove(false)
+                    // the dialog closes only when the approval went through, so a refused one keeps what was typed
+                    if (await act('approve', noteToSend(approveNote))) setShowApprove(false)
                 })()}
                 disabled={acting}
               >

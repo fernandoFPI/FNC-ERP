@@ -62,6 +62,12 @@ import { StageActionBar } from '../../../components/procurement/StageActionBar'
 import { AssignToDepartmentModal } from '../../../components/procurement/AssignToDepartmentModal'
 import { DepartmentReviewNotice } from '../../../components/procurement/DepartmentReviewNotice'
 import {
+  ApprovalNotesCard,
+  type ApprovalNote,
+} from '../../../components/approval/ApprovalNotesCard'
+import { ApproveWithNoteDialog } from '../../../components/approval/ApproveWithNoteDialog'
+import { noteToSend } from '../../../lib/approvalNote'
+import {
   OrganizerReviewPanel,
   ReviewActionsCell,
   ReviewLineDetails,
@@ -342,6 +348,8 @@ interface Requisition {
     decided_at?: string | null
     note?: string | null
   } | null
+  /** Notes approvers left when they approved (migration 348), oldest first. */
+  approval_notes?: ApprovalNote[] | null
   /** When each side last submitted its part of Market pricing; cleared whenever the stage is entered. */
   owner_pricing_submitted_at?: string | null
   procurement_pricing_submitted_at?: string | null
@@ -574,15 +582,25 @@ export default function RequisitionDetail() {
     RejectRequisitionVerificationToInventoryCheckMutation,
     RejectRequisitionVerificationToInventoryCheckMutationVariables
   >(REJECT_REQUISITION_VERIFICATION_TO_INVENTORY_CHECK, rejectOpts)
+  // Approve and Confirm each open a dialog with an optional note first (migration 348, playbook #157); the dialog closes only when
+  // the call went through, so a refused one keeps what was typed.
+  const [noteFor, setNoteFor] = useState<'approve' | 'check' | null>(null)
+  const noteOpts = {
+    onCompleted: () => {
+      setNoteFor(null)
+      void refetch()
+    },
+    onError: onErr,
+  }
   const [approve, { loading: lApprove }] = useMutation<
     ApproveRequisitionMutation,
     ApproveRequisitionMutationVariables
-  >(APPROVE_REQUISITION, mutOpts)
+  >(APPROVE_REQUISITION, noteOpts)
   // The organizer review BEFORE the approval (playbook #144): confirm it (it goes to Pending approval) or send it back.
   const [confirmOrganizerCheck, { loading: lConfirmCheck }] = useMutation<
     ConfirmOrganizerCheckMutation,
     ConfirmOrganizerCheckMutationVariables
-  >(CONFIRM_ORGANIZER_CHECK, mutOpts)
+  >(CONFIRM_ORGANIZER_CHECK, noteOpts)
   const [sendBackOrganizerCheck, { loading: lSendBackCheck }] = useMutation<
     SendBackOrganizerCheckMutation,
     SendBackOrganizerCheckMutationVariables
@@ -2459,6 +2477,9 @@ export default function RequisitionDetail() {
         </Card>
       )}
 
+      {/* What approvers wrote when they approved (migration 348): kept with the requisition for good. */}
+      <ApprovalNotesCard notes={req.approval_notes} style={{ marginBottom: '16px' }} />
+
       {/* Assign to department (migration 339): who has it for a first approval, and what happens next. */}
       {req.status === 'pending_approval' && !reviewCtl.active && (
         <DepartmentReviewNotice
@@ -3747,6 +3768,29 @@ export default function RequisitionDetail() {
         </StageActionBar>
       )}
 
+      {/* Approve / Confirm, with an optional note that stays with the requisition (migration 348). */}
+      <ApproveWithNoteDialog
+        open={noteFor !== null}
+        title={
+          noteFor === 'check'
+            ? t('approvalNotes.confirmTitle', { number: req.requisition_number })
+            : t('approvalNotes.approveTitle', { number: req.requisition_number })
+        }
+        confirmLabel={noteFor === 'check' ? t('orgCheck.confirm') : t('req.detail.approve')}
+        busy={lApprove || lConfirmCheck}
+        onClose={() => {
+          setNoteFor(null)
+        }}
+        onConfirm={(typed) => {
+          if (noteFor === 'check')
+            void confirmOrganizerCheck({
+              variables: { requisitionId: req.id, ...noteToSend(typed) },
+            })
+          else if (noteFor === 'approve')
+            void approve({ variables: { id: req.id, ...noteToSend(typed) } })
+        }}
+      />
+
       {/* The organizer review BEFORE the approval (playbook #144): confirm it, or send it back to an earlier step. */}
       {inOrganizerCheck && (
         <StageActionBar
@@ -3769,7 +3813,9 @@ export default function RequisitionDetail() {
             <Button
               variant="primary"
               loading={lConfirmCheck || lSendBackCheck}
-              onClick={() => void confirmOrganizerCheck({ variables: { requisitionId: req.id } })}
+              onClick={() => {
+                setNoteFor('check')
+              }}
             >
               {t('orgCheck.confirm')}
             </Button>
@@ -3834,7 +3880,9 @@ export default function RequisitionDetail() {
               variant="primary"
               disabled={deptPending}
               loading={anyApprovalLoading}
-              onClick={() => void approve({ variables: { id: req.id } })}
+              onClick={() => {
+                setNoteFor('approve')
+              }}
             >
               {t('req.detail.approve')}
             </Button>
