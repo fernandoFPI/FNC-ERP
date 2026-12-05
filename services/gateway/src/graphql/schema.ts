@@ -208,13 +208,15 @@
     # The owner (or procurement, stepping in) takes a line to price and buy himself, or hands it back.
     setRequisitionLineOwner(lineId: ID!, byOwner: Boolean!): POLine!
     verifyRequisitionPrices(id: ID!, verificationNotes: String, lineAdjustments: [RequisitionPriceVerificationAdjustment!]): Requisition!
-    approveRequisition(id: ID!): Requisition!
+    # note (all three approve mutations below): an optional note the approver leaves with the approval (migration 348); it is
+    # kept with the requisition as approval_notes and never removed.
+    approveRequisition(id: ID!, note: String): Requisition!
     # Assign to department (migration 339): a PO Admin / administrator hands a requisition at pending approval to one employee
     # who approves it first (or rejects it with rejectRequisitionApproval); the administrator's own approve waits for them.
     assignRequisitionToDepartment(requisitionId: ID!, employeeId: ID!): Requisition!
     # The organizer review before the approval (playbook #144): confirm it (it goes to Pending approval), or send it back to
     # draft, market_pricing or inventory_check with flagged lines and a reason.
-    confirmOrganizerCheck(requisitionId: ID!): Requisition!
+    confirmOrganizerCheck(requisitionId: ID!, note: String): Requisition!
     sendBackOrganizerCheck(requisitionId: ID!, destination: String!, reason: String!, lineFlags: [LineFlagInput!]!): Requisition!
     withdrawRequisitionDepartmentAssignment(requisitionId: ID!): Requisition!
     approveRequisitionDepartmentReview(requisitionId: ID!, note: String): Requisition!
@@ -257,7 +259,7 @@
     editReviewPurchase(purchaseId: ID!, qty: Float, actualUnitPrice: Float, discountedUnitPrice: Float, lineTotal: Float, currencyCode: String, reason: String): POLinePurchase!
     confirmReview(requisitionId: ID!): Requisition!
     submitReviewForApproval(requisitionId: ID!, notes: String): Requisition!
-    approveReview(requisitionId: ID!): Requisition!
+    approveReview(requisitionId: ID!, note: String): Requisition!
     # lineFlags (optional): the lines the approver marks as the problem, each with its own reason, like the other reject
     # mutations (migration 279). They show on those lines for the organizer, are marked addressed when he resubmits and
     # are resolved when the review ends (confirmed or approved).
@@ -3114,6 +3116,8 @@
     dept_review_employee_id: ID
     dept_review_status: String
     department_review: RequisitionDepartmentReview
+    # Notes approvers left when they approved (migration 348), oldest first. Nullable on purpose (playbook #38).
+    approval_notes: [ApprovalNote!]
     callerCanAssignDepartment: Boolean
     callerCanDecideDepartmentReview: Boolean
     # The organizer review BEFORE the approval (playbook #144): non-null only while a never-approved requisition waits in it, and says
@@ -3230,6 +3234,15 @@
 
   # The employee a requisition was assigned to for a first approval before the administrator's final one. status is
   # 'pending' (waiting for them) or 'approved' (back with the administrator). Rejecting is the ordinary rejection.
+  # A note an approver left with an approval; step says which approval (approve, organizer_check, review_approval, pass_audit).
+  type ApprovalNote {
+    id: ID!
+    step: String!
+    note: String!
+    created_at: String!
+    author_name: String
+  }
+
   type RequisitionDepartmentReview {
     employee_id: ID!
     employee_name: String
