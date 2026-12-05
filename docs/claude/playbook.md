@@ -5524,3 +5524,109 @@ Don't re-derive, check these first.
     run), a case in `requisition-reopened-use-stock.test.ts` (the split) and the older `po-lines-inventory-cost.test.ts` unchanged and
     green; 19 mutations, all killed (one, the split copy, only after its test was fixed). Related to #43 (two builders, one field), #56
     (a copy that does not follow its source), #96 (currency flips) and #111 (the live Cost's age).
+
+153. **A free-text field typed into a `VARCHAR(n)` column with no limit on the screen or in the resolver shows the raw
+    database error, and a `<Trans>` key with no text prints its dotted name beside it.** The last step of the Invoice
+    Builder (Ratawi Field Road Traffic Signs, 45,100 USD) answered "value too long for type character varying(500)" and, under
+    "Ready to create invoice", printed `fin.invBuilder.invoiceFor`. Cause 1: `project_invoice_lines.description` was
+    `VARCHAR(500) NOT NULL` since migration 021; a pasted specification is longer, `createProjectInvoice` and
+    `updateProjectInvoice` wrote `l.description` unchecked, and the description box has no `maxLength`. The transaction rolled
+    back, so nothing was saved and no invoice number was used. Cause 2: the `<Trans i18nKey="fin.invBuilder.invoiceFor">` in
+    `InvoiceBuilder.tsx` had no text in `en.json` or `ar.json` (#51 again; a build never notices).
+    Fix (migration 345): the column is `TEXT` (a widening, every value kept), with NO database CHECK on purpose: a limit the
+    database enforces shows the same raw error the next time it has to change. The rule people can act on is one function,
+    `assertInvoiceLineDescription` (`services/gateway/src/lib/invoiceLineDescription.ts`): at most 2,000 characters, counted as a
+    person sees them (code points, so an emoji or an Arabic letter is one), checked for every line of a create and of an edit
+    BEFORE a document number is taken, with a message that names the line and both numbers ("Line 2: the description is 2,001
+    characters, the limit is 2,000. Please shorten it."). The missing label was added to both languages with the project name in
+    the highlighted `<0>` part. The other paths that insert lines (the projects service's REST create from sources, the workflow
+    import) take descriptions from existing records and were not given the limit; they no longer hit 500 either.
+    How to spot the class: a message that quotes `character varying(n)`; for every user-typed text field, find its column with
+    `information_schema.columns` (`character_maximum_length`) and ask where the screen or the server says what the limit is.
+    Other `VARCHAR(500)` columns that a person can type into were NOT checked (line descriptions in migration 007, handover and
+    punch descriptions, notification titles): grep them before the next report.
+    Tests: `services/gateway/tests/invoice-line-description.test.ts` (real Postgres through the real ApolloServer, 9: the rule alone,
+    the column is TEXT, a 1,000+ character description stored whole and read back, exactly 2,000 accepted, 2,001 refused naming the
+    line with nothing written and no invoice number burned, the same on edit, an edit refusal changing nothing),
+    `apps/web/src/i18n/__tests__/invoiceBuilderKeys.test.tsx` (the label in en and ar). 6 mutations (the boundary, counting UTF-16
+    units, no check on create, no check on edit, the check after the number is taken, the message without the line), all killed.
+    Needs migration 345 on dev AND test (#11) and the gateway restarted. Not verified in a browser. Related to #51, #26, #28.
+
+154. **Two vendor records with one name split one supplier's purchases into several purchase orders.** AW-REQ-2026-0132 (Al Watanyia)
+    became three POs (AW-PO-2026-0125 to 0127), all USD, all "asnkar". The split code is not at fault: `forkChildPurchaseOrders`
+    makes one child PO per distinct `vendor_id`, and the purchases pointed at three DIFFERENT vendor records, all named "asnkar",
+    created on 2 Dec at 08:32:27, 08:35:27 and 08:35:40 (about a minute before each purchase was recorded). The likely path is
+    "+ New vendor" used on each line instead of picking the vendor just made. `createVendor` never checked for an existing name and
+    `vendors` has no unique index on it (only the Cash Purchase vendor has one, migration 268). On production (read-only, 2026-12-05)
+    this had split exactly two requisitions (AW-REQ-2026-0132 into three, AW-REQ-2026-0159 into two) and 8 active vendor names
+    existed more than once (Al Watanyia 2 names / 5 records, Factory 1 / 2, Yakam 2 / 4).
+    Fix (step 1 only, by the user's choice): creating or renaming a vendor refuses a name an ACTIVE vendor of the same company
+    already has (`services/gateway/src/lib/vendorName.ts`, `assertVendorNameFree`), compared ignoring capital letters and extra
+    spaces, Arabic included, with a message that names the existing vendor. Rules that were decisions: a deactivated vendor does not
+    count (a supplier may be set up again); another company's vendor does not count; Cash Purchase counts like any other; a vendor
+    that ALREADY shares its name with another can still be edited as long as its own name is unchanged (the vendor form always sends
+    the name, so a plain rule would lock the existing duplicates out of every edit while they wait to be merged). The Items Bought
+    "+ New vendor" box checks the loaded vendor list first (`apps/web/src/lib/vendorName.ts`, a mirror of the rule) and, instead of
+    creating, says "A vendor named X already exists" with a "Use X" button that picks it for the line (or for all lines); the server
+    stays the authority, and the vendor form shows its message. There is no admin override: another supplier with the same trading
+    name needs a different name.
+    NOT done, waiting on the user: the three existing POs stay as they are (they are at Finance review under their own numbers);
+    the 8 duplicate vendor groups are not merged (a data change on money documents: repoint purchases and POs per group after a
+    backup and the user's confirmation); the fork still groups by vendor record, deliberately, so a duplicate stays visible.
+    How to spot the class: a purchase order split whose vendor, currency and project are all the same on screen; compare
+    `purchase_orders.vendor_id` and the vendors' names (`SELECT lower(btrim(name)), count(*) FROM vendors WHERE is_active GROUP BY 1
+    HAVING count(*) > 1`). A "one per X" grouping is only as good as the uniqueness of X.
+    Tests: `services/gateway/tests/vendor-name-unique.test.ts` (real Postgres through the real ApolloServer, 13: refusal and message,
+    capitals, spaces and tabs, Arabic, different and contained names, another company, a deactivated vendor, Cash Purchase, rename
+    refused with nothing changed, rename to a free name, own name unchanged in other capitals, an existing duplicate still editable,
+    another company's vendors invisible), five more in `ItemsBoughtPage.test.tsx` (notice, Create held back, Use picks it and creates
+    nothing, a free name still creates, a deactivated vendor, the notice clears). 16 mutations (9 server, 7 web), all killed.
+    **A mistake worth keeping: a mutation script destroyed four source files.** The script backed up each file with
+    `"$scratch\$k154.bak"`, which PowerShell reads as the variable `$k154` (empty), so all four backups went to ONE file called
+    `.bak`, and the first "restore" overwrote the gateway `resolvers.ts` (2 MB), `ItemsBoughtPage.tsx` and both `vendorName.ts` files
+    with the same 2.5 KB gateway library. Only the script's own "RESTORED IDENTICAL: False" line and a run of "pattern matched 0
+    times" gave it away, and I caught it only because I read the log instead of the summary. Nothing was committed. Recovered from a
+    byte-exact backup of the resolvers made earlier the same day (then re-applied the three vendor edits and checked `git diff`
+    showed only my lines), from git HEAD for the page (it had no other uncommitted work), and by rewriting the small file. Rules:
+    in PowerShell write `"${k}-154.bak"`, never `"$k154.bak"`; the script now aborts unless each backup is byte-identical to its
+    original BEFORE the first mutation and the four files are all different; read the whole log, not the "DONE" line; and take a
+    `git stash`-free safety copy (`git diff > file`) of files you are about to mutate when they hold work that exists nowhere else.
+    Needs the gateway restarted and a hard refresh (#19). Not verified in a browser. Related to #12, #23 (one thing, several records),
+    #101 (a pick list), #153.
+
+155. **A timestamp printed by slicing its stored text shows UTC: three hours behind Baghdad, and the wrong day after 9 PM.**
+    The Approval Log of NF-REQ-2026-0232 read "Submitted for inventory check 2026-12-03 13:37" and "Verified the prices and sent
+    for approval 2026-12-04 23:00". The stored values are `13:37:23+00` and `23:00:08+00`, and the people who made them were
+    at 4:37 PM on 3 December and 2:00 AM on **5** December in Baghdad. Nothing is wrong with the clocks (checked read-only: this PC
+    UTC+3, the VPS and Postgres UTC and NTP-synced, no service with a `TZ` override); every moment is stored in UTC, which is right.
+    `ActivityTimeline.tsx` (the Log tab of a requisition and of a purchase order) printed `created_at.slice(0, 16)`, and
+    `packages/db/src/client.ts` returns TIMESTAMPTZ as plain text ("2026-12-03 13:37:23.011172+00"), so what it printed was the UTC
+    wall clock. How to spot it: a time that is exactly 3 hours behind the person's watch; a date that is "yesterday" for anything done
+    between midnight and 3 AM; grep `slice(0, 16)`, `slice(0, 19)` and `.replace('T', ' ')` in `apps/web/src`.
+    Decisions (the user's): every time is shown in **Baghdad time** whatever the device's zone, in **12 hours with AM / PM**
+    ("2026-12-03 4:37 PM"; Arabic uses ص and م, digits stay Latin like every other date in the app).
+    Fix, first step only: `apps/web/src/lib/dateTime.ts` (`parseDbTimestamp`, `formatDateTime`, `dateTimeAttr`, `COMPANY_TIME_ZONE`),
+    used by the Approval Log. Rules worth keeping: (a) the text is read BY HAND, never with `new Date(text)`: browsers disagree about
+    an offset with no minutes ("+00") and about a space instead of "T", and Safari and Firefox can answer Invalid Date for what Postgres
+    sends; (b) text with no zone at all is taken as UTC, because the database session is UTC; (c) a date with no time (a DATE column)
+    is returned as it is, it has no zone to convert; (d) text that is not a date is shown untouched, never hidden or blanked; (e) the
+    zone is a fixed company setting, `Asia/Baghdad` (UTC+3, no daylight saving), not the device's, so a phone set to another zone
+    agrees with the office; (f) `<time dateTime>` now carries the real moment in UTC, not the stored text.
+    STILL OPEN, not changed: about 130 other displays in 69 files use the browser's own zone (`toLocaleString`, `toLocaleDateString`,
+    `toLocaleTimeString`, `formatDate`): right on a PC set to Baghdad, wrong on a device in another zone, and unchecked in Safari and
+    Firefox for the "+00" text; the printed documents (`invoiceHtml`, `poHtml`, `requisitionHtml`, `storeInHtml`, `storeOutHtml`,
+    `voucherHtml`, `advanceHtml`, `expenseClaimHtml`); anything built on the server (emails, worker PDFs, notifications), which runs in
+    UTC; the mobile app; and "today" decided in UTC (default dates on forms, counts "created today"), which is a day behind between
+    midnight and 3 AM. Also NOT changed on purpose: `ProjectDetail.tsx` has two `slice(0, 16)` on an HSE permit's `validFrom` and
+    `validTo`; those are the values of a datetime-local edit box, not a display, and changing what the box shows without changing what
+    it saves would corrupt the round trip. Look at how the server stores them before touching them.
+    Traps met. (1) `process.env.TZ = 'America/Los_Angeles'` inside a test file is honoured by Node on Linux and macOS but NOT on Windows
+    (`getHours()` stayed at the PC's UTC+3), so a "the device zone does not matter" test cannot be proved on this PC: the guard runs
+    only where the zone really changed (CI), and a second test pins the formatter's construction (`Intl.DateTimeFormat` called with
+    `timeZone: 'Asia/Baghdad'` and `hour12: true`) which holds everywhere. A formatter that dropped its zone would pass every value
+    test on a PC set to Baghdad. (2) Two existing tests pinned the old output (`2026-01-16 09:30`): they now say `12:30 PM`, on purpose.
+    Tests: `lib/__tests__/dateTime.test.ts` (24; the real four entries of the log above, the day change after 9 PM, midnight and noon,
+    no daylight saving, offsets with and without a colon, no zone, long fractions, impossible days, Arabic, a Date, never hiding
+    unreadable text), `components/procurement/__tests__/ActivityTimeline.test.tsx` (the real log rows, the attribute, Arabic) and the
+    log assertion in `RequisitionDetail.test.tsx`. 13 mutations (the zone option, 24 hours, AM and PM swapped, the Arabic marker, offset sign and minutes, the fraction, a day that does not exist, hiding unreadable text, the attribute, no-zone read as local, the timeline going back to the raw text, its attribute), all killed. Needs a hard refresh. Not verified in a browser or on a phone. Related to #25
+    (RTL and i18n conventions), #73 (a mock that hides the layer the bug lives in), #14.
