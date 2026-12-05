@@ -6511,6 +6511,7 @@
       "invoiceAPercentageOfTheTotal": "فوترة نسبة من إجمالي قيمة العقد",
       "invoiceAmount": "مبلغ الفاتورة: {{value}} {{currency}}",
       "invoiceBuilder": "منشئ الفواتير — {{projectName}}",
+      "invoiceFor": "فاتورة لمشروع <0>{{projectName}}</0>",
       "lineItems": "بنود الطلب",
       "milestone": "مرحلة",
       "milestone2": "المرحلة: {{name}}",

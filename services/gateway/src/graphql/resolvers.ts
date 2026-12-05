@@ -49,6 +49,7 @@ import {
   resolveInvoiceHeader,
 } from '../lib/invoiceHeader.js'
 import { normalizeInvoiceUnit } from '../lib/invoiceUnit.js'
+import { assertInvoiceLineDescription } from '../lib/invoiceLineDescription.js'
 import {
   DIRECT_SUPPLY_DESTINATION,
   childPurchaseOrderPurpose,
@@ -30277,6 +30278,7 @@ export const resolvers = {
           const lines = (i.lines as Record<string, unknown>[]) ?? []
           // Checked before a document number is taken, so a bad unit does not burn one.
           const lineUnits = lines.map((l) => normalizeInvoiceUnit(l.uom))
+          lines.forEach((l, idx) => assertInvoiceLineDescription(l.description, idx + 1))
           const num = await nextDocumentNumber(requireAuth(ctx).companyId, 'project_invoice', 'INV')
           const subtotalBeforeTax = lines.reduce(
             (s, l) => s + Number(l.qty ?? 1) * Number(l.unitCost ?? 0),
@@ -30430,6 +30432,9 @@ export const resolvers = {
       const lineUnits = (args.lines ?? []).map((l) =>
         l.uom === undefined ? undefined : normalizeInvoiceUnit(l.uom),
       )
+      for (const [idx, l] of (args.lines ?? []).entries()) {
+        assertInvoiceLineDescription(l.description, idx + 1)
+      }
       if (args.currencyCode && inv.status !== 'draft') {
         throw new Error('Currency can only be changed while the invoice is in draft status')
       }

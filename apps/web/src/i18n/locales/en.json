@@ -6328,6 +6328,7 @@
       "invoiceAPercentageOfTheTotal": "Invoice a percentage of the total contract value",
       "invoiceAmount": "Invoice amount: {{value}} {{currency}}",
       "invoiceBuilder": "Invoice Builder — {{projectName}}",
+      "invoiceFor": "Invoice for <0>{{projectName}}</0>",
       "lineItems": "Line Items",
       "milestone": "Milestone",
       "milestone2": "Milestone: {{name}}",
