@@ -5630,3 +5630,57 @@ Don't re-derive, check these first.
     unreadable text), `components/procurement/__tests__/ActivityTimeline.test.tsx` (the real log rows, the attribute, Arabic) and the
     log assertion in `RequisitionDetail.test.tsx`. 13 mutations (the zone option, 24 hours, AM and PM swapped, the Arabic marker, offset sign and minutes, the fraction, a day that does not exist, hiding unreadable text, the attribute, no-zone read as local, the timeline going back to the raw text, its attribute), all killed. Needs a hard refresh. Not verified in a browser or on a phone. Related to #25
     (RTL and i18n conventions), #73 (a mock that hides the layer the bug lives in), #14.
+
+157. **A note left at an approval, kept for good: one append-only table, saved in the approval's own transaction, and a
+    mutation runner that read every failing run as a pass.** The request: "when an approver approves something he can leave a
+    note and it is shown with it and does not get removed". Asked how long it must live, the user chose a permanent list of
+    notes (not one field that the next approval overwrites), and, after "every document with an approve button", narrowed it to
+    expense claims, advances and requisitions. Migration 348, `approval_notes (company_id, entity_type, entity_id, step, note,
+    created_by, created_at)`: one generic table, so another document type is one registry entry (`APPROVAL_NOTE_STEPS`) plus
+    one screen hook-up. Append-only on purpose (no edit or delete path), so a rejection and a resubmission never remove an
+    earlier note and a second approval adds a second one. The note is optional, at most 1,000 characters counted as a person
+    sees them (code points); the database keeps only "not blank" and the length as CHECKs, NOT the entity type or step (an
+    allow-list in code, a CHECK would need a migration per document type).
+    Rules worth keeping.
+    (a) *The note is written in the approval's transaction.* Claim Approve and Pass Audit, advance Approve (REST, `withTransaction`)
+    and `approveRequisition`, `confirmOrganizerCheck`, `approveReview` (GraphQL; the last inside `forkChildPurchaseOrders`'s
+    `beforeFork`) insert it next to the status change, and only when the approval really happened (`row &&`), so a refused
+    approval (409, department review pending) leaves no note. A note that is too long is refused BEFORE anything changes (REST 422
+    `NOTE_TOO_LONG`, GraphQL error with the count and the limit); a blank or non-text note means "no note" and never blocks an
+    approval. The GraphQL argument is nullable (`note: String`) so an older tab keeps working (#38, #112).
+    (b) *Reads carry the notes everywhere the document is read.* Finance builds them in SQL (`approvalNotesSelectSql`, json_agg
+    in time order, company AND entity type filtered) in claim GET `/:id`, `/mine`, `/awaiting-my-review` and advance GET `/:id`,
+    `/mine`; the gateway adds `Requisition.approval_notes` as a FIELD RESOLVER (#34), in the same `Object.assign` block as
+    `department_review`: a second `Requisition:` key in another block would silently overwrite the first. The employee's own popups
+    and the page of an employee a claim was handed to (#143) show the card read only, so the person who filed it reads what was
+    said. The card is not printed.
+    (c) *One shared lib in two services.* Finance cannot import the gateway's file, so `approvalNotes.ts` exists twice and a test
+    in the finance suite reads both and fails when the shared parts differ; the web limit is pinned to both by `approvalNote.test.ts`.
+    (d) *Approve now takes one more click.* A small dialog (`ApproveWithNoteDialog`; the advance page's own approve dialog got the
+    note box inside it) asks for the optional note. Six older web tests that clicked Approve and expected the call at once now click
+    the button, check nothing was sent, confirm in the dialog (scoped with `within(getByRole('dialog'))`) and then assert the call.
+    A rule that adds a step to an existing action is a fixture change in every suite that performs it (#112).
+    (e) *THE MUTATION RUNNER READ EVERY FAILING RUN AS A PASS (the lesson).* The first run reported all seven claim-route mutations
+    as SURVIVED, including "accepts a too-long note", although the same mutation by hand fails a test at once (500 where 422 was
+    expected). Cause: PowerShell 5.1 turns a native command's stderr into error records when it is captured with `2>&1`, and
+    vitest prints failures on stderr, so the summary line the classifier searched for was not in the captured text; green runs (all
+    stdout) parsed fine, which is why the unmutated baselines passed and the check looked sound. Fix: run through `cmd /c "node ...
+    > file 2>&1"` and read the file, strip ANSI with `[regex]::Replace`. Rules: a runner must be checked against ONE mutation known
+    to fail before its survivors are believed (an all-SURVIVED start is the tell, #17); a kill needs `Tests  N failed`, a run with no
+    test count is "not a result"; and stopping a runner by `TaskStop` can leave a mutation in the working tree: the run was stopped
+    in the middle of an advance-route mutation and `employee-advances.ts` was left with the wrong entity type until it was found by
+    `grep` and restored byte for byte from the runner's own backup (compared with `cmp`). After ANY interrupted runner, diff every
+    target against its backup before doing anything else.
+    (f) *Same traps as before, met again.* A shell heredoc or `node -e` ate backslashes and `\v` (a `\vitest` in a JS replacement
+    string became a vertical tab) while patching the runner (#69): write scripts with the file tool, and use forward slashes in paths
+    handed to node. Web tests must be started from PowerShell in this worktree (Git Bash gives duplicate-React failures on every
+    test); finance and gateway use their own `node_modules/vitest/vitest.mjs` (2.1.9).
+    Not covered, on purpose: advance settlement and cash-return approvals, an over-tolerance purchase's approval, and every other
+    document with an Approve button (vouchers, vendor invoices, project invoices, variation orders, leave). Each is one registry
+    entry and one hook-up when asked. Notes cannot be edited or deleted from the app (an administrator would use SQL). Not verified
+    in a browser or in Arabic on the real pages. Needs migration 348 on dev AND test (#11), then gateway and finance restarted.
+    Tests: `services/finance/tests/approval-notes.test.ts` (28, real Postgres through the routes), the "approval notes on a
+    requisition" block in `services/gateway/tests/requisition-organizer-review.test.ts` (14, through the real schema), and on the web
+    `approvalNote.test.ts`, `ApprovalNotesCard`, `ApproveWithNoteDialog`, `ExpenseClaimDetailApprovalNotes`,
+    `ExpenseClaimReviewPageNotes`, `EmployeeAdvanceDetailApprovalNotes`, `RequisitionDetailApprovalNotes`, `ApprovalNotesInPopups`
+    and the "approving with a note" block of `OrganizerReviewPanel.test.tsx`. Related to #34, #38, #57, #85, #112, #143.
