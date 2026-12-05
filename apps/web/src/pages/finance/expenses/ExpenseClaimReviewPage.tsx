@@ -14,6 +14,10 @@ import {
 } from '../../../components/procurement/DepartmentReviewNotice'
 import { api } from '../../../lib/axios'
 import { cityOptionLabel } from '../../../lib/cityOption'
+import {
+  ApprovalNotesCard,
+  type ApprovalNote,
+} from '../../../components/approval/ApprovalNotesCard'
 import { useToastStore } from '../../../store/toastStore'
 
 // "Assign to department" for an expense claim (migration 339, playbook #143): the page of the EMPLOYEE a claim was handed to.
@@ -46,6 +50,8 @@ interface ReviewClaim {
   branch_city?: string | null
   department_review: DepartmentReviewView | null
   can_decide_department: boolean
+  // Notes approvers left when they approved (migration 348), oldest first.
+  approval_notes?: ApprovalNote[]
   lines: ReviewLine[]
 }
 
@@ -247,6 +253,8 @@ export default function ExpenseClaimReviewPage() {
           </table>
         </div>
       </Card>
+
+      <ApprovalNotesCard notes={claim.approval_notes} style={{ marginTop: '16px' }} />
 
       {/* The receipts, read only: the attachment query is scoped to the claim's company and asks for no finance permission, so the
           person reviewing can check them even though they cannot open the finance claim page. */}

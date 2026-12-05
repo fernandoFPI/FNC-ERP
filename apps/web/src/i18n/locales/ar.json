@@ -5914,6 +5914,8 @@
       "paid": "مدفوعة",
       "paidVia": "طريقة الدفع",
       "passAudit": "اجتياز التدقيق",
+      "approveTitle": "الموافقة على {{number}}",
+      "passAuditTitle": "اجتياز التدقيق للمطالبة {{number}}",
       "payFromAPettyCashFloat": "الدفع من عهدة نثرية",
       "perLineReceipts": "إيصالات لكل بند",
       "pettyCashFloat": "النثرية — {{name}}",
@@ -11351,6 +11353,23 @@
     "typeOne": "اكتب الوحدة",
     "backToList": "اختر من القائمة",
     "ariaLabel": "وحدة القياس"
+  },
+  "approvalNotes": {
+    "title": "ملاحظات الاعتماد",
+    "approveTitle": "الموافقة على {{number}}",
+    "confirmTitle": "تأكيد {{number}}",
+    "anonymous": "شخص ما",
+    "step": {
+      "approve": "تم الاعتماد",
+      "pass_audit": "اجتاز التدقيق",
+      "organizer_check": "مراجعة المنظِّم",
+      "review_approval": "اعتماد المراجعة"
+    },
+    "noteLabel": "ملاحظة (اختيارية)",
+    "notePlaceholder": "مثال: تم الاعتماد، والإيصال لاحقًا",
+    "noteHint": "تبقى الملاحظة مع هذا المستند بشكل دائم، وسيراها كل من يستطيع فتحه.",
+    "characters": "{{n}} من {{max}} حرفًا",
+    "cancel": "إلغاء"
   },
   "deptReview": {
     "assign": "إحالة إلى القسم",

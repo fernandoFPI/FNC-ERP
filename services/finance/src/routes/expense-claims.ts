@@ -20,6 +20,7 @@ import {
 } from '../lib/departmentReview.js'
 import { claimBranchProblem, CLAIM_BRANCH_NOT_FOUND } from '../lib/claimBranch.js'
 import { claimProjectProblem, CLAIM_PROJECT_NOT_FOUND } from '../lib/claimProject.js'
+import { addApprovalNote, approvalNotesSelectSql, readApprovalNote } from '../lib/approvalNotes.js'
 
 export const expenseClaimsRouter: Router = Router()
 
@@ -546,7 +547,8 @@ expenseClaimsRouter.get('/mine', asyncHandler(async (req, res) => {
     }
     const r = await query(
       `SELECT ec.*, p.code AS project_code, p.name AS project_name,
-          cb.name AS branch_name, cb.city AS branch_city, COALESCE(
+          cb.name AS branch_name, cb.city AS branch_city,
+          ${approvalNotesSelectSql('ec', 'expense_claim')}, COALESCE(
           json_agg(
             json_build_object(
               'id', ecl.id, 'expense_date', ecl.expense_date, 'category_name', ecl.category_name,
@@ -584,6 +586,7 @@ expenseClaimsRouter.get('/awaiting-my-review', asyncHandler(async (req, res) => 
       `SELECT ec.*, p.code AS project_code, p.name AS project_name,
               cb.name AS branch_name, cb.city AS branch_city,
               COALESCE(NULLIF(TRIM(dra.first_name || ' ' || dra.last_name), ''), dra.email) AS dept_review_assigned_by_name,
+              ${approvalNotesSelectSql('ec', 'expense_claim')},
               COALESCE(
                 json_agg(
                   json_build_object(
@@ -690,6 +693,7 @@ expenseClaimsRouter.get(
                 COALESCE(pu.first_name || ' ' || pu.last_name, pu.email) AS paid_by_name,
                 pcf.name AS petty_cash_float_name,
                 aset.settlement_number, adv.advance_number,
+                ${approvalNotesSelectSql('ec', 'expense_claim')},
                 EXISTS (
                   SELECT 1 FROM document_attachments da
                   WHERE (da.entity_type='expense_claim' AND da.entity_id=ec.id)
@@ -1374,11 +1378,38 @@ expenseClaimsRouter.post(
     try {
       // Assign to department (migration 339): the final approve waits for the assigned employee. The pending test is in the
       // UPDATE's own WHERE, so an assignment that lands at the same moment cannot slip past a separate earlier check.
-      const r = await query(
-        `UPDATE expense_claims SET status='approved', approved_by=$1, approved_at=NOW(), updated_at=NOW()
-         WHERE id=$2 AND company_id=$3 AND status='submitted'
-           AND NOT (dept_review_employee_id IS NOT NULL AND dept_review_status='pending') RETURNING *`,
-        [getAuth(req).userId, req.params['id'], getAuth(req).companyId],
+      //
+      // Approval notes (migration 348): the note is judged first (too long is refused with nothing changed) and saved in the
+      // approval's own transaction, so a note never exists for an approval that did not happen.
+      const noteRead = readApprovalNote((req.body as { note?: unknown } | undefined)?.note)
+      if (!noteRead.ok) {
+        sendError(res, 422, 'NOTE_TOO_LONG', noteRead.message)
+        return
+      }
+      const auth = getAuth(req)
+      const claimId = req.params['id'] ?? ''
+      const r = await withTransaction(
+        { companyId: auth.companyId, userId: auth.userId, role: auth.role },
+        async (client) => {
+          const upd = await client.query(
+            `UPDATE expense_claims SET status='approved', approved_by=$1, approved_at=NOW(), updated_at=NOW()
+             WHERE id=$2 AND company_id=$3 AND status='submitted'
+               AND NOT (dept_review_employee_id IS NOT NULL AND dept_review_status='pending') RETURNING *`,
+            [auth.userId, claimId, auth.companyId],
+          )
+          const row = upd.rows[0] as Record<string, unknown> | undefined
+          if (row && noteRead.note !== null) {
+            await addApprovalNote(client, {
+              companyId: auth.companyId,
+              userId: auth.userId,
+              entityType: 'expense_claim',
+              entityId: claimId,
+              step: 'approve',
+              note: noteRead.note,
+            })
+          }
+          return row ? { rows: [row] } : { rows: [] as Record<string, unknown>[] }
+        },
       )
       if (!r.rows[0]) {
         const why = await query<{
@@ -1693,10 +1724,35 @@ expenseClaimsRouter.post(
         )
         return
       }
-      const r = await query(
-        `UPDATE expense_claims SET status='audited', audited_by=$1, audited_at=NOW(), updated_at=NOW()
-         WHERE id=$2 AND company_id=$3 AND status='approved' RETURNING *`,
-        [getAuth(req).userId, req.params['id'], getAuth(req).companyId],
+      // Approval notes (migration 348): judged before anything changes, saved in the same transaction as the audit result.
+      const noteRead = readApprovalNote((req.body as { note?: unknown } | undefined)?.note)
+      if (!noteRead.ok) {
+        sendError(res, 422, 'NOTE_TOO_LONG', noteRead.message)
+        return
+      }
+      const auth = getAuth(req)
+      const claimId = req.params['id'] ?? ''
+      const r = await withTransaction(
+        { companyId: auth.companyId, userId: auth.userId, role: auth.role },
+        async (client) => {
+          const upd = await client.query(
+            `UPDATE expense_claims SET status='audited', audited_by=$1, audited_at=NOW(), updated_at=NOW()
+             WHERE id=$2 AND company_id=$3 AND status='approved' RETURNING *`,
+            [auth.userId, claimId, auth.companyId],
+          )
+          const row = upd.rows[0] as Record<string, unknown> | undefined
+          if (row && noteRead.note !== null) {
+            await addApprovalNote(client, {
+              companyId: auth.companyId,
+              userId: auth.userId,
+              entityType: 'expense_claim',
+              entityId: claimId,
+              step: 'pass_audit',
+              note: noteRead.note,
+            })
+          }
+          return row ? { rows: [row] } : { rows: [] as Record<string, unknown>[] }
+        },
       )
       if (!r.rows[0]) {
         sendError(res, 409, 'INVALID_STATUS', 'Claim is not in approved status')

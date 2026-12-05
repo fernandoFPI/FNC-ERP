@@ -6,7 +6,7 @@
 // role: the organizer (a plain user), a buyer, a PO Admin (a plain user holding the po_admin position), a stranger, two admins and
 // an admin of another company. The flow is driven through direct supply (draft > approval > Items Bought), the shortest way
 // to a requisition at Items Bought.
-import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest'
 import { ApolloServer } from '@apollo/server'
 import { pool } from '@fnc-erp/db'
 import { typeDefs } from '../src/graphql/schema.js'
@@ -1432,5 +1432,210 @@ describe('the organizer check before the approval', () => {
     const actions = await logActions(id)
     expect(actions).toContain('finish_buying')
     expect(actions).not.toContain('confirm_review')
+  })
+})
+
+// ── Approval notes (migration 348, playbook #157) ───────────────────────────────────────────────────────────────────────
+// An approver may leave a note when they approve; it stays with the requisition for good. Three approvals can carry one:
+// the organizer's confirmation (organizer_check), the one approval (approve) and the approval of a purchases review
+// (review_approval). Real Postgres through the real mutations and the real schema.
+describe('approval notes on a requisition', () => {
+  const ASK = `query($id: ID!) { requisition(id: $id) { id status approval_notes { id step note created_at author_name } } }`
+  type NoteView = { id: string; step: string; note: string; created_at: string; author_name: string | null }
+
+  async function atCheckN(): Promise<{ id: string; lines: string[] }> {
+    const created = (await M.createRequisition(
+      null,
+      {
+        input: { reason: 'Test purpose',
+          purpose: 'direct_supply',
+          project_id: projectId,
+          lines: [1, 2].map((n) => ({ description: `Note item ${n}`, qty: 3, unit_price: 10, uom: 'pc', requested_currency_code: 'USD' })),
+        },
+      },
+      asAdmin('organizer'),
+    )) as { id: string }
+    await M.submitRequisitionDirectSupply(null, { id: created.id }, asAdmin('organizer'))
+    return { id: created.id, lines: await lineIds(created.id) }
+  }
+  const confirmN = (id: string, note?: unknown, who: Who = 'organizer') =>
+    M.confirmOrganizerCheck(null, { requisitionId: id, note }, ctxFor(who))
+  const approveN = (id: string, note?: unknown, who: Who = 'admin') => M.approveRequisition(null, { id, note }, ctxFor(who))
+  async function stored(id: string) {
+    return (
+      await pool.query<{ entity_type: string; step: string; note: string; created_by: string | null }>(
+        `SELECT entity_type, step, note, created_by FROM approval_notes WHERE entity_id=$1 ORDER BY created_at, id`,
+        [id],
+      )
+    ).rows
+  }
+  async function view(id: string, ctx: TestCtx): Promise<{ id: string; status: string; approval_notes: NoteView[] } | null> {
+    const res = await server.executeOperation({ query: ASK, variables: { id } }, { contextValue: ctx })
+    if (res.body.kind !== 'single') throw new Error('not single')
+    expect(res.body.singleResult.errors).toBeUndefined()
+    return (res.body.singleResult.data as { requisition: { id: string; status: string; approval_notes: NoteView[] } | null }).requisition
+  }
+
+  beforeEach(async () => {
+    await pool.query(`DELETE FROM approval_notes WHERE company_id IN ($1,$2)`, [COMPANY_ID, OTHER_COMPANY_ID])
+  })
+
+  it("the organizer's confirmation saves its note at its own step, with who wrote it", async () => {
+    const { id } = await atCheckN()
+    await confirmN(id, '  Prices checked against the quote  ')
+    expect(await statusOf(id)).toBe('pending_approval')
+    expect(await stored(id)).toEqual([
+      { entity_type: 'requisition', step: 'organizer_check', note: 'Prices checked against the quote', created_by: userIds.organizer },
+    ])
+    const v = await view(id, ctxFor('admin'))
+    expect(v!.approval_notes).toHaveLength(1)
+    expect(v!.approval_notes[0]).toMatchObject({ step: 'organizer_check', note: 'Prices checked against the quote' })
+    expect(v!.approval_notes[0]!.author_name).toBeTruthy()
+    expect(v!.approval_notes[0]!.created_at).toBeTruthy()
+  })
+
+  it('confirming without a note works as before and leaves an empty list; blank and non-text notes store nothing', async () => {
+    for (const note of [undefined, null, '', '   ', 12]) {
+      const { id } = await atCheckN()
+      await confirmN(id, note)
+      expect(await statusOf(id)).toBe('pending_approval')
+      expect(await stored(id)).toHaveLength(0)
+    }
+    const { id } = await atCheckN()
+    await confirmN(id)
+    expect((await view(id, ctxFor('admin')))!.approval_notes).toEqual([])
+  })
+
+  it('a note over the limit is refused with the requisition still waiting; exactly the limit is taken', async () => {
+    const { id } = await atCheckN()
+    await expect(confirmN(id, 'x'.repeat(1001))).rejects.toThrow(/1,001 characters, the limit is 1,000/)
+    expect(await statusOf(id)).toBe('organizer_review')
+    expect(await stored(id)).toHaveLength(0)
+    await confirmN(id, 'x'.repeat(1000))
+    expect(await statusOf(id)).toBe('pending_approval')
+    expect(await stored(id)).toHaveLength(1)
+  })
+
+  it('a refused confirmation (a stranger) leaves no note behind', async () => {
+    const { id } = await atCheckN()
+    await expect(confirmN(id, 'let me through', 'stranger')).rejects.toThrow(/organizer, or an admin/)
+    expect(await statusOf(id)).toBe('organizer_review')
+    expect(await stored(id)).toHaveLength(0)
+  })
+
+  it('the one approval saves its own note beside the confirmation note, oldest first', async () => {
+    const { id } = await atCheckN()
+    await confirmN(id, 'Checked')
+    await approveN(id, 'Approved within budget')
+    expect(['items_bought', 'sourcing']).toContain(await statusOf(id))
+    expect((await stored(id)).map((n) => [n.step, n.note, n.created_by])).toEqual([
+      ['organizer_check', 'Checked', userIds.organizer],
+      ['approve', 'Approved within budget', userIds.admin],
+    ])
+    const v = await view(id, ctxFor('admin'))
+    expect(v!.approval_notes.map((n) => n.step)).toEqual(['organizer_check', 'approve'])
+  })
+
+  it('approving without a note works as before', async () => {
+    const { id } = await atCheckN()
+    await confirmN(id)
+    await approveN(id)
+    expect(await stored(id)).toHaveLength(0)
+  })
+
+  it('an approval note over the limit is refused before ANYTHING changes: still pending, no approved prices, no note', async () => {
+    const { id } = await atCheckN()
+    await confirmN(id)
+    await expect(approveN(id, 'y'.repeat(1001))).rejects.toThrow(/1,001 characters/)
+    expect(await statusOf(id)).toBe('pending_approval')
+    const lines = await pool.query<{ approved_unit_price: string | null }>(
+      `SELECT approved_unit_price FROM po_lines WHERE requisition_id=$1`,
+      [id],
+    )
+    expect(lines.rows.every((l) => l.approved_unit_price === null)).toBe(true)
+    expect(await stored(id)).toHaveLength(0)
+  })
+
+  it('a refused approval (a stranger, or the wrong status) leaves no note behind', async () => {
+    const { id } = await atCheckN()
+    await expect(approveN(id, 'too early')).rejects.toThrow(/Cannot approve requisition in status/)
+    await confirmN(id)
+    await expect(approveN(id, 'not allowed', 'stranger')).rejects.toThrow(/Not authorized/)
+    expect(await statusOf(id)).toBe('pending_approval')
+    expect(await stored(id)).toHaveLength(0)
+  })
+
+  it('notes stay through a send-back and a second round; the new note is added, nothing is replaced', async () => {
+    const { id, lines } = await atCheckN()
+    await confirmN(id, 'First round')
+    await M.rejectRequisitionApproval(null, { id, reason: 'Fix the quantities', lineFlags: [{ lineId: lines[0]!, reason: 'Too many' }] }, ctxFor('admin'))
+    expect(await statusOf(id)).toBe('draft')
+    await M.submitRequisitionDirectSupply(null, { id }, asAdmin('organizer'))
+    await confirmN(id, 'Second round')
+    await approveN(id, 'Fine now')
+    expect((await stored(id)).map((n) => n.note)).toEqual(['First round', 'Second round', 'Fine now'])
+    expect((await view(id, ctxFor('admin')))!.approval_notes.map((n) => n.note)).toEqual(['First round', 'Second round', 'Fine now'])
+  })
+
+  it("the approval of a purchases review saves its note at the review_approval step, and a long one is refused first", async () => {
+    const b = await reachReview()
+    await edit(b.purchases[0]!, undefined, 12.8)
+    await submit(b.reqId)
+    await expect(M.approveReview(null, { requisitionId: b.reqId, note: 'z'.repeat(1001) }, ctxFor('poadmin'))).rejects.toThrow(/1,001 characters/)
+    expect(await statusOf(b.reqId)).toBe('review_approval')
+    expect(await childPOs(b.reqId)).toHaveLength(0)
+    expect(await stored(b.reqId)).toHaveLength(0)
+    await M.approveReview(null, { requisitionId: b.reqId, note: 'Price change accepted' }, ctxFor('poadmin'))
+    expect(await statusOf(b.reqId)).toBe('sourcing')
+    expect(await childPOs(b.reqId)).not.toHaveLength(0)
+    expect(await stored(b.reqId)).toEqual([
+      { entity_type: 'requisition', step: 'review_approval', note: 'Price change accepted', created_by: userIds.poadmin },
+    ])
+  })
+
+  it('a refused review approval (a stranger) leaves no note and the review still waiting', async () => {
+    const b = await reachReview()
+    await edit(b.purchases[0]!, undefined, 12.8)
+    await submit(b.reqId)
+    await expect(M.approveReview(null, { requisitionId: b.reqId, note: 'no right' }, ctxFor('stranger'))).rejects.toThrow(/PO Admin or an admin/)
+    expect(await statusOf(b.reqId)).toBe('review_approval')
+    expect(await stored(b.reqId)).toHaveLength(0)
+  })
+
+  it("every mutation's reply carries the notes too, so a reply cannot blank what the page loaded (a field resolver on the type)", async () => {
+    const { id } = await atCheckN()
+    const res = await server.executeOperation(
+      {
+        query: `mutation($id: ID!, $note: String) { confirmOrganizerCheck(requisitionId: $id, note: $note) { id status approval_notes { step note author_name } } }`,
+        variables: { id, note: 'Through the schema' },
+      },
+      { contextValue: ctxFor('organizer') },
+    )
+    if (res.body.kind !== 'single') throw new Error('not single')
+    expect(res.body.singleResult.errors).toBeUndefined()
+    const out = res.body.singleResult.data as { confirmOrganizerCheck: { status: string; approval_notes: NoteView[] } }
+    expect(out.confirmOrganizerCheck.status).toBe('pending_approval')
+    expect(out.confirmOrganizerCheck.approval_notes).toHaveLength(1)
+    expect(out.confirmOrganizerCheck.approval_notes[0]).toMatchObject({ step: 'organizer_check', note: 'Through the schema' })
+  })
+
+  it("does not show another company's note or another kind of document's note that carries the same id", async () => {
+    const { id } = await atCheckN()
+    await confirmN(id, 'Mine')
+    await pool.query(
+      `INSERT INTO approval_notes (company_id, entity_type, entity_id, step, note) VALUES ($1,'requisition',$2,'approve','Another company')`,
+      [OTHER_COMPANY_ID, id],
+    )
+    await pool.query(
+      `INSERT INTO approval_notes (company_id, entity_type, entity_id, step, note) VALUES ($1,'expense_claim',$2,'approve','A claim note')`,
+      [COMPANY_ID, id],
+    )
+    expect((await view(id, ctxFor('admin')))!.approval_notes.map((n) => n.note)).toEqual(['Mine'])
+  })
+
+  it("another company's administrator cannot read the requisition, so its notes stay out of reach", async () => {
+    const { id } = await atCheckN()
+    await confirmN(id, 'Private to this company')
+    expect(await view(id, foreign())).toBeNull()
   })
 })

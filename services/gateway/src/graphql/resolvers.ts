@@ -51,6 +51,7 @@ import {
 import { normalizeInvoiceUnit } from '../lib/invoiceUnit.js'
 import { assertInvoiceLineDescription } from '../lib/invoiceLineDescription.js'
 import { assertVendorNameFree } from '../lib/vendorName.js'
+import { addApprovalNote, listApprovalNotes, requireApprovalNote } from '../lib/approvalNotes.js'
 import {
   DIRECT_SUPPLY_DESTINATION,
   childPurchaseOrderPurpose,
@@ -38740,9 +38741,11 @@ const phase5MutationResolvers = {
   // notification (there's no further "next stage" position holder to ping
   // once approved/rejected) — only that part remains deferred.
 
-  approveRequisition: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
+  approveRequisition: async (_: unknown, args: { id: string; note?: string | null }, ctx: GQLContext) => {
     if (!ctx.auth) throw new Error('Unauthorized')
     const auth = ctx.auth as GWAuth
+    // Approval notes (migration 348): a note that is too long is refused before anything changes
+    const approvalNote = requireApprovalNote(args.note)
     const isAdmin = await hasProcurementAuthorityGW(auth)
     const isDeptHead = await userIsDeptHeadForRequisitionGW(auth.userId, args.id)
     const isApprover = await userIsAssignedApproverForRequisitionGW(auth.userId, args.id)
@@ -38836,6 +38839,15 @@ const phase5MutationResolvers = {
         undefined,
         actorPosition,
       )
+      if (approvalNote !== null)
+        await addApprovalNote(client, {
+          companyId: auth.companyId,
+          userId: auth.userId,
+          entityType: 'requisition',
+          entityId: args.id,
+          step: 'approve',
+          note: approvalNote,
+        })
       // Branches on whether any line still needs purchasing — a 100%-
       // stock requisition (no bought lines at all) skips items_bought
       // entirely and goes straight to sourcing, since there is no
@@ -41451,9 +41463,14 @@ const phase5MutationResolvers = {
   // (or an admin acting for him). He confirms it, and it goes on to the one approval (Pending approval), or sends it back to an
   // earlier step with flagged lines and a reason. Only a requisition that was never approved is in this mode; the purchases
   // review (Finance returns, and reviews left over from before the change) is the mutations below.
-  confirmOrganizerCheck: async (_: unknown, args: { requisitionId: string }, ctx: GQLContext) => {
+  confirmOrganizerCheck: async (
+    _: unknown,
+    args: { requisitionId: string; note?: string | null },
+    ctx: GQLContext,
+  ) => {
     if (!ctx.auth) throw new Error('Unauthorized')
     const auth = ctx.auth as GWAuth
+    const approvalNote = requireApprovalNote(args.note)
     const req = await loadRequisitionForOrganizerCheckGW(args.requisitionId, auth)
     const isAdmin = await hasProcurementAuthorityGW(auth)
     if (
@@ -41479,6 +41496,15 @@ const phase5MutationResolvers = {
         undefined,
         isAdmin ? 'admin' : 'organizer',
       )
+      if (approvalNote !== null)
+        await addApprovalNote(client, {
+          companyId: auth.companyId,
+          userId: auth.userId,
+          entityType: 'requisition',
+          entityId: args.requisitionId,
+          step: 'organizer_check',
+          note: approvalNote,
+        })
       await client.query('COMMIT')
     } catch (e) {
       await client.query('ROLLBACK')
@@ -41692,9 +41718,10 @@ const phase5MutationResolvers = {
 
   // A PO Admin (or an admin), never the organizer, approves: any over-tolerance purchase the organizer's edit brought back is
   // signed off with it, the purchase orders are created and the requisition moves to Sourcing.
-  approveReview: async (_: unknown, args: { requisitionId: string }, ctx: GQLContext) => {
+  approveReview: async (_: unknown, args: { requisitionId: string; note?: string | null }, ctx: GQLContext) => {
     if (!ctx.auth) throw new Error('Unauthorized')
     const auth = ctx.auth as GWAuth
+    const approvalNote = requireApprovalNote(args.note)
     const req = await loadRequisitionInReviewGW(args.requisitionId, auth, 'approval')
     const isAdmin = await hasProcurementAuthorityGW(auth)
     const isPoAdmin = await callerHasPOAdmin(auth.userId, auth.companyId)
@@ -41734,6 +41761,15 @@ const phase5MutationResolvers = {
               AND plp.over_tolerance=true AND plp.tolerance_approved_by IS NULL`,
           [args.requisitionId, auth.userId],
         )
+        if (approvalNote !== null)
+          await addApprovalNote(client, {
+            companyId: auth.companyId,
+            userId: auth.userId,
+            entityType: 'requisition',
+            entityId: args.requisitionId,
+            step: 'review_approval',
+            note: approvalNote,
+          })
       },
     })
     void notifyOrganizerReviewDecided(args.requisitionId, true)
@@ -45869,6 +45905,9 @@ Object.assign(resolvers, {
 // computing it, and a mutation's reply can never blank what the detail query loaded (playbook #34). Nullable in the schema.
 Object.assign(resolvers, {
   Requisition: {
+    // Approval notes (migration 348): every builder that returns a requisition shows them, oldest first (playbook #34).
+    approval_notes: async (parent: { id: string }, _args: unknown, ctx: GQLContext) =>
+      ctx.auth ? listApprovalNotes(ctx.auth.companyId, 'requisition', parent.id) : [],
     department_review: async (
       parent: {
         company_id?: string

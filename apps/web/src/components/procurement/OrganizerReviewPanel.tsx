@@ -20,6 +20,8 @@ import {
   type ReviewChangeReason,
 } from '../../lib/reviewReasons'
 import { AttachReceiptModal } from './AttachReceiptModal'
+import { ApproveWithNoteDialog } from '../approval/ApproveWithNoteDialog'
+import { noteToSend } from '../../lib/approvalNote'
 import { TakeFromStockModal } from './TakeFromStockModal'
 import { RowMenu } from './ListKit'
 import type { MenuItem } from './ListKit'
@@ -379,6 +381,8 @@ export function useOrganizerReview(
   } | null>(null)
   const [sendBackOpen, setSendBackOpen] = useState(false)
   const [rejectOpen, setRejectOpen] = useState(false)
+  // The approve button opens a dialog with an optional note first (migration 348, playbook #157).
+  const [approveOpen, setApproveOpen] = useState(false)
   const [reason, setReason] = useState('')
   // the store keeper's "no" on the items taken from stock: a reason the administrator reads
   const [stockRejectOpen, setStockRejectOpen] = useState(false)
@@ -431,9 +435,11 @@ export function useOrganizerReview(
     onError: failed,
   })
   const [approveReview, { loading: approving }] = useMutation(APPROVE_REVIEW, {
-    onCompleted: done(
-      reopened ? t('req.review.toastApprovedReopened') : t('req.review.toastApproved'),
-    ),
+    onCompleted: () => {
+      // closes only when the approval went through, so a refused one keeps the note that was typed
+      setApproveOpen(false)
+      done(reopened ? t('req.review.toastApprovedReopened') : t('req.review.toastApproved'))()
+    },
     onError: failed,
   })
   const [approveStock, { loading: approvingStock }] = useMutation(APPROVE_REVIEW_STOCK, {
@@ -654,6 +660,8 @@ export function useOrganizerReview(
     sendBack,
     rejectOpen,
     setRejectOpen,
+    approveOpen,
+    setApproveOpen,
     rejecting,
     rejectReview,
     stockRejectOpen,
@@ -2111,9 +2119,9 @@ export function OrganizerReviewPanel({ ctl, barSlot }: OrganizerReviewPanelProps
                 variant="solid"
                 loading={ctl.approving}
                 disabled={stockWaiting}
-                onClick={() =>
-                  void ctl.approveReview({ variables: { requisitionId: requisition.id } })
-                }
+                onClick={() => {
+                  ctl.setApproveOpen(true)
+                }}
               >
                 {ctl.reopened ? t('req.review.approveReopened') : t('req.review.approve')}
               </ActionButton>
@@ -2524,6 +2532,22 @@ export function OrganizerReviewPanel({ ctl, barSlot }: OrganizerReviewPanelProps
           />
         </div>
       </Modal>
+
+      {/* Approve, with an optional note that stays with the requisition (migration 348) */}
+      <ApproveWithNoteDialog
+        open={ctl.approveOpen}
+        title={ctl.reopened ? t('req.review.approveReopened') : t('req.review.approve')}
+        confirmLabel={ctl.reopened ? t('req.review.approveReopened') : t('req.review.approve')}
+        busy={ctl.approving}
+        onClose={() => {
+          ctl.setApproveOpen(false)
+        }}
+        onConfirm={(typed) =>
+          void ctl.approveReview({
+            variables: { requisitionId: requisition.id, ...noteToSend(typed) },
+          })
+        }
+      />
 
       <Modal
         open={ctl.rejectOpen}
