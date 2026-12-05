@@ -1,4 +1,6 @@
+import { useTranslation } from 'react-i18next'
 import { useTheme } from '../../theme/ThemeContext'
+import { formatDateTime, dateTimeAttr } from '../../lib/dateTime'
 import {
   getRequisitionLogActionLabel,
   getRequisitionLogActionTone,
@@ -37,6 +39,8 @@ export function ActivityTimeline({
   actionTone = getRequisitionLogActionTone,
 }: ActivityTimelineProps) {
   const { theme } = useTheme()
+  // subscribes the log to a language change, so the AM / PM marker follows it
+  const { i18n } = useTranslation()
   const toneColor = {
     success: theme.success,
     danger: theme.danger,
@@ -49,7 +53,7 @@ export function ActivityTimeline({
         const last = i === entries.length - 1
         const color = toneColor[actionTone(entry.action)]
         const who = entry.actor_name ?? systemActor
-        const when = entry.created_at.slice(0, 16).replace('T', ' ')
+        const when = formatDateTime(entry.created_at, i18n.resolvedLanguage)
         return (
           <li
             key={entry.id}
@@ -87,7 +91,7 @@ export function ActivityTimeline({
                 {who}
                 {entry.actor_position ? ` (${entry.actor_position})` : ''}
                 {' · '}
-                <time dateTime={entry.created_at}>{when}</time>
+                <time dateTime={dateTimeAttr(entry.created_at)}>{when}</time>
               </div>
               {entry.notes && (
                 <div
