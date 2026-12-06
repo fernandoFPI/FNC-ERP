@@ -5713,3 +5713,45 @@ Don't re-derive, check these first.
     verified in a browser. Tests: the "quantity of a split, short line and the 'was' lines" block in `OrganizerReviewLines.test.tsx`
     and the "Qty column of a split, short line" block in `RequisitionDetailReview.test.tsx`. Related to #41 (a number shown two ways
     on one page), #115 to #121 (the review), #129, #145 (the fork's two shapes).
+
+159. **Widening a column's limit is a layout change for everything that prints it: the invoice paginator kept "at least one row per
+    page, however tall", and a long description broke the printed letterhead invoice.** AW-INV-2026-0011 (Al Watanyia, a line with a
+    903-character description) printed 4 sheets for 3 pages: sheet 2 had no title block and no "Page N of M", its table ran up
+    over the letterhead's header, and page 1 was left with a gap. Cause chain: #153 turned `project_invoice_lines.description` from
+    `VARCHAR(500)` into `TEXT` with a 2,000-character rule, so a 903-character description could be saved for the first time (before,
+    it was refused), and the printed table has never had to hold a row that tall. The description column is only about 130 px wide, so
+    903 characters wrap to about 50 lines (about 180 mm), taller than the room on ANY page (138 mm on a continuation page).
+    `paginate()` placed the first row of a page however tall ("a page keeps at least one row, so this always terminates"), the row
+    carried `break-inside: avoid`, and Chrome could not fit it, so it pushed the whole row onto a fresh sheet that is a fragment of the
+    same page box (no top padding, no marker): exactly the symptom of #63. Not a data problem: the stored text really ended "...installation
+    is e" (cut before it was saved, likely when it was pasted; the client's completion certificate says "...excluded from our offer").
+    How to spot it: a printed invoice with more sheets than the markers say; a sheet whose first thing is the table head; a long
+    description; `SELECT max(char_length(description)) FROM project_invoice_lines`. Whenever a limit on a printed field is raised,
+    print the new worst case (here 2,000 characters) before shipping the limit (#153 did not).
+    Fix (print layout only, `invoiceHtml.ts`, the script inside the generated page): a row that is alone on its page and still too tall
+    has its description cut at a word boundary (binary search on the number of words that fit, measured with the same print geometry),
+    what fits stays on the page, and the rest comes back as a row of its own for the next page, repeated as often as needed. The first
+    piece keeps the number, quantity and prices; the pieces after it carry only text (their other cells are empty). A row that still fits
+    anywhere is moved whole as before, so ordinary invoices print exactly as they did (18 plain shapes: identical text on every sheet,
+    old code against new, in real Chrome). A row with other rows before it on its page moves to the next page first and is cut there only
+    if it is still too tall. When words can be cut but not even one fits under page 1's header block (a very tall Deliver To), the row
+    starts on page 2 and page 1's table (head only) is hidden; a row that is one unbreakable word taller than a page is left whole, as before.
+    Verified in real Chrome (a stand-in letterhead with the footer rising 25 and 41 mm, wire transfer with intermediary bank details): 79
+    PDFs, descriptions of 300, 600, 903, 1,500 and 2,000 characters as the first, only, middle or last row, plus two long rows and an
+    uncuttable word. For each: sheets equal the page markers, markers 1..M in order, a title block on every sheet, nothing but the title
+    in the top 55 mm, nothing in the stamp band, the cut description complete, once and in order (checked word by word). 78 of 79
+    clean; the one that is not (a 24-line delivery address) puts the ADDRESS block itself into the stamp band: the header boxes are not
+    paginated and that is older than this change, not fixed.
+    Traps met. (a) The script is inside a TS template literal: no backslash, backtick or dollar-brace in it, so the word split is
+    `split(' ')`, not a regex. (b) The stand-in layout of the pagination test measured a row by an `h=NNN` marker in its text, which a
+    cut destroys; it now also gives a row with 20 or more words a height by word count, and a test can give a block a fixed height
+    (`data-test-h`) to stand for the header boxes. (c) My own new `describe` sat outside the one with the `beforeEach` that installs
+    the stand-in layout, so every height was 0 and the tests failed for the wrong reason: copy the setup when adding a block next to
+    an existing one. (d) A first version moved an unbreakable tall row to page 2 as well, leaving page 1 empty; the fallback is limited
+    to rows whose words could have been cut. (e) PowerShell variable names are case-insensitive (#158); a Python or PowerShell check that
+    reads `FNC` in the stamp band is the stamp image's own text (#53).
+    Mutation-checked: 13 mutations on the script, 10 killed, 3 survive and are equivalent in practice (`hi = words.length`: the whole
+    text can never fit, so it is never chosen; not opening a page for the rest: the next loop pass opens one; "cut only when 2 words
+    fit": any 1 to 19 words are one height in the stand-in, so 1 word never is the answer). Not verified: the real company letterheads
+    (a stand-in was used), a physical print. Tests: the "row too tall for any page is split across pages" block in
+    `invoiceHtmlPagination.test.ts` (12, one older test rewritten for an unbreakable word). Related to #53, #63, #153.
