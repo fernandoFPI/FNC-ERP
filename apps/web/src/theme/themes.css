@@ -163,6 +163,22 @@ html, body, #root {
   }
 }
 
+/* ── Mixed Arabic and English in a text box ──────────────────── */
+
+/* A text box takes its direction from the page, so in an English page "Arabic, then English" read left to right put the
+   English to the RIGHT of the Arabic. unicode-bidi: plaintext lets each box take its direction from its own first strong
+   letter: Arabic first makes it right to left (right-aligned, and what is typed next continues to the LEFT of the Arabic),
+   English first stays left to right. A box with no letters yet falls back to the page's direction (so an empty box and its
+   placeholder sit where they always did, in both languages; dir="auto" would put them on the left in an Arabic page).
+   Only free-text boxes: number, date, email, phone, password and URL boxes are left to right whatever they hold, and a box
+   that sets its own dir keeps it. Applies to every text box in the app, including the raw ones that are not the shared Input. */
+input:not([type]):not([dir]),
+input[type='text']:not([dir]),
+input[type='search']:not([dir]),
+textarea:not([dir]) {
+  unicode-bidi: plaintext;
+}
+
 /* ── Animation keyframes ─────────────────────────────────────── */
 
 @keyframes fnc-shimmer {
