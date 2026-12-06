@@ -5684,3 +5684,32 @@ Don't re-derive, check these first.
     `approvalNote.test.ts`, `ApprovalNotesCard`, `ApproveWithNoteDialog`, `ExpenseClaimDetailApprovalNotes`,
     `ExpenseClaimReviewPageNotes`, `EmployeeAdvanceDetailApprovalNotes`, `RequisitionDetailApprovalNotes`, `ApprovalNotesInPopups`
     and the "approving with a note" block of `OrganizerReviewPanel.test.tsx`. Related to #34, #38, #57, #85, #112, #143.
+
+158. **A line that was split at the fork keeps one row on the requisition for two different things, and a "was" value is stored
+    whether or not it differs.** The organizer review of NY-REQ-2026-0042 (HDMI cable for the TV) showed Qty 2 beside a purchase of
+    3 @ 7,000 = 21,000, and "Qty: was 3" under it although the quantity was still 3. Nothing was wrong in the data. History: ordered 6,
+    an admin edit made it 5, bought 5; in the first review the organizer lowered the purchase to 3 and the 2 not bought were accepted
+    as short. When the purchase orders were made the line SPLIT (the fork's second shape, #145): the order line holds the 3 (received
+    3), and the original requisition line stays behind as the short part (ordered 2, `short_marked_at` set, total 0, on no order), with
+    the purchase record still pointing at it (`po_line_purchases.po_line_id` is the requisition line). Finance then returned the order,
+    the review reopened, and its table draws the requisition line: the Qty column printed the row's own ordered quantity (2) while the
+    Bought cell, built from the purchases, said 3. Second symptom, same row: the server stores `review_original_qty` AND
+    `review_original_price` together at the first edit of a purchase (the 2 Dec price fix 6,999 to 7,000 also stored "qty was 3"), and
+    the details printed a "was" for every stored value without comparing it with the current one.
+    How to spot it: a review row whose Qty disagrees with the purchase beside it; a requisition line with `short_marked_at` AND a
+    purchase hanging off it; a "was X" equal to the current value. Query: `po_lines` of the requisition with `short_marked_at IS NOT NULL`
+    joined to `po_line_purchases`.
+    Fix (display only, no data or schema change): `reviewLineBoughtQty` (`OrganizerReviewPanel.tsx`) returns the quantity bought
+    for a line that is short-marked and has purchases, and the requisition page's Qty column uses it only while a review is active; a
+    line not marked short keeps its ordered quantity, so the first review still reads "ordered 5, bought 3", and a short line with no
+    purchase keeps its own. `purchaseQtyDiffers` and `purchasePriceDiffers` decide whether the details print "Qty: was" and
+    "Unit price: was" (the price compares the price that counts, with a tolerance of 0.00005 and the currency; a currency change counts
+    on its own). The "Changed" chip still follows the stored marks (the server clears them when everything is back to the start), so it
+    was right all along. Not changed, noticed: the order line on the returned order still held the old price and total (6,999 and 27,000)
+    until the review is approved and the reapply recomputes it; why that total was 27,000 was not traced.
+    Traps met: PowerShell variable names are case-insensitive, so `$BK` (the backup folder) and `$bk` (the hashtable of backups) were
+    ONE variable and the mutation runner aborted at its backup step (before any mutation, which is the only reason it was harmless);
+    name them differently. All 17 new tests passed on the first run, so the 12-mutation check came before any claim (all killed). Not
+    verified in a browser. Tests: the "quantity of a split, short line and the 'was' lines" block in `OrganizerReviewLines.test.tsx`
+    and the "Qty column of a split, short line" block in `RequisitionDetailReview.test.tsx`. Related to #41 (a number shown two ways
+    on one page), #115 to #121 (the review), #129, #145 (the fork's two shapes).
