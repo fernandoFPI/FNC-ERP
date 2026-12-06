@@ -606,3 +606,57 @@ describe('a line Finance flagged when it sent its purchase order back (playbook 
     expect(r.getAttribute('style') ?? '').not.toMatch(/border-inline-start: 4px solid/)
   })
 })
+
+describe('the Qty column of a split, short line (playbook #158)', () => {
+  // The HDMI cable of NY REQ-2026-0042: ordered 5, bought 3, the 2 not bought accepted as short. The line left on the requisition
+  // after the purchase orders were made says 2, and its purchase of 3 hangs off it. The review row must read 3.
+  const [first] = lineBase().purchases
+  const split = (over: Record<string, unknown> = {}) => ({
+    description: 'HDMI cable for the TV',
+    qty: '2',
+    short_marked_at: '2026-11-26T12:30:00Z',
+    currency_code: 'IQD',
+    purchases: [{ ...first, qty: '3', actual_unit_price: '7000', currency_code: 'IQD' }],
+    ...over,
+  })
+  const rowOfCable = () => {
+    const r = screen.getByText('HDMI cable for the TV').closest('tr')
+    if (!r) throw new Error('no row')
+    return r
+  }
+
+  it('reads the quantity that was bought (3) in the review, not the short part (2)', async () => {
+    lineOver = split()
+    await open('organizer_review')
+    const r = rowOfCable()
+    expect(within(r).getByText('3 pc')).toBeInTheDocument()
+    expect(within(r).queryByText('2 pc')).toBeNull()
+  })
+
+  it('does the same in a review that is waiting for approval', async () => {
+    lineOver = split()
+    await open('review_approval')
+    expect(within(rowOfCable()).getByText('3 pc')).toBeInTheDocument()
+  })
+
+  it('keeps the ordered quantity of a line that was not marked short (ordered 10, bought 4 reads 10)', async () => {
+    lineOver = split({ qty: '10', short_marked_at: null, description: 'HDMI cable for the TV' })
+    await open('organizer_review')
+    const r = rowOfCable()
+    expect(within(r).getByText('10 pc')).toBeInTheDocument()
+  })
+
+  it('keeps the own quantity of a short line that has no purchase', async () => {
+    lineOver = split({ purchases: [] })
+    await open('organizer_review')
+    expect(within(rowOfCable()).getByText('2 pc')).toBeInTheDocument()
+  })
+
+  it('draws the line as it always did when there is no review (the control for the first test)', async () => {
+    lineOver = split()
+    await open('sourcing', null)
+    const r = rowOfCable()
+    expect(within(r).getByText('2 pc')).toBeInTheDocument()
+    expect(within(r).queryByText('3 pc')).toBeNull()
+  })
+})

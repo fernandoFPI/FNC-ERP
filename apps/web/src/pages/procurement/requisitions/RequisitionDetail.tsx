@@ -75,6 +75,7 @@ import {
   ReviewPurchasesCell,
   ReviewSummaryStrip,
   financeFlaggedPurchases,
+  reviewLineBoughtQty,
   reviewLineTotals,
   useOrganizerReview,
 } from '../../../components/procurement/OrganizerReviewPanel'
@@ -1467,11 +1468,16 @@ export default function RequisitionDetail() {
     {
       key: 'qty',
       header: t('req.detail.qty'),
-      render: (l) => (
-        <span style={{ fontSize: '13px' }}>
-          {fmtN(l.qty)} {l.uom ?? ''}
-        </span>
-      ),
+      render: (l) => {
+        // A split line left behind as "short" keeps only the short part as its ordered quantity; during the review the
+        // purchase on it is what counts (playbook #158)
+        const bought = reviewCtl.active ? reviewLineBoughtQty(l) : null
+        return (
+          <span style={{ fontSize: '13px' }}>
+            {bought !== null ? fmtN(bought) : fmtN(l.qty)} {l.uom ?? ''}
+          </span>
+        )
+      },
     },
     // A direct supply has no store, market or verified price: the price typed when it was created is the one the
     // approver judges, so it gets a column of its own (in the line's own currency, never converted).
