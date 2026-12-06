@@ -5775,3 +5775,31 @@ Don't re-derive, check these first.
     (b) A permission that hides a control with no explanation looks like a broken control; the Items Bought page does say "only a buyer
     position holder..." at the top, but a person looking at a row does not read the top. Not changed: a per-row note where the entry area
     would be. Related to #24 (a queue and the gate it mirrors), #114 (the move) and #130.
+
+161. **Mixed Arabic and English in one text box: the box takes the page's direction, so English typed after Arabic lands on the
+    wrong side. One CSS rule fixes every box, and `dir="auto"` was the wrong tool.** In an English page, typing Arabic and then
+    switching to English put the English to the RIGHT of the Arabic (the box is left to right, the Arabic run is laid out right to
+    left inside it, and what follows in reading order goes after it, on its right). People writing Arabic expect the English to
+    continue to the LEFT of it. Nothing in the shared `Input`, `Textarea` or the searchable select's search box set a direction.
+    Fix (CSS only, `theme/themes.css`, one rule): `unicode-bidi: plaintext` on `input` with no type, `type="text"`, `type="search"`,
+    and `textarea`, none of them with their own `dir`. Each box then takes its direction from its own first strong letter: Arabic
+    first makes it right to left and right aligned (English typed next continues to the left of the Arabic), English first stays left
+    to right, and a box with no letters yet falls back to the page's direction. Because it is a stylesheet rule it covers every text
+    box in the app, the raw ones that are not the shared `Input` included, and no component changed.
+    Why not `dir="auto"` (checked side by side in real Chrome, both a left to right and a right to left page): it does the same for
+    Arabic-first text, but an EMPTY box with `dir="auto"` is left to right even in an Arabic page, so its placeholder jumped to the
+    left; `unicode-bidi: plaintext` keeps the placeholder where the page puts it. It would also have needed a JavaScript value check in
+    each component, and a prefix or suffix drawn with `inset-inline-*` would have followed the box's flipped direction. Not covered on
+    purpose: number, date, time, email, tel, URL and password boxes (left to right whatever they hold), checkboxes and the like, and a
+    box that sets its own `dir` (a code field can force `ltr`).
+    How to spot it: Arabic text followed by English or digits that sit on the wrong side; any new input type or component that draws
+    its own box (a `contentEditable`, a custom editor) is not covered by this rule and needs `unicode-bidi: plaintext` of its own.
+    Verified in real Chrome with the real stylesheet (an English and an Arabic page): the boxes that should match do, and number, email
+    and own-`dir` boxes do not; Arabic first gives "X2" on the left of the Arabic in both pages, English first stays left to right,
+    empty placeholders sit per the page direction. Not verified: Safari and Firefox (both support the property), and a physical phone.
+    Traps met: the test pulls the rule's selector out of the real CSS and asks which elements it matches (jsdom does not apply
+    stylesheets), and my first parser found the property name inside the explanatory comment above the rule: find the rule by its
+    selector. A literal `new URL('../x', import.meta.url)` in a Vitest file is rewritten and refused (#88): read the file through a
+    helper. Mutation-checked: 9 mutations (property, each selector, the `dir` exclusion, number boxes, every input, a forced direction),
+    all killed. Tests: `theme/__tests__/textDirection.test.tsx` (9). Related to #25 (RTL and i18n conventions), #80 (put `dir` on the
+    inline text, not on the block).
