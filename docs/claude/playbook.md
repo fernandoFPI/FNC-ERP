@@ -5755,3 +5755,23 @@ Don't re-derive, check these first.
     fit": any 1 to 19 words are one height in the stand-in, so 1 word never is the answer). Not verified: the real company letterheads
     (a stand-in was used), a physical print. Tests: the "row too tall for any page is split across pages" block in
     `invoiceHtmlPagination.test.ts` (12, one older test rewritten for an unbreakable word). Related to #53, #63, #153.
+
+160. **Clearing a reference when a record is moved can silently take away the right to act on it, because positions are scoped by
+    that reference, and a screen that is hidden for lack of the right says nothing.** NF-REQ-2026-0186 (moved from Yakam to Factory in
+    #114) showed no way to record a purchase on line 22, Emergency Light Levant ("the dropdown is not working"). The page draws a
+    line's entry area only when the viewer is an administrator or holds the Buyer position for THAT requisition
+    (`userHasPositionForRequisitionGW`: a position matches by project, department, branch, or, with no scope at all, company-wide).
+    Sinan Toza, the procurement officer on the line, holds Buyer only for one branch (Erbil Office). The move had cleared the
+    requisition's branch (the old one was Yakam's), so his position no longer matched, and nothing on the row said why. It was the only
+    one of 273 Factory requisitions with no branch; the other 272 are all Erbil Office, Factory's only branch.
+    How to spot it: "I cannot do X on one document and can on its neighbours"; compare the document's scope columns (`branch_id`,
+    `project_id`, the organizer's department) with the viewer's `po_position_assignments`; a document with a NULL scope column that its
+    siblings all have. Query: `SELECT branch_id IS NULL, count(*) FROM requisitions WHERE company_id = ... GROUP BY 1`.
+    Fix (data, one row, production 2026-12-06): `branch_id` set to Erbil Office after a `pg_dump`, a rehearsal that rolled back, one
+    guarded transaction (aborts unless the requisition is still at Items Bought with no branch and Factory has exactly one active branch,
+    Erbil Office) and one `audit_log` row (`restore_requisition_branch`, old and new value), re-read on a second connection. No code change.
+    Lessons. (a) When a data move clears a column, list what READS that column before choosing "clear": here a scoped permission. The
+    move had been done at the user's choice ("branch cleared") and I did not say what that would do to the people who buy for this branch.
+    (b) A permission that hides a control with no explanation looks like a broken control; the Items Bought page does say "only a buyer
+    position holder..." at the top, but a person looking at a row does not read the top. Not changed: a per-row note where the entry area
+    would be. Related to #24 (a queue and the gate it mirrors), #114 (the move) and #130.
