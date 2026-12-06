@@ -15,6 +15,8 @@ const FIRST_PAGE_BUDGET = (297 - 54 - 85) * PX_PER_MM // 597 px
 const OTHER_PAGE_BUDGET = (297 - 74 - 85) * PX_PER_MM // 521 px
 const BAR = 40 // the head row, like every other row unless it says otherwise
 const SECTION = 120 // one totals / payment section
+const LONG_WORDS = 20 // a description of at least this many words is as tall as its text
+const WORD_PX = 3 // one word of a long description
 
 function line(n: number, h: number): InvoiceLine {
   return {
@@ -57,10 +59,18 @@ function invoice(
 
 // ── stand-in layout ──────────────────────────────────────────────────────────
 function heightOf(el: Element): number {
+  // a block the test gave a height of its own (the header boxes above the lines table have none in the stand-in layout)
+  const fixed = el.getAttribute('data-test-h')
+  if (fixed) return Number(fixed)
   if (el.tagName === 'TR') {
     if (!el.closest('table.inv-lines')) return 0
     const m = /h=(\d+)/.exec(el.textContent)
-    return m ? Number(m[1]) : BAR
+    if (m) return Number(m[1])
+    // A long description is as tall as its text (the real column wraps it), so cutting words off it makes it shorter.
+    const words = ((el as HTMLTableRowElement).cells.item(1)?.textContent ?? '')
+      .split(' ')
+      .filter(Boolean).length
+    return words >= LONG_WORDS ? BAR + words * WORD_PX : BAR
   }
   if (el.classList.contains('js-trailing-section')) return SECTION
   return Array.from(el.children).reduce((sum, c) => sum + heightOf(c), 0)
@@ -77,6 +87,34 @@ function topOf(el: Element): number {
   }
   return top
 }
+
+// An invoice whose lines carry the given descriptions (the heights of a long one come from its word count).
+function invoiceOfDescriptions(descriptions: string[]): string {
+  const data: InvoiceRenderData = {
+    invoiceNumber: 'INV-1',
+    status: 'issued',
+    invoiceDate: '2026-11-01',
+    dueDate: '2026-12-01',
+    billingMethod: 'fixed_lump_sum',
+    paymentTermsDays: 30,
+    currencyCode: 'USD',
+    companyLetterheadImage: 'data:image/png;base64,AAAA',
+    grossTotal: 10,
+    retentionAmount: 0,
+    retentionPct: 0,
+    netPayable: 10,
+    lines: descriptions.map((d, i) => ({ ...line(i + 1, BAR), description: d })),
+  }
+  return buildInvoiceHTML(data, null, 'cash', null, null)
+}
+// The same invoice with a block of the given height in front of the first page's lines table: the header boxes (Deliver To, Bill To...).
+function withTallHeader(html: string, px: number): string {
+  const at = html.lastIndexOf('<table class="inv-lines"')
+  if (at < 0) throw new Error('no lines table')
+  return `${html.slice(0, at)}<div data-test-h="${px}"></div>${html.slice(at)}`
+}
+const words = (n: number, prefix = 'w'): string =>
+  Array.from({ length: n }, (_, i) => `${prefix}${i + 1}`).join(' ')
 
 function find<T extends Element>(root: ParentNode, selector: string): T {
   const el = root.querySelector<T>(selector)
@@ -271,8 +309,8 @@ describe('letterhead invoice pagination', () => {
     )
   })
 
-  it('terminates on a row taller than a whole page and keeps every row', () => {
-    load(invoice([BAR, 2000, BAR]))
+  it('terminates on a row taller than a whole page that cannot be cut (one unbreakable word), and keeps every row', () => {
+    load(invoiceOfDescriptions(['row1', 'row2_h=2000', 'row3']))
     const p = pages()
     expect(p.map((x) => x.rows)).toEqual([[1], [2], [3]])
   })
@@ -480,5 +518,132 @@ describe('letterhead invoice markup', () => {
     expect(first?.getAttribute('style')).toContain('border-top:1px solid #e5e5e5')
     expect(first?.textContent).toContain('INV-1')
     expect(doc.querySelectorAll('tfoot').length).toBeGreaterThan(0)
+  })
+})
+
+describe('a row too tall for any page is split across pages (playbook #159)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers() // the script arms a fallback timer
+    mockLayout()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+    document.body.innerHTML = ''
+    document.documentElement.className = ''
+    document.documentElement.removeAttribute('style')
+  })
+
+  // AW-INV-2026-0011: one line with a 903-character description. In the narrow description column it is taller than the room on
+  // any page, and it used to be left whole: Chrome pushed it onto a bare sheet (no title block, no page number, over the letterhead
+  // header) and page 1 was left with a gap. Now its description is cut at a word boundary and continues on the next page.
+  const allText = (): string[] =>
+    Array.from(document.querySelectorAll<HTMLTableRowElement>('table.inv-lines tbody tr')).map(
+      (r) => r.cells[1].textContent,
+    )
+  const rowsOf = () =>
+    Array.from(document.querySelectorAll<HTMLTableRowElement>('table.inv-lines tbody tr'))
+  const pageBudgets = () =>
+    pages().map((p, i) => (i === 0 ? FIRST_PAGE_BUDGET : OTHER_PAGE_BUDGET) - p.tableBottom)
+
+  it('cuts a long description so that every piece fits its page, and keeps all of the text once and in order', () => {
+    const text = words(400)
+    load(invoiceOfDescriptions([text]))
+    expect(allText().join(' ')).toBe(text)
+    expect(allText().length).toBeGreaterThan(2)
+    // room left on every page is not negative: no table reaches into the band of the stamp
+    for (const room of pageBudgets()) expect(room).toBeGreaterThanOrEqual(-1)
+  })
+
+  it('keeps the quantity and the prices on the first piece only', () => {
+    load(invoiceOfDescriptions([words(400), 'short']))
+    const rows = rowsOf()
+    const pieces = rows.slice(0, rows.length - 1)
+    expect(pieces.length).toBeGreaterThan(1)
+    expect(pieces[0].cells[0].textContent).toBe('1')
+    expect(pieces[0].cells[2].textContent).toBe('1')
+    for (const cont of pieces.slice(1)) {
+      for (const c of [0, 2, 3, 4, 5, 6]) expect(cont.cells[c].textContent).toBe('')
+    }
+  })
+
+  it('fills the first page before continuing (no gap under the header)', () => {
+    load(invoiceOfDescriptions([words(400)]))
+    const first = pages()[0]
+    expect(first.rows).toEqual([1])
+    // the first page's table is nearly as tall as the room it has
+    expect(first.tableBottom).toBeGreaterThan(FIRST_PAGE_BUDGET - 60)
+  })
+
+  it('gives every page a page number, and the pieces continue on the pages after the first', () => {
+    load(invoiceOfDescriptions([words(400), 'short']))
+    const p = pages()
+    expect(p.length).toBeGreaterThanOrEqual(3)
+    p.forEach((x, i) => {
+      expect(x.footer).toBe(`Page ${i + 1} of ${p.length}`)
+    })
+    // every page but the last says it continues
+    expect(p.map((x) => x.continued)).toEqual(p.map((_, i) => i < p.length - 1))
+  })
+
+  it('lets the next row follow the last piece on the same page when it fits', () => {
+    load(invoiceOfDescriptions([words(400), 'short']))
+    const withRows = pages().filter((x) => x.rows.length > 0)
+    const last = withRows[withRows.length - 1]
+    // the last page with rows holds the tail of the long description (a piece, no number) and then the next line
+    expect(last.rows).toEqual([0, 2])
+  })
+
+  it('splits a description taller than several pages into as many pieces as it needs', () => {
+    const text = words(1500)
+    load(invoiceOfDescriptions([text]))
+    expect(allText().join(' ')).toBe(text)
+    expect(pages().length).toBeGreaterThanOrEqual(4)
+    for (const room of pageBudgets()) expect(room).toBeGreaterThanOrEqual(-1)
+  })
+
+  it('does not touch a row that fits, even a tall one', () => {
+    load(invoiceOfDescriptions([words(60), words(60, 'v'), words(60, 'u')]))
+    const rows = rowsOf()
+    expect(rows).toHaveLength(3)
+    for (const r of rows) expect(r.cells[0].textContent).not.toBe('')
+  })
+
+  it('starts a row on the next page when a row before it already fills this one, then cuts it there', () => {
+    load(invoiceOfDescriptions(['first', words(400)]))
+    const p = pages()
+    expect(p[0].rows).toEqual([1])
+    expect(allText().slice(1).join(' ')).toBe(words(400))
+  })
+
+  it('leaves a single word that is taller than a page alone', () => {
+    load(invoiceOfDescriptions(['row1_h=3000']))
+    // (the totals still move to a page of their own after a row this tall, as they always did)
+    expect(
+      pages()
+        .map((x) => x.rows)
+        .filter((r) => r.length > 0),
+    ).toEqual([[1]])
+    expect(pages()[0].rows).toEqual([1])
+  })
+
+  it('starts the row on the next page, and draws no table head on the first, when not even one word fits under a tall header', () => {
+    const text = words(400)
+    load(withTallHeader(invoiceOfDescriptions([text]), 590))
+    const first = find<HTMLTableElement>(document, '.page > table.inv-lines')
+    expect(first.style.display).toBe('none') // no orphan table head on a page that holds no row
+    expect(pages()[0].rows).toEqual([])
+    expect(allText().join(' ')).toBe(text)
+    expect(pages()[1].rows[0]).toBe(1)
+  })
+
+  it('fills what is left under a header that leaves room for a few words, then continues', () => {
+    const text = words(400)
+    load(withTallHeader(invoiceOfDescriptions([text]), 300))
+    const first = find<HTMLTableElement>(document, '.page > table.inv-lines')
+    expect(first.style.display).not.toBe('none')
+    expect(pages()[0].rows).toEqual([1])
+    expect(allText().join(' ')).toBe(text)
+    expect(allText().length).toBeGreaterThan(2)
   })
 })

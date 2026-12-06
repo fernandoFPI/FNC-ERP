@@ -676,21 +676,78 @@ export function buildInvoiceHTML(
       var pages = [root];
       var tables = [firstTable];
       var cur = 0;
+
+      function openNextPage() {
+        var next = newLinesPage(firstTable);
+        root.appendChild(next);
+        pages.push(next);
+        tables.push(next.querySelector('table.inv-lines'));
+        cur++;
+      }
+
+      // A row too tall for ANY page (a description of several hundred characters in a narrow column): its description is cut at
+      // a word boundary so that what fits stays on this page, and the rest comes back as a row of its own for the next page.
+      // The quantity and the prices stay with the first piece; the pieces after it carry only text. Returns the rest, or null
+      // when nothing can be cut (one word is already too much here, or the text is a single word).
+      function splitRow(row) {
+        var cell = row.cells[1];
+        if (!cell) return null;
+        var words = cell.textContent.split(' ');
+        if (words.length < 2) return null;
+        var lo = 0; // the most words known to fit
+        var hi = words.length - 1; // at least one word is left for the rest
+        while (lo < hi) {
+          var mid = Math.ceil((lo + hi) / 2);
+          cell.textContent = words.slice(0, mid).join(' ');
+          if (overflows(pages[cur], tables[cur])) hi = mid - 1;
+          else lo = mid;
+        }
+        if (lo < 1) {
+          cell.textContent = words.join(' ');
+          return null;
+        }
+        cell.textContent = words.slice(0, lo).join(' ');
+        var rest = row.cloneNode(true);
+        for (var c = 0; c < rest.cells.length; c++) {
+          rest.cells[c].textContent = c === 1 ? words.slice(lo).join(' ') : '';
+        }
+        return rest;
+      }
+
       for (var k = 0; k < rows.length; k++) {
-        var tbody = tables[cur].tBodies[0];
-        tbody.appendChild(rows[k]);
-        // A page keeps at least one row, however tall, so this always terminates.
-        if (tbody.rows.length > 1 && overflows(pages[cur], tables[cur])) {
-          tbody.removeChild(rows[k]);
-          var next = newLinesPage(firstTable);
-          root.appendChild(next);
-          pages.push(next);
-          tables.push(next.querySelector('table.inv-lines'));
-          cur++;
-          tables[cur].tBodies[0].appendChild(rows[k]);
+        var pending = rows[k];
+        var tries = 0;
+        // Every pass either places the row, opens a page, or cuts words off it, so this ends; the counter is only a backstop.
+        while (pending && tries++ < 500) {
+          var tbody = tables[cur].tBodies[0];
+          tbody.appendChild(pending);
+          if (!overflows(pages[cur], tables[cur])) break;
+          if (tbody.rows.length > 1) {
+            // Other rows are already here: this one starts the next page.
+            tbody.removeChild(pending);
+            openNextPage();
+            continue;
+          }
+          // Alone on the page and still too tall.
+          var cuttable = !!pending.cells[1] && pending.cells[1].textContent.split(' ').length > 1;
+          var rest = splitRow(pending);
+          if (rest) {
+            openNextPage();
+            pending = rest;
+            continue;
+          }
+          if (cur === 0 && cuttable) {
+            // Words could be cut but not even one fits under the first page's header block: the row starts the next page.
+            tbody.removeChild(pending);
+            openNextPage();
+            continue;
+          }
+          break; // a single unbreakable word taller than a page: left as it is
         }
       }
 
+      // The first page may hold nothing but the header boxes (the table's head alone would be an orphan).
+      if (tables[0].tBodies[0].rows.length === 0) tables[0].style.display = 'none';
       tables[0].style.marginBottom = cur === 0 ? '28px' : '0';
       pages[cur].id = 'page-last';
       tables[cur].parentNode.insertBefore(trailing, tables[cur].nextSibling);
