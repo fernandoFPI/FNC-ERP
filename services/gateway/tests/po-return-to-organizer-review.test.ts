@@ -49,11 +49,11 @@ const server = new ApolloServer<TestCtx>({ typeDefs, resolvers })
 type Mut = Record<string, (...a: unknown[]) => Promise<unknown>>
 const M = resolvers.Mutation as unknown as Mut
 
-async function makeReceipt(): Promise<string> {
+async function makeReceipt(uploader: keyof typeof userIds = 'admin'): Promise<string> {
   const f = await pool.query<{ id: string }>(
     `INSERT INTO files (company_id, uploaded_by, file_key, original_filename, mime_type, size_bytes, category, status)
      VALUES ($1,$2,$3,'receipt.jpg','image/jpeg',1024,'attachment','uploaded') RETURNING id`,
-    [COMPANY_ID, userIds.admin, `${FILE_PREFIX}${Date.now()}-${Math.random().toString(36).slice(2, 8)}`],
+    [COMPANY_ID, userIds[uploader], `${FILE_PREFIX}${Date.now()}-${Math.random().toString(36).slice(2, 8)}`],
   )
   return f.rows[0]!.id
 }
@@ -842,5 +842,124 @@ describe('the lines Finance flags when it sends a purchase order back (playbook 
     expect((await poRow(f.poA)).status).toBe('finance_review')
     expect((await purchasesSeenByOrganizer(f.reqId)).every((p) => p.finance_flag_reason === null)).toBe(true)
     expect((await flagsOf(f.poA)).every((l) => l.audit_status === 'pending')).toBe(true)
+  })
+})
+
+describe('the note on the order says what changed, to what, and why (playbook #167)', () => {
+  const noteOf = async (poId: string): Promise<string> => {
+    const r = await pool.query<{ notes: string }>(
+      `SELECT notes FROM po_approval_log WHERE po_id=$1 AND action IN ('resubmit_to_finance','reopen_receiving')
+        ORDER BY created_at DESC LIMIT 1`,
+      [poId],
+    )
+    return r.rows[0]!.notes
+  }
+
+  it('lists a price change with the old and the new price and total, and the reason the organizer gave', async () => {
+    const f = await reachFinanceReview()
+    await send(f.poA)
+    await M.editReviewPurchase(null, { reason: 'Vendor corrected the invoice', purchaseId: f.purchases[0], actualUnitPrice: 45 }, ctxFor('organizer'))
+    await passReview(f.reqId, ctxFor('organizer'))
+    const note = await noteOf(f.poA)
+    expect(note).toContain('1 line(s) changed, 0 added')
+    expect(note).toContain('"Return item 1": price 40 → 45 USD; total 200 → 225 USD. Reason: Vendor corrected the invoice')
+    // the line that did not change is not mentioned
+    expect(note).not.toContain('Return item 2')
+  })
+
+  it('lists a changed quantity with the old and new quantity and the total', async () => {
+    const f = await reachFinanceReview()
+    await send(f.poA)
+    await M.editReviewPurchase(null, { reason: 'Two more were bought', purchaseId: f.purchases[1], qty: 7 }, ctxFor('organizer'))
+    await passReview(f.reqId, ctxFor('organizer'))
+    const note = await noteOf(f.poA)
+    expect(note).toContain('"Return item 2": quantity 5 → 7 pc; total 200 → 280 USD. Reason: Two more were bought')
+  })
+
+  it('lists an added item with its quantity, price and total, and the reason', async () => {
+    const f = await reachFinanceReview()
+    await send(f.poA)
+    await M.addReviewLine(
+      null,
+      {
+        input: {
+          reason: 'Bought on site and forgotten',
+          requisitionId: f.reqId,
+          description: 'Forgotten gasket',
+          qty: 2,
+          uom: 'pc',
+          vendorId: vendorA,
+          actualUnitPrice: 10,
+          currencyCode: 'USD',
+          receiptFileId: await makeReceipt(),
+        },
+      },
+      ctxFor('organizer'),
+    )
+    await passReview(f.reqId, ctxFor('organizer'))
+    const note = await noteOf(f.poA)
+    expect(note).toContain('0 line(s) changed, 1 added')
+    expect(note).toContain('• Added "Forgotten gasket": 2 pc at 10 USD = 20 USD. Reason: Bought on site and forgotten')
+  })
+
+  it('lists a removed item with its quantity, what had been bought and why it was removed', async () => {
+    const f = await reachFinanceReview()
+    await send(f.poA)
+    await M.removeReviewLine(null, { requisitionId: f.reqId, lineId: f.lines[1], reason: 'Not delivered by the vendor' }, ctxFor('organizer'))
+    await passReview(f.reqId, ctxFor('organizer'))
+    const note = await noteOf(f.poA)
+    expect(note).toContain('• Removed "Return item 2" (quantity 5 pc).')
+    expect(note).toContain('It had been bought: 5 at 40 USD')
+    expect(note).toContain('Reason: Not delivered by the vendor')
+  })
+
+  it('lists a replaced receipt with the old file name', async () => {
+    const f = await reachFinanceReview()
+    await send(f.poA)
+    await M.replaceReviewPurchaseReceipt(null, { reason: 'The first photo was blurred', purchaseId: f.purchases[0], fileId: await makeReceipt('organizer') }, ctxFor('organizer'))
+    await passReview(f.reqId, ctxFor('organizer'))
+    const note = await noteOf(f.poA)
+    expect(note).toContain('• "Return item 1": receipt replaced (was receipt.jpg, now receipt.jpg). Reason: The first photo was blurred')
+  })
+
+  it('keeps the head line for an order with nothing to list, and gives each order only its own changes', async () => {
+    const f = await reachFinanceReview()
+    await send(f.poA)
+    await send(f.poB, 'second order too')
+    await M.editReviewPurchase(null, { reason: 'Price fix', purchaseId: f.purchases[0], actualUnitPrice: 45 }, ctxFor('organizer'))
+    await passReview(f.reqId, ctxFor('organizer'))
+    expect(await noteOf(f.poA)).toContain('price 40 → 45 USD')
+    const other = await noteOf(f.poB)
+    expect(other).toContain('0 line(s) changed, 0 added')
+    expect(other).not.toContain('→')
+  })
+})
+
+describe('a removal with two orders held is listed on the order of the vendor it was bought from (playbook #167)', () => {
+  it('shows the removed item on its own order and not on the other', async () => {
+    const f = await reachFinanceReview()
+    await send(f.poA)
+    await send(f.poB, 'second order too')
+    await M.removeReviewLine(null, { requisitionId: f.reqId, lineId: f.lines[1], reason: 'Not delivered by the vendor' }, ctxFor('organizer'))
+    await passReview(f.reqId, ctxFor('organizer'))
+    const noteA = (await pool.query<{ notes: string }>(`SELECT notes FROM po_approval_log WHERE po_id=$1 AND action IN ('resubmit_to_finance','reopen_receiving') ORDER BY created_at DESC LIMIT 1`, [f.poA])).rows[0]!.notes
+    const noteB = (await pool.query<{ notes: string }>(`SELECT notes FROM po_approval_log WHERE po_id=$1 AND action IN ('resubmit_to_finance','reopen_receiving') ORDER BY created_at DESC LIMIT 1`, [f.poB])).rows[0]!.notes
+    expect(noteA).toContain('• Removed "Return item 2"')
+    expect(noteB).not.toContain('Removed')
+  })
+})
+
+describe('a removal is listed once, in the review it happened in (playbook #167)', () => {
+  it('a second round after a removal does not list the old removal again', async () => {
+    const f = await reachFinanceReview()
+    await send(f.poA)
+    await M.removeReviewLine(null, { requisitionId: f.reqId, lineId: f.lines[1], reason: 'Not delivered by the vendor' }, ctxFor('organizer'))
+    await passReview(f.reqId, ctxFor('organizer'))
+    await send(f.poA, 'second round')
+    await M.editReviewPurchase(null, { reason: 'Price fix', purchaseId: f.purchases[0], actualUnitPrice: 45 }, ctxFor('organizer'))
+    await passReview(f.reqId, ctxFor('organizer'))
+    const note = (await pool.query<{ notes: string }>(`SELECT notes FROM po_approval_log WHERE po_id=$1 AND action IN ('resubmit_to_finance','reopen_receiving') ORDER BY created_at DESC LIMIT 1`, [f.poA])).rows[0]!.notes
+    expect(note).toContain('price 40 → 45 USD')
+    expect(note).not.toContain('Removed')
   })
 })
