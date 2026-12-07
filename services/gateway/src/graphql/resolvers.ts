@@ -37,6 +37,29 @@ import {
 } from '../lib/bidPackages.js'
 import { notifyProjectFileUploadGW, notifyProjectEventGW } from '../lib/projectNotify.js'
 import {
+  MESSAGE_ATTACHMENT_ENTITY_TYPE,
+  checkFileIds,
+  checkMessageFile,
+  type ConversationAttachment,
+  type MessageFileRow,
+} from '../lib/conversationAttachments.js'
+import {
+  CONVERSATION_LIMIT,
+  checkMessageBody,
+  checkWrittenText,
+  countUnread,
+  lineLabelFor,
+  mergeConversation,
+  messageRecipients,
+  parseDocumentType,
+  questionCounts,
+  sortKeySql,
+  type ConversationFlag,
+  type DocumentType,
+  type EventRow,
+  type MessageRow,
+} from '../lib/documentConversation.js'
+import {
   resolveContractBillingMethod,
   resolveInvoiceBillingMethod,
 } from '../lib/contractBilling.js'
@@ -2273,13 +2296,28 @@ async function applyLineFlags(
     if (!lf.reason.trim()) throw new Error('Every flagged line needs a reason')
   }
   const lineIds = lineFlags.map((lf) => lf.lineId)
-  const owned = await client.query<{ id: string }>(
-    `SELECT id FROM po_lines WHERE id = ANY($1) AND ${docIdColumn} = $2`,
+  const owned = await client.query<{
+    id: string
+    line_number: number | null
+    description: string | null
+    product_name: string | null
+  }>(
+    `SELECT pl.id, pl.line_number, pl.description, p.name AS product_name
+     FROM po_lines pl LEFT JOIN products p ON p.id = pl.product_id
+     WHERE pl.id = ANY($1) AND pl.${docIdColumn} = $2`,
     [lineIds, docId],
   )
   if (owned.rows.length !== lineIds.length)
     throw new Error('One or more flagged lines do not belong to this document')
-  for (const lf of lineFlags) {
+  const labels = new Map(owned.rows.map((r) => [r.id, lineLabelFor(r)]))
+  const docType = docIdColumn === 'po_id' ? 'purchase_order' : 'requisition'
+  const company = await client.query<{ company_id: string }>(
+    docType === 'requisition'
+      ? `SELECT company_id FROM requisitions WHERE id = $1`
+      : `SELECT company_id FROM purchase_orders WHERE id = $1`,
+    [docId],
+  )
+  for (const [position, lf] of lineFlags.entries()) {
     // Re-flagging a line starts a fresh cycle — clears whatever addressed/
     // resolved state a previous flag on it had.
     await client.query(
@@ -2287,6 +2325,23 @@ async function applyLineFlags(
          flag_addressed_at=NULL, flag_resolved_at=NULL, flag_resolved_by=NULL
        WHERE id=$4`,
       [lf.reason.trim(), flaggedBy, fromStatus, lf.lineId],
+    )
+    // The line keeps only its newest flag, so each one is also written to the history (migration 350). flagged_at is read back
+    // from the line, so it is exactly the clock the rejection's log row, written in this same transaction, carries.
+    await client.query(
+      `INSERT INTO document_flag_history
+         (company_id, doc_type, doc_id, line_id, line_label, reason, flagged_by, flagged_from_status, flagged_at, position)
+       SELECT $1, $2, $3, pl.id, $4, pl.flag_reason, $5, $6, pl.flagged_at, $8 FROM po_lines pl WHERE pl.id = $7`,
+      [
+        company.rows[0]?.company_id,
+        docType,
+        docId,
+        labels.get(lf.lineId) ?? 'Line',
+        flaggedBy,
+        fromStatus,
+        lf.lineId,
+        position,
+      ],
     )
   }
 }
@@ -5286,6 +5341,488 @@ async function canViewPurchaseOrderGW(auth: GWAuth, poId: string, status: string
   return callerHasCurrentStagePositionGW(auth, poId, status)
 }
 
+// Who may open a document's conversation (migration 346, playbook #156): exactly who may open the page it sits on, never
+// wider. A purchase order follows canViewPurchaseOrderGW (the gate purchaseOrder(id) and addPOLogNote use); a requisition
+// follows requisition(id), which checks only that the requisition is the caller's company's. 'missing' covers a document of
+// another company and one that does not exist, so the two cannot be told apart from outside.
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+async function conversationAccessGW(
+  auth: GWAuth,
+  docType: DocumentType,
+  docId: string,
+): Promise<'ok' | 'missing' | 'denied'> {
+  // an id typed into a URL that is not an id is "no such document", not a database error
+  if (!UUID_PATTERN.test(docId)) return 'missing'
+  if (docType === 'requisition') {
+    const r = await query(`SELECT 1 FROM requisitions WHERE id=$1 AND company_id=$2`, [docId, auth.companyId])
+    return r.rows.length > 0 ? 'ok' : 'missing'
+  }
+  const r = await query<{ status: string }>(`SELECT status FROM purchase_orders WHERE id=$1 AND company_id=$2`, [
+    docId,
+    auth.companyId,
+  ])
+  if (!r.rows[0]) return 'missing'
+  return (await canViewPurchaseOrderGW(auth, docId, r.rows[0].status)) ? 'ok' : 'denied'
+}
+
+const PERSON_NAME_SQL = (alias: string) =>
+  `COALESCE(NULLIF(TRIM(COALESCE(${alias}.first_name,'') || ' ' || COALESCE(${alias}.last_name,'')), ''), ${alias}.email)`
+
+// The raw rows of a conversation: the document's approval-log events, its messages and when the caller last opened it.
+// documentConversation (the feed) and documentConversationSummary (the unread count for the tab badge) both read them
+// through this one function, so the two can never disagree about what is unread. The caller has already passed
+// conversationAccessGW.
+async function loadConversationRowsGW(auth: GWAuth, docType: DocumentType, docId: string) {
+  const eventSql =
+    docType === 'requisition'
+      ? `SELECT ral.id, ${sortKeySql('ral.created_at')} AS sort_key, ral.action, ral.from_status, ral.to_status, ral.notes,
+                ral.actor_id, ${PERSON_NAME_SQL('u')} AS actor_name, ral.actor_position, ral.created_at
+         FROM requisition_approval_log ral LEFT JOIN users u ON u.id = ral.actor_id
+         WHERE ral.requisition_id = $1`
+      : `SELECT poa.id, ${sortKeySql('poa.created_at')} AS sort_key, poa.action, poa.from_status, poa.to_status, poa.notes,
+                poa.actor_id, ${PERSON_NAME_SQL('u')} AS actor_name, NULL::text AS actor_position, poa.created_at
+         FROM po_approval_log poa LEFT JOIN users u ON u.id = poa.actor_id
+         WHERE poa.po_id = $1`
+  const [events, messages, read] = await Promise.all([
+    query<EventRow>(eventSql, [docId]),
+    query<MessageRow>(
+      `SELECT m.id, ${sortKeySql('m.created_at')} AS sort_key, m.kind, m.body, m.author_id,
+              COALESCE(${PERSON_NAME_SQL('u')}, m.author_name) AS author_name, m.po_line_id, m.line_label, m.created_at,
+              m.asked_user_id, m.reply_to_id, ${PERSON_NAME_SQL('ua')} AS asked_name, m.imported_comment_id
+       FROM document_messages m LEFT JOIN users u ON u.id = m.author_id
+       LEFT JOIN users ua ON ua.id = m.asked_user_id
+       WHERE m.company_id = $1 AND m.doc_type = $2 AND m.doc_id = $3`,
+      [auth.companyId, docType, docId],
+    ),
+    query<{ k: string }>(
+      `SELECT ${sortKeySql('last_read_at')} AS k FROM document_message_reads
+       WHERE user_id = $1 AND doc_type = $2 AND doc_id = $3 AND company_id = $4`,
+      [auth.userId, docType, docId, auth.companyId],
+    ),
+  ])
+  // the files sent with the messages, one query for all of them (company scoped on the file)
+  if (messages.rows.length > 0) {
+    const files = await query<{ message_id: string } & ConversationAttachment>(
+      `SELECT da.entity_id AS message_id, da.id, f.id AS file_id, f.original_filename AS filename, f.mime_type,
+              f.size_bytes::float8 AS size_bytes
+       FROM document_attachments da JOIN files f ON f.id = da.file_id
+       WHERE da.entity_type = $1 AND da.entity_id = ANY($2::uuid[]) AND f.company_id = $3 AND f.status != 'deleted'
+       ORDER BY da.created_at, da.id`,
+      [MESSAGE_ATTACHMENT_ENTITY_TYPE, messages.rows.map((m) => m.id), auth.companyId],
+    )
+    const byMessage = new Map<string, ConversationAttachment[]>()
+    for (const a of files.rows) {
+      const list = byMessage.get(a.message_id) ?? []
+      list.push({ id: a.id, file_id: a.file_id, filename: a.filename, mime_type: a.mime_type, size_bytes: a.size_bytes })
+      byMessage.set(a.message_id, list)
+    }
+    for (const m of messages.rows) m.attachments = byMessage.get(m.id) ?? []
+  }
+  // what each rejection flagged (migration 350): matched to the events written at the same moment, in the same transaction
+  const flagRows = await query<{ sort_key: string } & ConversationFlag>(
+    `SELECT ${sortKeySql('h.flagged_at')} AS sort_key, h.line_label, h.reason,
+            CASE WHEN pl.id IS NULL OR pl.flagged_at IS DISTINCT FROM h.flagged_at THEN 'older'
+                 WHEN pl.flag_resolved_at IS NOT NULL THEN 'resolved'
+                 WHEN pl.flag_addressed_at IS NOT NULL THEN 'answered'
+                 ELSE 'open' END AS state
+     FROM document_flag_history h LEFT JOIN po_lines pl ON pl.id = h.line_id
+     WHERE h.company_id = $1 AND h.doc_type = $2 AND h.doc_id = $3
+     ORDER BY h.flagged_at, h.position, h.id`,
+    [auth.companyId, docType, docId],
+  )
+  if (flagRows.rows.length > 0) {
+    const byKey = new Map<string, ConversationFlag[]>()
+    for (const f of flagRows.rows) {
+      const list = byKey.get(f.sort_key) ?? []
+      list.push({ line_label: f.line_label, reason: f.reason, state: f.state })
+      byKey.set(f.sort_key, list)
+    }
+    for (const e of events.rows) e.flags = byKey.get(e.sort_key) ?? []
+  }
+  const everything = mergeConversation(events.rows, messages.rows, auth.userId, Number.MAX_SAFE_INTEGER).entries
+  return {
+    events: events.rows,
+    messages: messages.rows,
+    // counted over every entry, not only the newest 500: a long conversation must not hide what is new
+    unread: countUnread(everything, auth.userId, read.rows[0]?.k ?? null),
+    // the open questions, counted over every entry too (migration 347)
+    questions: questionCounts(everything, auth.userId),
+  }
+}
+
+// ── Conversation, phase 2a (migration 347, playbook #162): questions, who may be asked, notices ─────────────────────────
+
+// Can this person open this document? The ask check must use the document's own gate for THEM, so a question is never put
+// to someone who would then get "not authorized" on the link. A requisition is open to anyone with an active role in its
+// company (as requisition(id) is); a purchase order follows canViewPurchaseOrderGW with the person's strongest role.
+const CONVERSATION_ROLE_RANK = ['system_admin', 'company_admin', 'module_admin']
+async function userCanOpenDocumentGW(
+  userId: string,
+  companyId: string,
+  docType: DocumentType,
+  docId: string,
+): Promise<boolean> {
+  const roles = await query<{ role: string }>(
+    `SELECT role FROM user_company_roles WHERE user_id=$1 AND company_id=$2 AND is_active=true`,
+    [userId, companyId],
+  )
+  if (roles.rows.length === 0) return false
+  if (docType === 'requisition') {
+    const r = await query(`SELECT 1 FROM requisitions WHERE id=$1 AND company_id=$2`, [docId, companyId])
+    return r.rows.length > 0
+  }
+  const po = await query<{ status: string }>(`SELECT status FROM purchase_orders WHERE id=$1 AND company_id=$2`, [
+    docId,
+    companyId,
+  ])
+  if (!po.rows[0]) return false
+  const names = roles.rows.map((x) => x.role)
+  const role = CONVERSATION_ROLE_RANK.find((x) => names.includes(x)) ?? names[0]!
+  return canViewPurchaseOrderGW({ userId, companyId, role }, docId, po.rows[0].status)
+}
+
+// The people a question may be put to: those already involved (the organizer, a purchase order's creator, anyone who acted
+// in the log or wrote or was asked something here) plus the administrators and the PO Admins, who can always be pulled in.
+// Each must also be able to open the document. The ask mutation and the picker both use this, so the list on the screen is
+// exactly what the server accepts.
+async function conversationParticipantsGW(
+  auth: GWAuth,
+  docType: DocumentType,
+  docId: string,
+): Promise<{ id: string; name: string; detail: string }[]> {
+  const docRow =
+    docType === 'requisition'
+      ? await query<{ organizer_id: string | null; created_by: string | null }>(
+          `SELECT organizer_id, NULL::uuid AS created_by FROM requisitions WHERE id=$1 AND company_id=$2`,
+          [docId, auth.companyId],
+        )
+      : await query<{ organizer_id: string | null; created_by: string | null }>(
+          `SELECT organizer_id, created_by FROM purchase_orders WHERE id=$1 AND company_id=$2`,
+          [docId, auth.companyId],
+        )
+  const doc = docRow.rows[0]
+  if (!doc) return []
+  const logActors = await query<{ id: string }>(
+    docType === 'requisition'
+      ? `SELECT DISTINCT actor_id AS id FROM requisition_approval_log WHERE requisition_id=$1 AND actor_id IS NOT NULL`
+      : `SELECT DISTINCT actor_id AS id FROM po_approval_log WHERE po_id=$1 AND actor_id IS NOT NULL`,
+    [docId],
+  )
+  const talkers = await query<{ id: string }>(
+    `SELECT author_id AS id FROM document_messages WHERE company_id=$1 AND doc_type=$2 AND doc_id=$3
+     UNION SELECT asked_user_id FROM document_messages
+       WHERE company_id=$1 AND doc_type=$2 AND doc_id=$3 AND asked_user_id IS NOT NULL`,
+    [auth.companyId, docType, docId],
+  )
+  const admins = await query<{ id: string }>(
+    `SELECT DISTINCT ucr.user_id AS id FROM user_company_roles ucr
+     WHERE ucr.company_id=$1 AND ucr.is_active=true AND ucr.role IN ('system_admin','company_admin')`,
+    [auth.companyId],
+  )
+  const poAdmins = await query<{ id: string }>(
+    `SELECT DISTINCT e.user_id AS id FROM po_position_assignments ppa JOIN employees e ON e.id = ppa.employee_id
+     WHERE ppa.company_id=$1 AND ppa.position='po_admin' AND ppa.is_active=true AND e.user_id IS NOT NULL`,
+    [auth.companyId],
+  )
+  // the first reason a person is on the list is the one shown beside their name
+  const detail = new Map<string, string>()
+  const note = (id: string | null | undefined, why: string) => {
+    if (id && id !== auth.userId && !detail.has(id)) detail.set(id, why)
+  }
+  note(doc.organizer_id, 'Organizer')
+  note(doc.created_by, 'Creator')
+  for (const r of poAdmins.rows) note(r.id, 'PO Admin')
+  for (const r of admins.rows) note(r.id, 'Administrator')
+  for (const r of logActors.rows) note(r.id, 'Took part')
+  for (const r of talkers.rows) note(r.id, 'Took part')
+  if (detail.size === 0) return []
+  const people = await query<{ id: string; name: string }>(
+    `SELECT u.id, ${PERSON_NAME_SQL('u')} AS name FROM users u WHERE u.id = ANY($1) AND u.is_active = true ORDER BY 2`,
+    [[...detail.keys()]],
+  )
+  const out: { id: string; name: string; detail: string }[] = []
+  for (const p of people.rows) {
+    if (await userCanOpenDocumentGW(p.id, auth.companyId, docType, docId)) {
+      out.push({ id: p.id, name: p.name, detail: detail.get(p.id) ?? '' })
+    }
+  }
+  return out
+}
+
+// The files a person sends with a message, checked BEFORE anything is written: this company's, confirmed and unused,
+// uploaded by the caller, a plain attachment, within the size limit. A refusal names the file and writes nothing.
+async function loadMessageFilesGW(auth: GWAuth, rawIds: unknown): Promise<MessageFileRow[]> {
+  const ids = checkFileIds(rawIds)
+  if (ids.length === 0) return []
+  const r = await query<MessageFileRow>(
+    `SELECT id, original_filename, mime_type, size_bytes, status, uploaded_by, category
+     FROM files WHERE id = ANY($1::uuid[]) AND company_id = $2`,
+    [ids, auth.companyId],
+  )
+  const byId = new Map(r.rows.map((f) => [f.id, f]))
+  const out: MessageFileRow[] = []
+  for (const id of ids) {
+    const f = byId.get(id)
+    if (!f) throw new Error('A file you attached was not found')
+    const problem = checkMessageFile(f, auth.userId)
+    if (problem) throw new Error(problem)
+    out.push(f)
+  }
+  return out
+}
+
+// Inside the message's own transaction: attaches the files and marks them used. The UPDATE names the status it expects,
+// so a file taken by something else between the check above and now fails the whole message instead of being shared.
+async function attachMessageFilesGW(
+  client: PoolClient,
+  auth: GWAuth,
+  messageId: string,
+  files: MessageFileRow[],
+): Promise<ConversationAttachment[]> {
+  const out: ConversationAttachment[] = []
+  for (const f of files) {
+    const taken = await client.query(`UPDATE files SET status='attached' WHERE id=$1 AND status='uploaded' RETURNING id`, [f.id])
+    if (taken.rows.length === 0) throw new Error(`"${f.original_filename}" is not available to attach (upload it again)`)
+    const da = await client.query<{ id: string }>(
+      `INSERT INTO document_attachments (file_id, entity_type, entity_id, label, is_primary, uploaded_by)
+       VALUES ($1,$2,$3,NULL,false,$4) RETURNING id`,
+      [f.id, MESSAGE_ATTACHMENT_ENTITY_TYPE, messageId, auth.userId],
+    )
+    out.push({
+      id: da.rows[0]!.id,
+      file_id: f.id,
+      filename: f.original_filename,
+      mime_type: f.mime_type,
+      size_bytes: Number(f.size_bytes),
+    })
+  }
+  return out
+}
+
+// What a new message row looks like to its author, the same shape the feed gives, so the page can add it without a refetch.
+function conversationEntryForAuthorGW(row: MessageRow, auth: GWAuth, viewerIsAdmin: boolean) {
+  return mergeConversation([], [row], auth.userId, CONVERSATION_LIMIT, viewerIsAdmin).entries[0]!
+}
+
+// The line a message is about must be a line of THIS document (another document's line id is refused, a malformed one too).
+async function conversationLineGW(
+  docType: DocumentType,
+  docId: string,
+  lineId: string | null | undefined,
+): Promise<{ lineId: string | null; lineLabel: string | null }> {
+  if (!lineId) return { lineId: null, lineLabel: null }
+  const line = UUID_PATTERN.test(lineId)
+    ? await query<{ line_number: number | null; description: string | null; product_name: string | null }>(
+        `SELECT pl.line_number, pl.description, p.name AS product_name
+         FROM po_lines pl LEFT JOIN products p ON p.id = pl.product_id
+         WHERE pl.id = $1 AND ${docType === 'requisition' ? 'pl.requisition_id' : 'pl.po_id'} = $2`,
+        [lineId, docId],
+      )
+    : null
+  if (!line?.rows[0]) throw new Error('That line is not on this document')
+  return { lineId, lineLabel: lineLabelFor(line.rows[0]) }
+}
+
+// What the notices of a conversation say and which type they are. The four types of each document are written out as
+// literals so the worker guard test (a type the gateway sends must have a worker case) finds every one of them.
+type ConversationNoticeKind = 'message' | 'asked' | 'answered' | 'closed'
+function conversationNoticeType(docType: DocumentType, kind: ConversationNoticeKind): string {
+  if (docType === 'requisition') {
+    switch (kind) {
+      case 'message':
+        return 'REQ_CONVERSATION_MESSAGE'
+      case 'asked':
+        return 'REQ_QUESTION_ASKED'
+      case 'answered':
+        return 'REQ_QUESTION_ANSWERED'
+      case 'closed':
+        return 'REQ_QUESTION_CLOSED'
+    }
+  }
+  switch (kind) {
+    case 'message':
+      return 'PO_CONVERSATION_MESSAGE'
+    case 'asked':
+      return 'PO_QUESTION_ASKED'
+    case 'answered':
+      return 'PO_QUESTION_ANSWERED'
+    case 'closed':
+      return 'PO_QUESTION_CLOSED'
+  }
+}
+
+function conversationPreview(text: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  return Array.from(flat).length > 140 ? `${Array.from(flat).slice(0, 140).join('')}…` : flat
+}
+
+// Tells people about something that happened in a conversation. Best effort: the message, question or answer has already
+// been saved and must not fail because of a notice. A person who cannot open the document any more is not told (the link
+// would only say "not authorized"), and the author is never told about their own words.
+async function notifyConversationGW(args: {
+  auth: GWAuth
+  docType: DocumentType
+  docId: string
+  kind: ConversationNoticeKind
+  userIds: string[]
+  title: string
+  body: string
+}): Promise<void> {
+  try {
+    const doc =
+      args.docType === 'requisition'
+        ? await query<{ number: string }>(`SELECT requisition_number AS number FROM requisitions WHERE id=$1`, [args.docId])
+        : await query<{ number: string }>(`SELECT po_number AS number FROM purchase_orders WHERE id=$1`, [args.docId])
+    const number = doc.rows[0]?.number ?? ''
+    const type = conversationNoticeType(args.docType, args.kind)
+    const seen = new Set<string>()
+    for (const userId of args.userIds) {
+      if (userId === args.auth.userId || seen.has(userId)) continue
+      seen.add(userId)
+      if (!(await userCanOpenDocumentGW(userId, args.auth.companyId, args.docType, args.docId))) continue
+      if (args.docType === 'requisition') {
+        await notifyUserForRequisitionGW(userId, args.docId, { type, title: args.title, body: args.body })
+      } else {
+        await notifyUserGW(userId, args.auth.companyId, {
+          type,
+          title: args.title,
+          body: args.body,
+          poId: args.docId,
+          poNumber: number,
+        })
+      }
+    }
+  } catch (e) {
+    console.error('[conversation] could not notify', args.docType, args.docId, e)
+  }
+}
+
+async function conversationNumberGW(docType: DocumentType, docId: string): Promise<string> {
+  const r =
+    docType === 'requisition'
+      ? await query<{ number: string }>(`SELECT requisition_number AS number FROM requisitions WHERE id=$1`, [docId])
+      : await query<{ number: string }>(`SELECT po_number AS number FROM purchase_orders WHERE id=$1`, [docId])
+  return r.rows[0]?.number ?? ''
+}
+
+// A question and where it sits: loaded by id inside the caller's company, then the document's own gate is applied to the
+// caller, so nobody answers or closes a question on a document they cannot open.
+async function loadConversationQuestionGW(auth: GWAuth, questionId: string) {
+  const none = new Error('Question not found')
+  if (!UUID_PATTERN.test(questionId)) throw none
+  const q = await query<{
+    id: string
+    doc_type: DocumentType
+    doc_id: string
+    author_id: string
+    asked_user_id: string
+    body: string
+    resolved_by: string | null
+  }>(
+    `SELECT m.id, m.doc_type, m.doc_id, m.author_id, m.asked_user_id, m.body,
+            (SELECT r.kind FROM document_messages r WHERE r.reply_to_id = m.id LIMIT 1) AS resolved_by
+     FROM document_messages m
+     WHERE m.id = $1 AND m.company_id = $2 AND m.kind = 'question'`,
+    [questionId, auth.companyId],
+  )
+  const row = q.rows[0]
+  if (!row) throw none
+  if ((await conversationAccessGW(auth, row.doc_type, row.doc_id)) !== 'ok') throw none
+  return row
+}
+
+// Inserts the answer or the closure of a question. The unique index allows one of them per question, so two people
+// settling it at the same moment cannot both succeed: the loser gets the same sentence as someone who was late.
+async function insertQuestionResolutionGW(
+  auth: GWAuth,
+  q: { id: string; doc_type: DocumentType; doc_id: string },
+  kind: 'answer' | 'closure',
+  body: string,
+  files: MessageFileRow[] = [],
+): Promise<MessageRow> {
+  try {
+    let attachments: ConversationAttachment[] = []
+    const ins = await withTransaction(auth, async (client) => {
+      const r = await client.query<{ id: string; created_at: string; sort_key: string }>(
+        `INSERT INTO document_messages (company_id, doc_type, doc_id, kind, author_id, body, reply_to_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)
+         RETURNING id, created_at, ${sortKeySql('created_at')} AS sort_key`,
+        [auth.companyId, q.doc_type, q.doc_id, kind, auth.userId, body, q.id],
+      )
+      attachments = await attachMessageFilesGW(client, auth, r.rows[0]!.id, files)
+      return r
+    })
+    const who = await query<{ name: string | null }>(`SELECT ${PERSON_NAME_SQL('u')} AS name FROM users u WHERE u.id = $1`, [
+      auth.userId,
+    ])
+    const r = ins.rows[0]!
+    return {
+      id: r.id,
+      sort_key: r.sort_key,
+      kind,
+      body,
+      author_id: auth.userId,
+      author_name: who.rows[0]?.name ?? null,
+      po_line_id: null,
+      line_label: null,
+      created_at: r.created_at,
+      asked_user_id: null,
+      asked_name: null,
+      reply_to_id: q.id,
+      attachments,
+    }
+  } catch (e) {
+    if ((e as { code?: string }).code === '23505') throw new Error('This question has already been settled')
+    throw e
+  }
+}
+
+// A plain message tells the organizer, a purchase order's creator and the last few other people who spoke (never the author).
+async function notifyConversationMessageGW(
+  auth: GWAuth,
+  docType: DocumentType,
+  docId: string,
+  messageId: string,
+  authorName: string | null,
+  body: string,
+): Promise<void> {
+  try {
+    const doc =
+      docType === 'requisition'
+        ? await query<{ organizer_id: string | null; created_by: string | null }>(
+            `SELECT organizer_id, NULL::uuid AS created_by FROM requisitions WHERE id=$1`,
+            [docId],
+          )
+        : await query<{ organizer_id: string | null; created_by: string | null }>(
+            `SELECT organizer_id, created_by FROM purchase_orders WHERE id=$1`,
+            [docId],
+          )
+    const speakers = await query<{ author_id: string | null }>(
+      `SELECT author_id FROM document_messages
+       WHERE company_id=$1 AND doc_type=$2 AND doc_id=$3 AND id <> $4 ORDER BY created_at, id`,
+      [auth.companyId, docType, docId, messageId],
+    )
+    const number = await conversationNumberGW(docType, docId)
+    await notifyConversationGW({
+      auth,
+      docType,
+      docId,
+      kind: 'message',
+      userIds: messageRecipients({
+        authorId: auth.userId,
+        organizerId: doc.rows[0]?.organizer_id ?? null,
+        creatorId: doc.rows[0]?.created_by ?? null,
+        speakers: speakers.rows.flatMap((s) => (s.author_id ? [s.author_id] : [])),
+      }),
+      title: `New message on ${number}`,
+      body: `${authorName ?? 'Someone'}: ${conversationPreview(body)}`,
+    })
+  } catch (e) {
+    console.error('[conversation] could not work out who to tell', docType, docId, e)
+  }
+}
+
 // Phase 2 (no currency exchange anywhere): collapses a list of
 // {currency_code, amount} rows into one summed amount per currency,
 // instead of a single blended scalar across every currency.
@@ -5705,6 +6242,10 @@ async function verifyAttachmentEntityOwnershipGW(
   companyId: string,
 ): Promise<boolean> {
   switch (entityType) {
+    // a message's files are attached and read only by the conversation resolvers (the document's own gate decides who sees
+    // them); the generic routes check nothing beyond the company, so for this type they never answer yes (playbook #162)
+    case MESSAGE_ATTACHMENT_ENTITY_TYPE:
+      return false
     case 'employee': {
       const r = await query(`SELECT id FROM employees WHERE id=$1 AND company_id=$2`, [
         entityId,
@@ -14135,24 +14676,126 @@ export const resolvers = {
     // always set (po_id only exists once a vendor PO is created, see
     // migration 258), so this one arg works for either parent without the
     // caller needing to know which stage the line is at.
+    // The notes on the lines of a requisition or a purchase order (the "line comments"). Since migration 351 they are the
+    // conversation's messages about a line: this answers the messages of THIS document that point at one of its lines, in the
+    // shape the pages always read (flag and resolve were dropped: flag is always null, resolved always false). Whoever can open
+    // the document's conversation sees them; that is narrower than the old company-wide rule for a purchase order, on purpose.
+    // The argument is a purchase order id or a requisition id, as before.
     poLineComments: async (_: unknown, args: { poId: string }, ctx: GQLContext) => {
       if (!ctx.auth) return []
-      return (
-        await query(
-          `SELECT c.id, c.po_line_id, c.comment, c.created_by_name, c.created_at,
-                  c.flag, c.resolved, c.resolved_by, c.resolved_at,
-                  ru.email AS resolved_by_email
-           FROM po_line_comments c
-           JOIN po_lines pl ON pl.id = c.po_line_id
-           LEFT JOIN purchase_orders po ON po.id = pl.po_id
-           LEFT JOIN requisitions req ON req.id = pl.requisition_id
-           LEFT JOIN users ru ON ru.id = c.resolved_by
-           WHERE (pl.po_id = $1 OR pl.requisition_id = $1)
-             AND (po.company_id = $2 OR req.company_id = $2)
-           ORDER BY c.created_at ASC`,
-          [args.poId, ctx.auth.companyId],
-        )
-      ).rows
+      const auth = ctx.auth as GWAuth
+      if (!UUID_PATTERN.test(args.poId)) return []
+      const isPO = (await query(`SELECT 1 FROM purchase_orders WHERE id=$1 AND company_id=$2`, [args.poId, auth.companyId])).rows.length > 0
+      const docType: DocumentType = isPO ? 'purchase_order' : 'requisition'
+      if ((await conversationAccessGW(auth, docType, args.poId)) !== 'ok') return []
+      const r = await query<{
+        id: string
+        po_line_id: string
+        comment: string
+        created_by_name: string | null
+        created_at: string
+      }>(
+        `SELECT m.id, m.po_line_id, m.body AS comment,
+                COALESCE(${PERSON_NAME_SQL('u')}, m.author_name, '') AS created_by_name, m.created_at
+         FROM document_messages m LEFT JOIN users u ON u.id = m.author_id
+         WHERE m.company_id = $1 AND m.doc_type = $2 AND m.doc_id = $3
+           AND m.kind IN ('message', 'question') AND m.po_line_id IS NOT NULL
+         ORDER BY m.created_at, m.id`,
+        [auth.companyId, docType, args.poId],
+      )
+      return r.rows.map((row) => ({
+        ...row,
+        created_by_name: row.created_by_name ?? '',
+        flag: null,
+        resolved: false,
+        resolved_by: null,
+        resolved_at: null,
+        resolved_by_email: null,
+      }))
+    },
+
+    // The conversation of a requisition or a purchase order (migration 346): its approval-log events and the messages
+    // people wrote, in one feed, oldest first, the newest 500 at most. Null (not an error) for a document that is not
+    // the caller's company's or that the caller may not open, the way purchaseOrder(id) answers.
+    documentConversation: async (_: unknown, args: { docType: string; docId: string }, ctx: GQLContext) => {
+      if (!ctx.auth) return null
+      const auth = ctx.auth as GWAuth
+      const docType = parseDocumentType(args.docType)
+      if ((await conversationAccessGW(auth, docType, args.docId)) !== 'ok') return null
+      const rows = await loadConversationRowsGW(auth, docType, args.docId)
+      const merged = mergeConversation(
+        rows.events,
+        rows.messages,
+        auth.userId,
+        CONVERSATION_LIMIT,
+        await hasProcurementAuthorityGW(auth),
+      )
+      return {
+        doc_number: await conversationNumberGW(docType, args.docId),
+        entries: merged.entries,
+        total: merged.total,
+        truncated: merged.truncated,
+        unread: rows.unread,
+        open_questions: rows.questions.open,
+        my_open_questions: rows.questions.mine,
+      }
+    },
+
+    // Just the unread count of a conversation, for the badge on its tab: the page can show it without loading the feed.
+    // Null for a document the caller may not open, like documentConversation.
+    documentConversationSummary: async (_: unknown, args: { docType: string; docId: string }, ctx: GQLContext) => {
+      if (!ctx.auth) return null
+      const auth = ctx.auth as GWAuth
+      const docType = parseDocumentType(args.docType)
+      if ((await conversationAccessGW(auth, docType, args.docId)) !== 'ok') return null
+      const rows = await loadConversationRowsGW(auth, docType, args.docId)
+      return { unread: rows.unread, open_questions: rows.questions.open, my_open_questions: rows.questions.mine }
+    },
+
+    // The open questions put to the caller (migration 347), for My Queue: asked of them, in their company, not yet answered or
+    // closed, on a document they can still open (the same gate the conversation uses, so a row never opens to "not authorized").
+    myOpenQuestions: async (_: unknown, _args: unknown, ctx: GQLContext) => {
+      if (!ctx.auth) return []
+      const auth = ctx.auth as GWAuth
+      const r = await query<{
+        id: string
+        doc_type: DocumentType
+        doc_id: string
+        doc_number: string | null
+        asker_name: string | null
+        body: string
+        line_label: string | null
+        created_at: string
+      }>(
+        `SELECT m.id, m.doc_type, m.doc_id,
+                CASE m.doc_type WHEN 'requisition' THEN req.requisition_number ELSE po.po_number END AS doc_number,
+                ${PERSON_NAME_SQL('u')} AS asker_name, m.body, m.line_label, m.created_at
+         FROM document_messages m
+         LEFT JOIN users u ON u.id = m.author_id
+         LEFT JOIN requisitions req ON m.doc_type = 'requisition' AND req.id = m.doc_id AND req.company_id = m.company_id
+         LEFT JOIN purchase_orders po ON m.doc_type = 'purchase_order' AND po.id = m.doc_id AND po.company_id = m.company_id
+         WHERE m.company_id = $1 AND m.kind = 'question' AND m.asked_user_id = $2
+           AND NOT EXISTS (SELECT 1 FROM document_messages s WHERE s.reply_to_id = m.id)
+         ORDER BY m.created_at, m.id`,
+        [auth.companyId, auth.userId],
+      )
+      const out = []
+      for (const q of r.rows) {
+        if (!q.doc_number) continue
+        if ((await conversationAccessGW(auth, q.doc_type, q.doc_id)) !== 'ok') continue
+        out.push({ ...q, doc_number: q.doc_number })
+      }
+      return out
+    },
+
+    // Who a question on this document may be put to (see conversationParticipantsGW). Null where the conversation is not open
+    // to the caller, like documentConversation.
+    conversationParticipants: async (_: unknown, args: { docType: string; docId: string }, ctx: GQLContext) => {
+      if (!ctx.auth) return null
+      const auth = ctx.auth as GWAuth
+      const docType = parseDocumentType(args.docType)
+      if ((await conversationAccessGW(auth, docType, args.docId)) !== 'ok') return null
+      return conversationParticipantsGW(auth, docType, args.docId)
     },
 
     // ── Phase 2: Inventory queries ───────────────────────────────
@@ -17244,6 +17887,197 @@ export const resolvers = {
         [auth.userId],
       )
       return { ...inserted.rows[0], user_email: userRow.rows[0]?.user_email ?? null }
+    },
+
+    // Writes a message in a document's conversation (migration 346, playbook #156). Anyone who may open the document may
+    // write on it; a message is never edited or deleted afterwards. The text is judged first, before anything is read, so a
+    // refusal writes nothing. A message may point at one line of the document; the line must belong to THIS document.
+    postDocumentMessage: async (
+      _: unknown,
+      args: { docType: string; docId: string; body: string; lineId?: string | null; fileIds?: string[] | null },
+      ctx: GQLContext,
+    ) => {
+      if (!ctx.auth) throw new Error('Unauthorized')
+      const auth = ctx.auth as GWAuth
+      const docType = parseDocumentType(args.docType)
+      const body = checkMessageBody(args.body)
+      const access = await conversationAccessGW(auth, docType, args.docId)
+      if (access === 'missing') throw new Error('Document not found')
+      if (access === 'denied') throw new Error('Not authorized to open this conversation')
+      const { lineId, lineLabel } = await conversationLineGW(docType, args.docId, args.lineId)
+      const files = await loadMessageFilesGW(auth, args.fileIds)
+      let attachments: ConversationAttachment[] = []
+      const inserted = await withTransaction(auth, async (client) => {
+        const ins = await client.query<{ id: string; created_at: string; sort_key: string }>(
+          `INSERT INTO document_messages (company_id, doc_type, doc_id, kind, author_id, body, po_line_id, line_label)
+           VALUES ($1,$2,$3,'message',$4,$5,$6,$7)
+           RETURNING id, created_at, ${sortKeySql('created_at')} AS sort_key`,
+          [auth.companyId, docType, args.docId, auth.userId, body, lineId, lineLabel],
+        )
+        attachments = await attachMessageFilesGW(client, auth, ins.rows[0]!.id, files)
+        return ins
+      })
+      const who = await query<{ name: string | null }>(`SELECT ${PERSON_NAME_SQL('u')} AS name FROM users u WHERE u.id = $1`, [
+        auth.userId,
+      ])
+      const row = inserted.rows[0]!
+      await notifyConversationMessageGW(auth, docType, args.docId, row.id, who.rows[0]?.name ?? null, body)
+      return conversationEntryForAuthorGW(
+        {
+          id: row.id,
+          sort_key: row.sort_key,
+          kind: 'message',
+          body,
+          author_id: auth.userId,
+          author_name: who.rows[0]?.name ?? null,
+          po_line_id: lineId,
+          line_label: lineLabel,
+          created_at: row.created_at,
+          attachments,
+        },
+        auth,
+        false,
+      )
+    },
+
+    // Puts a question to one person. They must be on the list conversationParticipants gives (so they can open the
+    // document); the answer can only come from them, and an administrator can close it with a reason.
+    askQuestion: async (
+      _: unknown,
+      args: {
+        docType: string
+        docId: string
+        askedUserId: string
+        body: string
+        lineId?: string | null
+        fileIds?: string[] | null
+      },
+      ctx: GQLContext,
+    ) => {
+      if (!ctx.auth) throw new Error('Unauthorized')
+      const auth = ctx.auth as GWAuth
+      const docType = parseDocumentType(args.docType)
+      const body = checkWrittenText(args.body, 'message')
+      const access = await conversationAccessGW(auth, docType, args.docId)
+      if (access === 'missing') throw new Error('Document not found')
+      if (access === 'denied') throw new Error('Not authorized to open this conversation')
+      if (!UUID_PATTERN.test(args.askedUserId ?? '')) throw new Error('Choose who to ask')
+      if (args.askedUserId === auth.userId) throw new Error('You cannot ask yourself a question')
+      const people = await conversationParticipantsGW(auth, docType, args.docId)
+      const asked = people.find((p) => p.id === args.askedUserId)
+      if (!asked) throw new Error('That person cannot be asked here: they are not involved in this document or cannot open it')
+      const { lineId, lineLabel } = await conversationLineGW(docType, args.docId, args.lineId)
+      const files = await loadMessageFilesGW(auth, args.fileIds)
+      let attachments: ConversationAttachment[] = []
+      const ins = await withTransaction(auth, async (client) => {
+        const r = await client.query<{ id: string; created_at: string; sort_key: string }>(
+          `INSERT INTO document_messages (company_id, doc_type, doc_id, kind, author_id, body, po_line_id, line_label, asked_user_id)
+           VALUES ($1,$2,$3,'question',$4,$5,$6,$7,$8)
+           RETURNING id, created_at, ${sortKeySql('created_at')} AS sort_key`,
+          [auth.companyId, docType, args.docId, auth.userId, body, lineId, lineLabel, args.askedUserId],
+        )
+        attachments = await attachMessageFilesGW(client, auth, r.rows[0]!.id, files)
+        return r
+      })
+      const who = await query<{ name: string | null }>(`SELECT ${PERSON_NAME_SQL('u')} AS name FROM users u WHERE u.id = $1`, [
+        auth.userId,
+      ])
+      const row = ins.rows[0]!
+      const number = await conversationNumberGW(docType, args.docId)
+      await notifyConversationGW({
+        auth,
+        docType,
+        docId: args.docId,
+        kind: 'asked',
+        userIds: [args.askedUserId],
+        title: `A question for you on ${number}`,
+        body: `${who.rows[0]?.name ?? 'Someone'} asks: ${conversationPreview(body)}`,
+      })
+      return conversationEntryForAuthorGW(
+        {
+          id: row.id,
+          sort_key: row.sort_key,
+          kind: 'question',
+          body,
+          author_id: auth.userId,
+          author_name: who.rows[0]?.name ?? null,
+          po_line_id: lineId,
+          line_label: lineLabel,
+          created_at: row.created_at,
+          asked_user_id: args.askedUserId,
+          asked_name: asked.name,
+          attachments,
+        },
+        auth,
+        await hasProcurementAuthorityGW(auth),
+      )
+    },
+
+    // Only the person asked answers, and only while the question is open. An administrator cannot answer for them (they
+    // can close it instead).
+    answerQuestion: async (
+      _: unknown,
+      args: { questionId: string; body: string; fileIds?: string[] | null },
+      ctx: GQLContext,
+    ) => {
+      if (!ctx.auth) throw new Error('Unauthorized')
+      const auth = ctx.auth as GWAuth
+      const body = checkWrittenText(args.body, 'answer')
+      const q = await loadConversationQuestionGW(auth, args.questionId)
+      if (q.resolved_by) throw new Error('This question has already been settled')
+      if (q.asked_user_id !== auth.userId) throw new Error('Only the person asked can answer this question')
+      const files = await loadMessageFilesGW(auth, args.fileIds)
+      const row = await insertQuestionResolutionGW(auth, q, 'answer', body, files)
+      const number = await conversationNumberGW(q.doc_type, q.doc_id)
+      await notifyConversationGW({
+        auth,
+        docType: q.doc_type,
+        docId: q.doc_id,
+        kind: 'answered',
+        userIds: [q.author_id],
+        title: `Your question on ${number} was answered`,
+        body: `${row.author_name ?? 'Someone'}: ${conversationPreview(body)}`,
+      })
+      return conversationEntryForAuthorGW(row, auth, await hasProcurementAuthorityGW(auth))
+    },
+
+    // An administrator settles a question nobody will answer (the person left, the matter moved on), with a reason. The
+    // person who asked and the person asked are told.
+    closeQuestion: async (_: unknown, args: { questionId: string; reason: string }, ctx: GQLContext) => {
+      if (!ctx.auth) throw new Error('Unauthorized')
+      const auth = ctx.auth as GWAuth
+      const reason = checkWrittenText(args.reason, 'reason')
+      const q = await loadConversationQuestionGW(auth, args.questionId)
+      if (!(await hasProcurementAuthorityGW(auth))) throw new Error('Only an administrator can close a question')
+      if (q.resolved_by) throw new Error('This question has already been settled')
+      const row = await insertQuestionResolutionGW(auth, q, 'closure', reason)
+      const number = await conversationNumberGW(q.doc_type, q.doc_id)
+      await notifyConversationGW({
+        auth,
+        docType: q.doc_type,
+        docId: q.doc_id,
+        kind: 'closed',
+        userIds: [q.author_id, q.asked_user_id],
+        title: `A question on ${number} was closed`,
+        body: `${row.author_name ?? 'An administrator'}: ${conversationPreview(reason)}`,
+      })
+      return conversationEntryForAuthorGW(row, auth, true)
+    },
+
+    // Remembers that the caller has opened the conversation up to now, so the unread count starts again from zero. False
+    // (and nothing written) for a document the caller may not open.
+    markConversationRead: async (_: unknown, args: { docType: string; docId: string }, ctx: GQLContext) => {
+      if (!ctx.auth) throw new Error('Unauthorized')
+      const auth = ctx.auth as GWAuth
+      const docType = parseDocumentType(args.docType)
+      if ((await conversationAccessGW(auth, docType, args.docId)) !== 'ok') return false
+      await query(
+        `INSERT INTO document_message_reads (user_id, doc_type, doc_id, company_id, last_read_at)
+         VALUES ($1,$2,$3,$4,NOW())
+         ON CONFLICT (user_id, doc_type, doc_id) DO UPDATE SET last_read_at = NOW()`,
+        [auth.userId, docType, args.docId, auth.companyId],
+      )
+      return true
     },
 
     // ── PO Returns ─────────────────────────────────────────────────────────
@@ -29707,75 +30541,8 @@ export const resolvers = {
       return r.rows[0]
     },
 
-    // Ported from the deleted services/procurement REST route (POST
-    // /:id/lines/:lineId/comments) — see git history for the original.
-    // `poId` also accepts a requisition id (see poLineComments above); the
-    // real po_id (possibly still null, pre-vendor) is read from the line
-    // itself rather than trusted from the arg, since for a requisition-stage
-    // line `args.poId` is actually the requisition's id, not a po_id.
-    addPOLineComment: async (
-      _: unknown,
-      args: { poId: string; lineId: string; comment: string; flag?: string | null },
-      ctx: GQLContext,
-    ) => {
-      if (!ctx.auth) throw new Error('Unauthorized')
-      if (!args.comment.trim()) throw new Error('Comment is required')
-      const validFlags = ['info', 'warning', 'dispute']
-      const safeFlag = args.flag && validFlags.includes(args.flag) ? args.flag : null
-      const line = await query<{ po_id: string | null }>(
-        `SELECT pl.po_id FROM po_lines pl
-         LEFT JOIN purchase_orders po ON po.id = pl.po_id
-         LEFT JOIN requisitions req ON req.id = pl.requisition_id
-         WHERE pl.id=$1 AND (pl.po_id=$2 OR pl.requisition_id=$2)
-           AND (po.company_id=$3 OR req.company_id=$3)`,
-        [args.lineId, args.poId, ctx.auth.companyId],
-      )
-      if (!line.rows[0]) throw new Error('Line not found')
-      const userRow = await query(
-        `SELECT COALESCE(NULLIF(TRIM(COALESCE(first_name,'') || ' ' || COALESCE(last_name,'')), ''), email) AS display_name FROM users WHERE id=$1`,
-        [ctx.auth.userId],
-      )
-      const displayName = (userRow.rows[0]?.display_name as string | undefined) ?? 'Unknown'
-      const result = await query(
-        `INSERT INTO po_line_comments (po_line_id, po_id, comment, created_by_name, flag)
-         VALUES ($1,$2,$3,$4,$5)
-         RETURNING id, po_line_id, comment, created_by_name, created_at, flag, resolved, resolved_by, resolved_at`,
-        [args.lineId, line.rows[0].po_id, args.comment.trim(), displayName, safeFlag],
-      )
-      return result.rows[0]
-    },
-
-    // Ported from the deleted services/procurement REST route (PATCH
-    // /:id/lines/:lineId/comments/:commentId/resolve).
-    resolvePOLineComment: async (
-      _: unknown,
-      args: { poId: string; commentId: string },
-      ctx: GQLContext,
-    ) => {
-      if (!ctx.auth) throw new Error('Unauthorized')
-      const own = await query(
-        `SELECT c.id FROM po_line_comments c
-         JOIN po_lines pl ON pl.id = c.po_line_id
-         LEFT JOIN purchase_orders po ON po.id = pl.po_id
-         LEFT JOIN requisitions req ON req.id = pl.requisition_id
-         WHERE c.id=$1 AND (pl.po_id=$2 OR pl.requisition_id=$2)
-           AND (po.company_id=$3 OR req.company_id=$3)`,
-        [args.commentId, args.poId, ctx.auth.companyId],
-      )
-      if (!own.rows[0]) throw new Error('Comment not found')
-      // Ownership already verified above via po_lines — po_id here would be
-      // null for a requisition-stage comment, so filtering on it again
-      // (against args.poId, which isn't even a po_id in that case) would
-      // never match.
-      const result = await query(
-        `UPDATE po_line_comments SET resolved=true, resolved_by=$1, resolved_at=NOW()
-         WHERE id=$2 AND flag IS NOT NULL AND resolved=false
-         RETURNING id, po_line_id, comment, created_by_name, created_at, flag, resolved, resolved_by, resolved_at`,
-        [ctx.auth.userId, args.commentId],
-      )
-      if (!result.rows[0]) throw new Error('Flag not found or already resolved')
-      return result.rows[0]
-    },
+    // addPOLineComment and resolvePOLineComment were removed with migration 351: a note on a line is a conversation message
+    // about that line (postDocumentMessage with a lineId); flags and "resolve" were dropped.
 
     createProjectStage: async (
       _: unknown,
