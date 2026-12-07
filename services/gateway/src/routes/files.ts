@@ -13,6 +13,7 @@ import {
   downloadBuffer,
 } from '@fnc-erp/storage'
 import { notifyProjectFileUploadGW } from '../lib/projectNotify.js'
+import { MESSAGE_ATTACHMENT_ENTITY_TYPE } from '../lib/conversationAttachments.js'
 
 export const filesRouter: IRouter = Router()
 
@@ -289,6 +290,11 @@ filesRouter.get('/attachments', requireAuth(), asyncHandler(async (req, res) => 
     })
     return
   }
+  // a message's files are read through the conversation, which applies the document's own gate (playbook #162)
+  if (entityType === MESSAGE_ATTACHMENT_ENTITY_TYPE) {
+    res.json({ success: true, data: [] })
+    return
+  }
   try {
     const rows = await query(
       `SELECT da.id, da.file_id, f.original_filename, f.mime_type, f.size_bytes, f.category,
@@ -342,6 +348,14 @@ filesRouter.post('/attach', requireAuth(), asyncHandler(async (req, res) => {
         code: 'VALIDATION_ERROR',
         message: 'fileId, entityType, and entityId are required',
       },
+    })
+    return
+  }
+  // a message gets its files only when it is written, by the conversation resolvers (playbook #162)
+  if (entityType === MESSAGE_ATTACHMENT_ENTITY_TYPE) {
+    res.status(403).json({
+      success: false,
+      error: { code: 'FORBIDDEN', message: 'Files are attached to a message when it is sent' },
     })
     return
   }
@@ -450,6 +464,14 @@ filesRouter.delete('/attachments/:attachmentId', requireAuth(), asyncHandler(asy
     entity_id: entityId,
     label,
   } = attachment.rows[0]
+  // a message cannot be changed after it is sent, its files included (playbook #162)
+  if (entityType === MESSAGE_ATTACHMENT_ENTITY_TYPE) {
+    res.status(403).json({
+      success: false,
+      error: { code: 'FORBIDDEN', message: 'A message and its files cannot be changed after it is sent' },
+    })
+    return
+  }
   try {
     await query('DELETE FROM document_attachments WHERE id=$1', [attachmentId])
     const remaining = await query<{ count: string }>(

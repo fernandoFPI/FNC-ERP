@@ -7,6 +7,10 @@ import { MemoryRouter } from 'react-router-dom'
 import { ThemeProvider } from '../../../../theme/ThemeContext'
 import i18n from '../../../../i18n'
 import type * as ApolloClientModule from '@apollo/client'
+import {
+  conversationResult,
+  conversationSummaryResult,
+} from '../../../../components/procurement/__tests__/conversationFixtures'
 import type * as ReactRouterDomModule from 'react-router-dom'
 
 const mockUseQuery = vi.fn()
@@ -99,11 +103,15 @@ function lineBase() {
 }
 
 function mockReq(status: string, review: unknown) {
+  const conversation = conversationResult([])
+  const conversationSummary = conversationSummaryResult()
   mockUseQuery.mockImplementation(
     (doc: unknown, opts?: { variables?: Record<string, unknown> }) => {
       const op = (
         doc as { definitions?: { kind?: string; name?: { value?: string } }[] }
       ).definitions?.find((d) => d.kind === 'OperationDefinition')?.name?.value
+      if (op === 'DocumentConversation') return conversation
+      if (op === 'DocumentConversationSummary') return conversationSummary
       if (op === 'POLineComments')
         return { data: { poLineComments: [] }, loading: false, refetch: vi.fn() }
       if (op === 'RequisitionChildPurchaseOrders')
@@ -266,7 +274,7 @@ describe('the requisition page in the organizer review', () => {
   it('puts the action bar AFTER the tabs and the lines, as the last thing on the page, so it can stick to the bottom', async () => {
     await open('organizer_review')
     const confirm = screen.getByRole('button', { name: 'Confirm and create purchase orders' })
-    const logTab = screen.getByRole('button', { name: /^Log/ })
+    const logTab = screen.getByRole('button', { name: /^Conversation/ })
     expect(logTab.compareDocumentPosition(confirm) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     // and the review's own table comes before the tabs, so the organizer sees what he is checking first
     const heading = screen.getByText('Review what was bought')

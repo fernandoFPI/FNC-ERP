@@ -1225,30 +1225,6 @@ export const PO_LINE_COMMENTS_QUERY = gql`
   }
 `
 
-export const ADD_PO_LINE_COMMENT = gql`
-  mutation AddPOLineComment($poId: ID!, $lineId: ID!, $comment: String!, $flag: String) {
-    addPOLineComment(poId: $poId, lineId: $lineId, comment: $comment, flag: $flag) {
-      id
-      po_line_id
-      comment
-      created_by_name
-      created_at
-      flag
-      resolved
-    }
-  }
-`
-
-export const RESOLVE_PO_LINE_COMMENT = gql`
-  mutation ResolvePOLineComment($poId: ID!, $commentId: ID!) {
-    resolvePOLineComment(poId: $poId, commentId: $commentId) {
-      id
-      resolved
-      resolved_at
-    }
-  }
-`
-
 // The pictures of one purchase order's receipts, for the viewer window (pages/procurement/purchase-orders/PoPhotoViewerPage.tsx).
 // The buyers' receipts and the delivery photos come from entityAttachments(purchase_order); these are the ones on the receipts.
 export const PO_PHOTOS_QUERY = gql`

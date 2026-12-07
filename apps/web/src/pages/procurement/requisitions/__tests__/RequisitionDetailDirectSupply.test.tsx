@@ -8,6 +8,11 @@ import { MemoryRouter } from 'react-router-dom'
 import { ThemeProvider } from '../../../../theme/ThemeContext'
 import i18n from '../../../../i18n'
 import type * as ApolloClientModule from '@apollo/client'
+import {
+  conversationResult,
+  conversationSummaryResult,
+  type LogRow,
+} from '../../../../components/procurement/__tests__/conversationFixtures'
 import type * as ReactRouterDomModule from 'react-router-dom'
 
 const mockUseQuery = vi.fn()
@@ -95,11 +100,16 @@ function req(over: Record<string, unknown> = {}) {
 }
 
 function mockReq(over: Record<string, unknown> = {}) {
+  // built once: a fresh result on every call would hand the tab a new object each render
+  const conversation = conversationResult((over.approval_log as LogRow[] | undefined) ?? [])
+  const conversationSummary = conversationSummaryResult()
   mockUseQuery.mockImplementation(
     (doc: unknown, opts?: { variables?: Record<string, unknown> }) => {
       const op = (
         doc as { definitions?: { kind?: string; name?: { value?: string } }[] }
       ).definitions?.find((d) => d.kind === 'OperationDefinition')?.name?.value
+      if (op === 'DocumentConversation') return conversation
+      if (op === 'DocumentConversationSummary') return conversationSummary
       if (op === 'POLineComments')
         return { data: { poLineComments: [] }, loading: false, refetch: vi.fn() }
       if (op === 'RequisitionChildPurchaseOrders')
@@ -309,7 +319,7 @@ describe('RequisitionDetail: direct supply, what the page shows', () => {
       ],
     })
     await open()
-    fireEvent.click(screen.getByRole('button', { name: /^log$/i }))
+    fireEvent.click(screen.getByRole('button', { name: /^conversation/i }))
     expect(screen.getByText('Submitted for approval')).toBeInTheDocument()
     expect(screen.queryByText('submit direct supply')).not.toBeInTheDocument()
   })

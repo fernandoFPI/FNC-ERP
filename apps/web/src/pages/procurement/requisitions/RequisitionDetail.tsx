@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
-import { useState, useRef, useEffect, useCallback, useMemo, type ReactNode } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useState, useRef, useEffect, useMemo, type ReactNode } from 'react'
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation } from '@apollo/client'
 import {
   REQUISITION_QUERY,
@@ -34,7 +34,6 @@ import {
   REJECT_REQUISITION_EDIT_REQUEST,
 } from '../../../graphql/requisitions'
 import { RESOLVE_LINE_FLAG, PO_LINE_COMMENTS_QUERY } from '../../../graphql/procurement'
-import { LineCommentsModal, type LineComment } from './LineCommentsModal'
 import { LineNoteButton } from './LineNoteButton'
 import { PRODUCTS_QUERY } from '../../../graphql/inventory'
 import { MATERIAL_ISSUES_QUERY } from '../../../graphql/projects'
@@ -82,7 +81,9 @@ import {
 import { LinePriceInput } from '../../../components/procurement/LinePriceInput'
 import { InlineSelect } from '../../../components/procurement/InlineSelect'
 import { StaleCostNotice } from '../../../components/procurement/StaleCostNotice'
-import { ActivityTimeline } from '../../../components/procurement/ActivityTimeline'
+import { ConversationTab } from '../../../components/procurement/ConversationTab'
+import { conversationLineLabel, flaggedLinesOf } from '../../../lib/conversation'
+import { useConversationSummary } from '../../../hooks/useConversationUnread'
 import { OverflowMenu } from '../../../components/procurement/OverflowMenu'
 import {
   SendBackDialog,
@@ -104,6 +105,8 @@ import {
   getRequisitionPriorityLabel,
   getRequisitionStatusVariant,
   getRequisitionStatusLabel,
+  getRequisitionLogActionLabel,
+  getRequisitionLogActionTone,
 } from '../../../lib/requisition-constants'
 import { getPOStatusVariant, getPOStatusLabel } from '../../../lib/po-constants'
 import { poTotalEntries } from '../../../lib/poTotals'
@@ -198,6 +201,7 @@ interface Purchase {
 
 interface ReqLine {
   id: string
+  line_number?: number | null
   // set on a line the fork made from a purchase; a reopened review shows the original line only (migration 337)
   origin_line_id?: string | null
   description?: string | null
@@ -466,6 +470,8 @@ function SummaryField({
 export default function RequisitionDetail() {
   const { t } = useTranslation()
   const { id } = useParams<{ id: string }>()
+  // the number on the Conversation tab: messages other people wrote that this person has not read yet
+  const conversationAttention = useConversationSummary('requisition', id).attention
   const navigate = useNavigate()
   const { theme, themeKey } = useTheme()
   const rtl = useIsRtl()
@@ -661,16 +667,13 @@ export default function RequisitionDetail() {
     ResolveLineFlagMutation,
     ResolveLineFlagMutationVariables
   >(RESOLVE_LINE_FLAG, mutOpts)
-  const [commentModal, setCommentModal] = useState<{ lineId: string; description: string } | null>(
-    null,
-  )
-  const { data: lineCommentsData, refetch: refetchLineComments } = useQuery<PoLineCommentsQuery>(
+  // A note on a line is a conversation message about that line (migration 351): the note button switches to the Conversation
+  // tab with that line chosen. `n` makes the same line asked for twice count as a new request.
+  const [lineRequest, setLineRequest] = useState<{ lineId: string; n: number } | null>(null)
+  const { data: lineCommentsData } = useQuery<PoLineCommentsQuery>(
     PO_LINE_COMMENTS_QUERY,
     { variables: { poId: id }, skip: !id, fetchPolicy: 'cache-and-network' },
   )
-  const fetchLineComments = useCallback(() => {
-    void refetchLineComments()
-  }, [refetchLineComments])
   // Derived, not synced via useState+useEffect — syncing external query data
   // into state with an effect re-triggers itself whenever the query result
   // object isn't referentially stable across renders (real Apollo caching
@@ -680,18 +683,8 @@ export default function RequisitionDetail() {
   // this way). useMemo recomputing never schedules a render on its own, so
   // there's no feedback loop regardless of how stable the input reference is.
   const lineComments = useMemo(() => {
-    const grouped: Record<string, LineComment[]> = {}
-    for (const c of lineCommentsData?.poLineComments ?? []) {
-      ;(grouped[c.po_line_id] ??= []).push({
-        id: c.id,
-        comment: c.comment,
-        created_by_name: c.created_by_name,
-        created_at: c.created_at,
-        flag: (c.flag as LineComment['flag']) ?? null,
-        resolved: c.resolved,
-        resolved_at: c.resolved_at,
-      })
-    }
+    const grouped: Record<string, { id: string }[]> = {}
+    for (const c of lineCommentsData?.poLineComments ?? []) (grouped[c.po_line_id] ??= []).push({ id: c.id })
     return grouped
   }, [lineCommentsData])
   // Mirrors PurchaseOrderDetail's own anyLoading — every button within a
@@ -916,7 +909,11 @@ export default function RequisitionDetail() {
   const [showCancelBox, setShowCancelBox] = useState(false)
   const [showPrintModal, setShowPrintModal] = useState(false)
   const printIframeRef = useRef<HTMLIFrameElement>(null)
-  const [activeTab, setActiveTab] = useState<Tab>('lines')
+  // a link can open the Conversation tab straight away (?tab=conversation), as My Queue does for a question
+  const [searchParams] = useSearchParams()
+  const [activeTab, setActiveTab] = useState<Tab>(
+    searchParams.get('tab') === 'conversation' ? 'log' : 'lines',
+  )
   const [editDraft, setEditDraft] = useState<EditDraft | null>(null)
 
   // Separate from the inventory_check-only products query elsewhere on this
@@ -1288,10 +1285,8 @@ export default function RequisitionDetail() {
   // Opens the line's note thread (the same modal the PO page's "+ Note"
   // opens) — used by the Lines table's Notes column.
   const openLineNote = (l: ReqLine) => {
-    // An empty description falls back to the product name, so test truthiness
-    // rather than null-ness (what `??` would do).
-    const name = l.description ? l.description : (l.product_name ?? '')
-    setCommentModal({ lineId: l.id, description: name })
+    setLineRequest({ lineId: l.id, n: Date.now() })
+    setActiveTab('log')
   }
 
   // What the Bought column says for a line with no purchase on it.
@@ -1932,7 +1927,7 @@ export default function RequisitionDetail() {
       header: t('req.detail.notes'),
       render: (l) => (
         <LineNoteButton
-          comments={lineComments[l.id] ?? []}
+          count={(lineComments[l.id] ?? []).length}
           onClick={() => {
             openLineNote(l)
           }}
@@ -2521,7 +2516,12 @@ export default function RequisitionDetail() {
               readable
               tabs={[
                 { key: 'lines', label: t('req.detail.lines') },
-                { key: 'log', label: t('req.detail.log') },
+                {
+                  key: 'log',
+                  label: t('convo.tab'),
+                  // reading the conversation clears it, so the badge only shows while another tab is open
+                  badge: activeTab === 'log' ? undefined : conversationAttention || undefined,
+                },
                 {
                   key: 'changes',
                   label: t('req.detail.editRequests'),
@@ -2617,7 +2617,7 @@ export default function RequisitionDetail() {
                     if (!l) return null
                     return (
                       <LineNoteButton
-                        comments={lineComments[l.id] ?? []}
+                        count={(lineComments[l.id] ?? []).length}
                         onClick={() => {
                           openLineNote(l)
                         }}
@@ -2758,10 +2758,7 @@ export default function RequisitionDetail() {
                                 variant="ghost"
                                 size="sm"
                                 onClick={() => {
-                                  setCommentModal({
-                                    lineId: l.id,
-                                    description: l.description || l.product_name || '',
-                                  })
+                                  openLineNote(l)
                                 }}
                               >
                                 {(lineComments[l.id] ?? []).length > 0
@@ -2804,65 +2801,22 @@ export default function RequisitionDetail() {
           )}
 
           {activeTab === 'log' && (
-            <Card>
-              <div
-                style={{
-                  padding: '16px 20px',
-                  borderBottom: `1px solid ${theme.border}`,
-                  fontWeight: 600,
-                  fontSize: '15px',
-                  color: theme.textPrimary,
-                }}
-              >
-                {t('req.detail.approvalLog')}
-              </div>
-              {req.notes && (
-                <div
-                  style={{
-                    padding: '14px 16px',
-                    borderBottom: `1px solid ${theme.border}`,
-                    background: theme.bgSurface,
-                  }}
-                >
-                  <div
-                    style={{
-                      fontSize: '12px',
-                      fontWeight: 600,
-                      color: theme.textSecondary,
-                      textTransform: 'uppercase',
-                      letterSpacing: '0.05em',
-                      marginBottom: '6px',
-                    }}
-                  >
-                    {t('req.detail.requisitionNotes')}
-                  </div>
-                  <div
-                    style={{ fontSize: '13px', color: theme.textPrimary, whiteSpace: 'pre-wrap' }}
-                  >
-                    {req.notes}
-                  </div>
-                </div>
+            <ConversationTab
+              docType="requisition"
+              docId={req.id}
+              lineRequest={lineRequest}
+              actionLabel={getRequisitionLogActionLabel}
+              actionTone={getRequisitionLogActionTone}
+              systemActor={t('req.detail.systemActor')}
+              documentNotes={req.notes}
+              lines={req.lines.map((l, i) => ({
+                id: l.id,
+                label: conversationLineLabel(l, t('convo.lineN', { n: l.line_number ?? i + 1 })),
+              }))}
+              flaggedLines={flaggedLinesOf(req.lines, (l, i) =>
+                conversationLineLabel(l, t('convo.lineN', { n: l.line_number ?? i + 1 })),
               )}
-              {req.approval_log.length === 0 && (
-                <div
-                  style={{
-                    padding: '32px',
-                    textAlign: 'center',
-                    color: theme.textSecondary,
-                    fontSize: '13px',
-                  }}
-                >
-                  {t('req.detail.noActivityYet')}
-                </div>
-              )}
-              {req.approval_log.length > 0 && (
-                <ActivityTimeline
-                  entries={req.approval_log}
-                  systemActor={t('req.detail.systemActor')}
-                  label={t('req.detail.approvalLog')}
-                />
-              )}
-            </Card>
+            />
           )}
 
           {activeTab === 'changes' &&
@@ -4142,19 +4096,6 @@ export default function RequisitionDetail() {
             </div>
           )
         })()}
-
-      {commentModal && (
-        <LineCommentsModal
-          poId={id}
-          lineId={commentModal.lineId}
-          description={commentModal.description}
-          comments={lineComments[commentModal.lineId] ?? []}
-          onClose={() => {
-            setCommentModal(null)
-          }}
-          onChanged={fetchLineComments}
-        />
-      )}
     </div>
   )
 }

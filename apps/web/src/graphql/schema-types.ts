@@ -823,6 +823,26 @@ export type ContractRevision = {
   revision: Scalars['Int']['output'];
 };
 
+export type ConversationAttachment = {
+  file_id: Scalars['ID']['output'];
+  filename: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  mime_type?: Maybe<Scalars['String']['output']>;
+  size_bytes?: Maybe<Scalars['Float']['output']>;
+};
+
+export type ConversationFlag = {
+  line_label: Scalars['String']['output'];
+  reason: Scalars['String']['output'];
+  state: Scalars['String']['output'];
+};
+
+export type ConversationPerson = {
+  detail?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  name: Scalars['String']['output'];
+};
+
 export type CostBreakdownItem = {
   amount: Scalars['Float']['output'];
   key: Scalars['String']['output'];
@@ -1103,6 +1123,47 @@ export type DocumentAttachment = {
   sourceEntityId?: Maybe<Scalars['ID']['output']>;
   sourceEntityType?: Maybe<Scalars['String']['output']>;
   uploadedByEmail?: Maybe<Scalars['String']['output']>;
+};
+
+export type DocumentConversation = {
+  doc_number?: Maybe<Scalars['String']['output']>;
+  entries?: Maybe<Array<DocumentConversationEntry>>;
+  my_open_questions?: Maybe<Scalars['Int']['output']>;
+  open_questions?: Maybe<Scalars['Int']['output']>;
+  total?: Maybe<Scalars['Int']['output']>;
+  truncated?: Maybe<Scalars['Boolean']['output']>;
+  unread?: Maybe<Scalars['Int']['output']>;
+};
+
+export type DocumentConversationEntry = {
+  action?: Maybe<Scalars['String']['output']>;
+  asked_name?: Maybe<Scalars['String']['output']>;
+  asked_user_id?: Maybe<Scalars['ID']['output']>;
+  attachments?: Maybe<Array<ConversationAttachment>>;
+  author_id?: Maybe<Scalars['ID']['output']>;
+  author_name?: Maybe<Scalars['String']['output']>;
+  author_position?: Maybe<Scalars['String']['output']>;
+  body?: Maybe<Scalars['String']['output']>;
+  can_answer?: Maybe<Scalars['Boolean']['output']>;
+  can_close?: Maybe<Scalars['Boolean']['output']>;
+  created_at: Scalars['String']['output'];
+  flags?: Maybe<Array<ConversationFlag>>;
+  from_status?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  kind?: Maybe<Scalars['String']['output']>;
+  line_label?: Maybe<Scalars['String']['output']>;
+  mine?: Maybe<Scalars['Boolean']['output']>;
+  po_line_id?: Maybe<Scalars['ID']['output']>;
+  question_status?: Maybe<Scalars['String']['output']>;
+  reply_to_id?: Maybe<Scalars['ID']['output']>;
+  source: Scalars['String']['output'];
+  to_status?: Maybe<Scalars['String']['output']>;
+};
+
+export type DocumentConversationSummary = {
+  my_open_questions?: Maybe<Scalars['Int']['output']>;
+  open_questions?: Maybe<Scalars['Int']['output']>;
+  unread?: Maybe<Scalars['Int']['output']>;
 };
 
 export type DownloadUrlPayload = {
@@ -2406,7 +2467,6 @@ export type Mutation = {
   addDocComment: DocComment;
   addEngClientComment: EngClientComment;
   addMaterialIssueLine: MaterialIssueLine;
-  addPOLineComment: PoLineComment;
   addPOLogNote: PoApprovalLogEntry;
   addProjectBudget: Scalars['JSON']['output'];
   addProjectMember: ProjectMember;
@@ -2422,6 +2482,7 @@ export type Mutation = {
   adminSetProjectStatus: Project;
   adminSetUserPassword: Scalars['Boolean']['output'];
   advancePhase: Project;
+  answerQuestion: DocumentConversationEntry;
   applyBaseline: Scalars['Boolean']['output'];
   approveBid: BidCommercialSummary;
   approveIntercoCompany: IntercoTransactionDetail;
@@ -2443,6 +2504,7 @@ export type Mutation = {
   approveStockIssuance: PurchaseOrder;
   approveTolerancePurchase: PoLinePurchase;
   approveVariationOrder: VariationOrder;
+  askQuestion: DocumentConversationEntry;
   assignPOPosition: PoPositionAssignment;
   assignRequisitionToDepartment: Requisition;
   assignResource: ActivityResourceAssignment;
@@ -2473,6 +2535,7 @@ export type Mutation = {
   closeAccountingPeriod: AccountingPeriod;
   closeEngClientComment: EngClientComment;
   closeMeeting: Meeting;
+  closeQuestion: DocumentConversationEntry;
   closeRentalContract: RentalContract;
   closeRequisitionLine: PoLine;
   combineJournalEntries: JournalEntry;
@@ -2654,6 +2717,7 @@ export type Mutation = {
   linkPendingCatalogItemToProduct: Scalars['Boolean']['output'];
   logUsage: UsageLog;
   markAllNotificationsRead: Scalars['Int']['output'];
+  markConversationRead: Scalars['Boolean']['output'];
   markNotificationRead: Notification;
   markPOLineBought: PoLine;
   markPaymentVoucherPaid: PaymentVoucher;
@@ -2661,6 +2725,7 @@ export type Mutation = {
   passPOAudit: PurchaseOrder;
   performDocWorkflowAction: EngineeringDoc;
   pmSignPunch: PunchItem;
+  postDocumentMessage: DocumentConversationEntry;
   postIntercoTransaction: IntercoTransactionDetail;
   postJournalEntry: JournalEntry;
   postPayrollRun?: Maybe<PayrollRun>;
@@ -2719,7 +2784,6 @@ export type Mutation = {
   resetStuckEvents: Scalars['Int']['output'];
   resetUserMFA: Scalars['Boolean']['output'];
   resolveLineFlag: Scalars['Boolean']['output'];
-  resolvePOLineComment: PoLineComment;
   resolveRequisitionLineFromStock: PoLine;
   respondToComment: DocComment;
   respondToRFI: ProjectRfi;
@@ -2953,14 +3017,6 @@ export type MutationAddMaterialIssueLineArgs = {
 };
 
 
-export type MutationAddPoLineCommentArgs = {
-  comment: Scalars['String']['input'];
-  flag?: InputMaybe<Scalars['String']['input']>;
-  lineId: Scalars['ID']['input'];
-  poId: Scalars['ID']['input'];
-};
-
-
 export type MutationAddPoLogNoteArgs = {
   note: Scalars['String']['input'];
   poId: Scalars['ID']['input'];
@@ -3058,6 +3114,13 @@ export type MutationAdminSetUserPasswordArgs = {
 export type MutationAdvancePhaseArgs = {
   id: Scalars['ID']['input'];
   targetPhase: Scalars['String']['input'];
+};
+
+
+export type MutationAnswerQuestionArgs = {
+  body: Scalars['String']['input'];
+  fileIds?: InputMaybe<Array<Scalars['ID']['input']>>;
+  questionId: Scalars['ID']['input'];
 };
 
 
@@ -3174,6 +3237,16 @@ export type MutationApproveVariationOrderArgs = {
   approvedValue: Scalars['Float']['input'];
   contractId?: InputMaybe<Scalars['ID']['input']>;
   id: Scalars['ID']['input'];
+};
+
+
+export type MutationAskQuestionArgs = {
+  askedUserId: Scalars['ID']['input'];
+  body: Scalars['String']['input'];
+  docId: Scalars['ID']['input'];
+  docType: Scalars['String']['input'];
+  fileIds?: InputMaybe<Array<Scalars['ID']['input']>>;
+  lineId?: InputMaybe<Scalars['ID']['input']>;
 };
 
 
@@ -3351,6 +3424,12 @@ export type MutationCloseEngClientCommentArgs = {
 
 export type MutationCloseMeetingArgs = {
   id: Scalars['ID']['input'];
+};
+
+
+export type MutationCloseQuestionArgs = {
+  questionId: Scalars['ID']['input'];
+  reason: Scalars['String']['input'];
 };
 
 
@@ -4559,6 +4638,12 @@ export type MutationLogUsageArgs = {
 };
 
 
+export type MutationMarkConversationReadArgs = {
+  docId: Scalars['ID']['input'];
+  docType: Scalars['String']['input'];
+};
+
+
 export type MutationMarkNotificationReadArgs = {
   id: Scalars['ID']['input'];
 };
@@ -4603,6 +4688,15 @@ export type MutationPerformDocWorkflowActionArgs = {
 export type MutationPmSignPunchArgs = {
   id: Scalars['ID']['input'];
   signedBy?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type MutationPostDocumentMessageArgs = {
+  body: Scalars['String']['input'];
+  docId: Scalars['ID']['input'];
+  docType: Scalars['String']['input'];
+  fileIds?: InputMaybe<Array<Scalars['ID']['input']>>;
+  lineId?: InputMaybe<Scalars['ID']['input']>;
 };
 
 
@@ -4951,12 +5045,6 @@ export type MutationResetUserMfaArgs = {
 
 export type MutationResolveLineFlagArgs = {
   lineId: Scalars['ID']['input'];
-};
-
-
-export type MutationResolvePoLineCommentArgs = {
-  commentId: Scalars['ID']['input'];
-  poId: Scalars['ID']['input'];
 };
 
 
@@ -6235,6 +6323,17 @@ export type MutationVoidProjectInvoiceArgs = {
 
 export type MutationWithdrawRequisitionDepartmentAssignmentArgs = {
   requisitionId: Scalars['ID']['input'];
+};
+
+export type MyOpenQuestion = {
+  asker_name?: Maybe<Scalars['String']['output']>;
+  body: Scalars['String']['output'];
+  created_at: Scalars['String']['output'];
+  doc_id: Scalars['ID']['output'];
+  doc_number: Scalars['String']['output'];
+  doc_type: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  line_label?: Maybe<Scalars['String']['output']>;
 };
 
 export type MyPreferences = {
@@ -7942,11 +8041,14 @@ export type Query = {
   consolidatedBS: ConsolidatedBsResult;
   consolidatedPL: ConsolidatedPlResult;
   consolidatedTrialBalance: ConsolidatedTbResult;
+  conversationParticipants?: Maybe<Array<ConversationPerson>>;
   costCenters: Array<CostCenter>;
   dashboardKPIs: DashboardKpIs;
   departments?: Maybe<Array<Maybe<Department>>>;
   docComments: Array<DocComment>;
   docDistributionMatrix: Array<DocDistributionEntry>;
+  documentConversation?: Maybe<DocumentConversation>;
+  documentConversationSummary?: Maybe<DocumentConversationSummary>;
   employee?: Maybe<Employee>;
   employeeCurrentShift?: Maybe<EmployeeShift>;
   employeePerformance?: Maybe<EmployeePerformance>;
@@ -7994,6 +8096,7 @@ export type Query = {
   moMissingComponents: Array<MoComponentStatus>;
   myActivityFeed: Array<ActivityEvent>;
   myCompanies: Array<CompanyRef>;
+  myOpenQuestions: Array<MyOpenQuestion>;
   myPOQueue?: Maybe<Array<PurchaseOrder>>;
   myPayslips?: Maybe<Array<Maybe<Payslip>>>;
   myPreferences: MyPreferences;
@@ -8325,6 +8428,12 @@ export type QueryConsolidatedTrialBalanceArgs = {
 };
 
 
+export type QueryConversationParticipantsArgs = {
+  docId: Scalars['ID']['input'];
+  docType: Scalars['String']['input'];
+};
+
+
 export type QueryDashboardKpIsArgs = {
   companyId: Scalars['ID']['input'];
   currencyCode?: InputMaybe<Scalars['String']['input']>;
@@ -8338,6 +8447,18 @@ export type QueryDocCommentsArgs = {
 
 export type QueryDocDistributionMatrixArgs = {
   projectId: Scalars['ID']['input'];
+};
+
+
+export type QueryDocumentConversationArgs = {
+  docId: Scalars['ID']['input'];
+  docType: Scalars['String']['input'];
+};
+
+
+export type QueryDocumentConversationSummaryArgs = {
+  docId: Scalars['ID']['input'];
+  docType: Scalars['String']['input'];
 };
 
 

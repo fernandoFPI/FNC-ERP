@@ -1800,6 +1800,11 @@ async function deliverToNotifications(event: OutboxRow): Promise<void> {
     case 'PO_GOODS_RECEIVED':
     case 'PO_EDIT_REQUEST_SUBMITTED':
     case 'PO_EDIT_REQUEST_APPROVED':
+    // the Conversation tab's notices (migration 346/347), in-app only: { userId, companyId, poId, poNumber, type, title, body }
+    case 'PO_CONVERSATION_MESSAGE':
+    case 'PO_QUESTION_ASKED':
+    case 'PO_QUESTION_ANSWERED':
+    case 'PO_QUESTION_CLOSED':
     case 'PO_EDIT_REQUEST_REJECTED': {
       let companyId = p['companyId'] as string | undefined
       if (!companyId && p['poId']) {
@@ -1963,6 +1968,12 @@ async function deliverToNotifications(event: OutboxRow): Promise<void> {
     // told a PO Admin decided, the buyers are told the requisition was sent back to Items Bought and why. Payload from the
     // gateway's notifyUserForRequisitionGW: { userId, requisitionId, type, title, body }.
     // REQ_REVIEW_LINE_REMOVED (migration 330): the organizer removed a line the buyer had recorded a purchase on.
+    // REQ_CONVERSATION_MESSAGE, REQ_QUESTION_ASKED, REQ_QUESTION_ANSWERED and REQ_QUESTION_CLOSED (migration 346/347, the Conversation
+    // tab): in-app only, the same payload { userId, requisitionId, type, title, body }.
+    case 'REQ_CONVERSATION_MESSAGE':
+    case 'REQ_QUESTION_ASKED':
+    case 'REQ_QUESTION_ANSWERED':
+    case 'REQ_QUESTION_CLOSED':
     case 'REQ_REVIEW_DECIDED':
     case 'REQ_REVIEW_LINE_REMOVED':
     case 'REQ_SENT_BACK_TO_BUYING': {

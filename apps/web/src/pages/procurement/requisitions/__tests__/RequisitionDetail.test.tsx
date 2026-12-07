@@ -6,6 +6,13 @@ import { themes } from '../../../../theme/tokens'
 import i18n from '../../../../i18n'
 import type * as ApolloClientModule from '@apollo/client'
 import type * as ReactRouterDomModule from 'react-router-dom'
+import {
+  conversationResult,
+  conversationSummaryResult,
+  operationName,
+  type LogRow,
+} from '../../../../components/procurement/__tests__/conversationFixtures'
+import type { ConversationEntry } from '../../../../graphql/conversation'
 
 // ── Apollo mock ──────────────────────────────────────────────────────────────
 const mockUseQuery = vi.fn()
@@ -42,9 +49,9 @@ vi.mock('react-router-dom', async (importOriginal) => {
   }
 })
 
-function wrap(ui: React.ReactNode) {
+function wrap(ui: React.ReactNode, url = '/procurement/requisitions/req-1') {
   return render(
-    <MemoryRouter initialEntries={['/procurement/requisitions/req-1']}>
+    <MemoryRouter initialEntries={[url]}>
       <ThemeProvider>{ui}</ThemeProvider>
     </MemoryRouter>,
   )
@@ -104,10 +111,18 @@ function mockReq(
   childPOs: Record<string, unknown>[] = [],
   materialIssues: Record<string, unknown>[] = [],
   lineComments: Record<string, unknown>[] = [],
+  conversation: { unread?: number; entries?: ConversationEntry[] } = {},
 ) {
+  // built once: a fresh result on every call would hand the Conversation tab a new object on each render
+  const conversationFeed = conversationResult(
+    (overrides.approval_log as LogRow[] | undefined) ?? [],
+    conversation,
+  )
+  const conversationSummary = conversationSummaryResult(conversation.unread ?? 0)
   mockUseQuery.mockImplementation((doc: unknown, opts?: { variables?: Record<string, unknown> }) => {
-    const opName = (doc as { definitions?: { kind?: string; name?: { value?: string } }[] }).definitions?.find((d) => d.kind === 'OperationDefinition')?.name
-      ?.value
+    const opName = operationName(doc)
+    if (opName === 'DocumentConversation') return conversationFeed
+    if (opName === 'DocumentConversationSummary') return conversationSummary
     if (opName === 'POLineComments') {
       return { data: { poLineComments: lineComments }, loading: false, refetch: vi.fn() }
     }
@@ -484,16 +499,26 @@ describe('RequisitionDetail', () => {
       })
     })
 
-    it('market_pricing: the Lines table button opens the note thread for that item', async () => {
+    it('market_pricing: the Lines table button opens the Conversation with that item chosen', async () => {
       mockReq({ status: 'market_pricing', callerHasMarketPricingPosition: true })
       const RequisitionDetail = (await import('../RequisitionDetail')).default
       wrap(<RequisitionDetail />)
-      expect(screen.queryByPlaceholderText('Type your comment…')).not.toBeInTheDocument()
+      // the Conversation is not open, and nothing of the old comments dialog exists any more
+      expect(screen.queryByPlaceholderText(i18n.t('convo.placeholder'))).not.toBeInTheDocument()
       fireEvent.click(screen.getByRole('button', { name: '+ Note' }))
-      expect(screen.getByPlaceholderText('Type your comment…')).toBeInTheDocument()
-      expect(screen.getByText('No comments yet.')).toBeInTheDocument()
-      // the modal names the item the note is for (the name also appears in the table and card)
-      expect(screen.getByText('Item Description: Cement bags')).toBeInTheDocument()
+      expect(screen.getByPlaceholderText(i18n.t('convo.placeholder'))).toBeInTheDocument()
+      expect(screen.queryByPlaceholderText('Type your comment…')).not.toBeInTheDocument()
+      // the "About" box of the composer is set to that line, not to "The whole document"
+      expect(screen.queryByText(i18n.t('convo.wholeDocument'))).not.toBeInTheDocument()
+      expect(screen.getByText(/Line 1 · Cement bags/)).toBeInTheDocument()
+    })
+
+    it('puts the cursor in the message box when the note button is pressed', async () => {
+      mockReq({ status: 'market_pricing', callerHasMarketPricingPosition: true })
+      const RequisitionDetail = (await import('../RequisitionDetail')).default
+      wrap(<RequisitionDetail />)
+      fireEvent.click(screen.getByRole('button', { name: '+ Note' }))
+      expect(screen.getByPlaceholderText(i18n.t('convo.placeholder'))).toHaveFocus()
     })
 
     it('shows the comment count once the line has notes', async () => {
@@ -510,7 +535,7 @@ describe('RequisitionDetail', () => {
       expect(screen.queryByRole('button', { name: '+ Note' })).not.toBeInTheDocument()
     })
 
-    it('shows the most severe unresolved flag instead of the count, like the PO page', async () => {
+    it('shows only the count: a flag from an old answer does not colour the button', async () => {
       mockReq(
         { status: 'market_pricing', callerHasMarketPricingPosition: true },
         [],
@@ -524,11 +549,11 @@ describe('RequisitionDetail', () => {
       )
       const RequisitionDetail = (await import('../RequisitionDetail')).default
       wrap(<RequisitionDetail />)
-      // dispute outranks info; the resolved warning is not counted as open
-      expect(screen.getByRole('button', { name: /Dispute · 2 open/ })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: '💬 3' })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /Dispute/ })).not.toBeInTheDocument()
     })
 
-    it('opens the thread with the existing comments listed', async () => {
+    it('opens the Conversation, with that line chosen, from a line that already has notes', async () => {
       mockReq(
         { status: 'market_pricing', callerHasMarketPricingPosition: true },
         [],
@@ -539,8 +564,20 @@ describe('RequisitionDetail', () => {
       const RequisitionDetail = (await import('../RequisitionDetail')).default
       wrap(<RequisitionDetail />)
       fireEvent.click(screen.getByRole('button', { name: '💬 1' }))
-      expect(screen.getByText('Vendor can only deliver half this week')).toBeInTheDocument()
-      expect(screen.getByText(/Nadia Saleh/)).toBeInTheDocument()
+      expect(screen.getByPlaceholderText(i18n.t('convo.placeholder'))).toBeInTheDocument()
+      expect(screen.getByText(/Line 1 · Cement bags/)).toBeInTheDocument()
+    })
+
+    it('asks again for a line each time its button is pressed, so choosing another line in between does not stick', async () => {
+      mockReq({ status: 'market_pricing', callerHasMarketPricingPosition: true })
+      const RequisitionDetail = (await import('../RequisitionDetail')).default
+      wrap(<RequisitionDetail />)
+      fireEvent.click(screen.getByRole('button', { name: '+ Note' }))
+      expect(screen.getByText(/Line 1 · Cement bags/)).toBeInTheDocument()
+      // back to the lines and press it again: the conversation opens on that line again
+      fireEvent.click(screen.getByRole('button', { name: /^lines/i }))
+      fireEvent.click(screen.getByRole('button', { name: '+ Note' }))
+      expect(screen.getByText(/Line 1 · Cement bags/)).toBeInTheDocument()
     })
 
     it('the Lines table has a Notes column at every stage, not only market pricing', async () => {
@@ -753,7 +790,7 @@ describe('RequisitionDetail', () => {
     expect(screen.queryByText('Request an edit')).not.toBeInTheDocument()
   })
 
-  it('Log tab shows approval_log entries and requisition notes', async () => {
+  it('Conversation tab shows approval_log entries and requisition notes', async () => {
     mockReq({
       notes: 'Urgent — client site is waiting',
       approval_log: [
@@ -772,8 +809,8 @@ describe('RequisitionDetail', () => {
     })
     const RequisitionDetail = (await import('../RequisitionDetail')).default
     wrap(<RequisitionDetail />)
-    fireEvent.click(screen.getByRole('button', { name: /^log$/i }))
-    expect(screen.getByText('Approval Log')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /^conversation/i }))
+    expect(screen.getByText('Notes on the document')).toBeInTheDocument()
     expect(screen.getByText('Urgent — client site is waiting')).toBeInTheDocument()
     expect(screen.getByText('submitted')).toBeInTheDocument()
     // "Jane Doe" also appears in the Summary's Organizer stat card, which
@@ -2426,14 +2463,32 @@ describe('RequisitionDetail: activity timeline and the phone header menu', () =>
     created_at: '2026-01-16T09:30:00.000Z',
     ...over,
   })
-  const openLog = (name: string | RegExp = /^log$/i) => {
+  const openConversation = (name: string | RegExp = /^conversation/i) => {
     fireEvent.click(screen.getByRole('button', { name }))
   }
-  // The phase bar at the top of the page is a list too, so the timeline is found by its name.
-  const timeline = () => screen.getByRole('list', { name: 'Approval Log' })
+  // The phase bar at the top of the page is a list too, so the feed is found by its name.
+  const feed = () => screen.getByRole('list', { name: 'Conversation' })
 
-  describe('Log tab', () => {
-    it('lists each entry as a step with a sentence, who did it, and when', async () => {
+  describe('Conversation tab', () => {
+    const openAt = async (url: string) => {
+      const RequisitionDetail = (await import('../RequisitionDetail')).default
+      return wrap(<RequisitionDetail />, url)
+    }
+
+    it('opens on the Conversation tab when the link says so (My Queue sends a question there)', async () => {
+      mockReq({ approval_log: [logEntry()] })
+      await openAt('/procurement/requisitions/req-1?tab=conversation')
+      expect(feed()).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /^conversation/i })).toBeInTheDocument()
+    })
+
+    it('opens on the lines as usual with no tab in the link, or one it does not know', async () => {
+      mockReq({ approval_log: [logEntry()] })
+      await openAt('/procurement/requisitions/req-1?tab=whatever')
+      expect(screen.queryByRole('list', { name: 'Conversation' })).toBeNull()
+    })
+
+    it('lists each log entry as a step with a sentence, who did it, and when', async () => {
       mockReq({
         approval_log: [
           logEntry(),
@@ -2445,8 +2500,8 @@ describe('RequisitionDetail: activity timeline and the phone header menu', () =>
         ],
       })
       await open()
-      openLog()
-      const items = within(timeline()).getAllByRole('listitem')
+      openConversation()
+      const items = within(feed()).getAllByRole('listitem')
       expect(items).toHaveLength(2)
       expect(within(items[0]).getByText('Submitted for inventory check')).toBeInTheDocument()
       expect(within(items[0]).getByText(/Sara Hassan \(store_keeper\)/)).toBeInTheDocument()
@@ -2455,33 +2510,33 @@ describe('RequisitionDetail: activity timeline and the phone header menu', () =>
       expect(within(items[1]).getByText('Confirmed the inventory check')).toBeInTheDocument()
     })
 
-    it('shows a rejection with its reason under the step', async () => {
+    it('shows a rejection as a card with its reason', async () => {
       mockReq({
         approval_log: [
           logEntry({ action: 'reject_to_market_pricing', notes: 'Prices look too high' }),
         ],
       })
       await open()
-      openLog()
-      const item = within(timeline()).getByRole('listitem')
+      openConversation()
+      const item = within(feed()).getByRole('listitem')
       expect(within(item).getByText('Sent back to market pricing')).toBeInTheDocument()
       expect(within(item).getByText('Prices look too high')).toBeInTheDocument()
     })
 
-    it('still says there is no activity when the log is empty, with no list', async () => {
+    it('says nothing is here yet when the log is empty, with no list', async () => {
       mockReq({ approval_log: [] })
       await open()
-      openLog()
-      expect(screen.getByText('No activity yet.')).toBeInTheDocument()
-      expect(screen.queryByRole('list', { name: 'Approval Log' })).not.toBeInTheDocument()
+      openConversation()
+      expect(screen.getByText('Nothing here yet. Write the first message.')).toBeInTheDocument()
+      expect(screen.queryByRole('list', { name: 'Conversation' })).not.toBeInTheDocument()
     })
 
-    it('keeps the requisition notes above the timeline, in the readable grey', async () => {
+    it('keeps the requisition notes above the feed, in the readable grey', async () => {
       mockReq({ notes: 'Urgent: client site is waiting', approval_log: [logEntry()] })
       await open()
-      openLog()
+      openConversation()
       expect(screen.getByText('Urgent: client site is waiting')).toBeInTheDocument()
-      expect(screen.getByText(/requisition notes/i)).toHaveStyle({
+      expect(screen.getByText('Notes on the document')).toHaveStyle({
         color: themes['light-flat'].textSecondary,
       })
     })
@@ -2490,9 +2545,36 @@ describe('RequisitionDetail: activity timeline and the phone header menu', () =>
       await i18n.changeLanguage('ar')
       mockReq({ approval_log: [logEntry({ action: 'approve' })] })
       await open()
-      openLog(i18n.t('req.detail.log'))
-      expect(document.body.textContent).not.toMatch(/req\.(logAction|detail)\./)
+      openConversation(i18n.t('convo.tab'))
+      expect(document.body.textContent).not.toMatch(/(req\.(logAction|detail)|convo)\./)
       expect(screen.getByText(i18n.t('req.logAction.approve'))).toBeInTheDocument()
+    })
+
+    it('asks for the conversation of THIS requisition, and nothing else is the tab’s query', async () => {
+      mockReq({ approval_log: [logEntry()] })
+      await open()
+      openConversation()
+      const asked = mockUseQuery.mock.calls.filter(
+        ([doc]) => operationName(doc) === 'DocumentConversation',
+      )
+      expect(asked.length).toBeGreaterThan(0)
+      expect((asked[0] as unknown[] | undefined)?.[1]).toMatchObject({
+        variables: { docType: 'requisition', docId: 'req-1' },
+      })
+    })
+
+    it('shows how many messages are unread on the tab while another tab is open, and not on the tab itself', async () => {
+      mockReq({ approval_log: [] }, [], [], [], [], { unread: 3 })
+      await open()
+      expect(screen.getByRole('button', { name: /^conversation\s*3$/i })).toBeInTheDocument()
+      openConversation(/^conversation\s*3$/i)
+      expect(screen.getByRole('button', { name: /^conversation$/i })).toBeInTheDocument()
+    })
+
+    it('shows no number when nothing is unread', async () => {
+      mockReq({ approval_log: [] })
+      await open()
+      expect(screen.getByRole('button', { name: /^conversation$/i })).toBeInTheDocument()
     })
   })
 

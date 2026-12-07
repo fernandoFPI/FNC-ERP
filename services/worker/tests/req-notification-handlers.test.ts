@@ -50,3 +50,27 @@ describe('requisition notices: gateway and worker agree', () => {
     expect(offenders).toEqual([])
   })
 })
+
+// The Conversation tab's notices (migration 346/347) are named by a function in the gateway (conversationNoticeType), not by
+// a `type: '...'` literal, so the checks above cannot see them. Find them by their names and require a worker case for each.
+describe('conversation notices: gateway and worker agree', () => {
+  const names = [...new Set([...gateway.matchAll(/'((?:REQ|PO)_(?:CONVERSATION_MESSAGE|QUESTION_[A-Z]+))'/g)].map((m) => m[1]))].sort()
+  const workerCases = new Set([...worker.matchAll(/case\s+'((?:REQ|PO)_[A-Z_]+)'/g)].map((m) => m[1]))
+
+  it('finds all eight notices the gateway can send', () => {
+    expect(names).toEqual([
+      'PO_CONVERSATION_MESSAGE',
+      'PO_QUESTION_ANSWERED',
+      'PO_QUESTION_ASKED',
+      'PO_QUESTION_CLOSED',
+      'REQ_CONVERSATION_MESSAGE',
+      'REQ_QUESTION_ANSWERED',
+      'REQ_QUESTION_ASKED',
+      'REQ_QUESTION_CLOSED',
+    ])
+  })
+
+  it.each(names)('the worker has a case for %s', (type) => {
+    expect(workerCases.has(type!)).toBe(true)
+  })
+})

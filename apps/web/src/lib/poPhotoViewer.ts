@@ -17,7 +17,7 @@ export interface WindowGeometry {
 const DEFAULT_SIZE = { width: 1000, height: 820 }
 const MIN_SIZE = { width: 360, height: 300 }
 
-function validGeometry(g: unknown): g is WindowGeometry {
+export function validGeometry(g: unknown): g is WindowGeometry {
   if (typeof g !== 'object' || g === null) return false
   const v = g as Record<string, unknown>
   return (

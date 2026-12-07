@@ -355,8 +355,6 @@
     setPOReceiver(id: ID!, employeeId: ID): PurchaseOrder!
     setPOVendor(id: ID!, vendorId: ID): PurchaseOrder!
     setPOLineActualPrice(poId: ID!, lineId: ID!, actualUnitPrice: Float): POLine!
-    addPOLineComment(poId: ID!, lineId: ID!, comment: String!, flag: String): POLineComment!
-    resolvePOLineComment(poId: ID!, commentId: ID!): POLineComment!
 
     # PO edit requests — id/requisitionId mutually exclusive (exactly one
     # required, enforced in the resolver); requisitionId added in G1 Phase
@@ -2898,6 +2896,88 @@
     created_at: String!
   }
 
+  # Conversation per requisition and per purchase order (migration 346). One feed: the approval-log events of the
+  # document and the messages people wrote, oldest first. Every field a reader could lack is nullable (a
+  # non-null violation would null the whole conversation).
+  # an open question put to the caller, for My Queue (migration 347)
+  type MyOpenQuestion {
+    id: ID!
+    doc_type: String!
+    doc_id: ID!
+    doc_number: String!
+    asker_name: String
+    body: String!
+    line_label: String
+    created_at: String!
+  }
+
+  type ConversationFlag {
+    line_label: String!
+    reason: String!
+    state: String!
+  }
+
+  type ConversationAttachment {
+    id: ID!
+    file_id: ID!
+    filename: String!
+    mime_type: String
+    size_bytes: Float
+  }
+
+  type DocumentConversationEntry {
+    id: ID!
+    # 'event' (from the approval log) or 'message' (written by a person)
+    source: String!
+    # 'event', 'message' or 'question'
+    kind: String
+    action: String
+    from_status: String
+    to_status: String
+    author_id: ID
+    author_name: String
+    author_position: String
+    body: String
+    po_line_id: ID
+    line_label: String
+    created_at: String!
+    mine: Boolean
+    # questions (migration 347): who is asked, open / answered / closed, and what the caller may do about it
+    asked_user_id: ID
+    asked_name: String
+    # an answer or a closure: the question it settles
+    reply_to_id: ID
+    question_status: String
+    can_answer: Boolean
+    can_close: Boolean
+    attachments: [ConversationAttachment!]
+    # an event only: the lines the rejection flagged (migration 350); empty for rejections made before it
+    flags: [ConversationFlag!]
+  }
+
+  type DocumentConversation {
+    # the requisition or purchase order number: a detached window names itself with it
+    doc_number: String
+    entries: [DocumentConversationEntry!]
+    total: Int
+    truncated: Boolean
+    unread: Int
+    open_questions: Int
+    my_open_questions: Int
+  }
+
+  type DocumentConversationSummary {
+    unread: Int
+    open_questions: Int
+    my_open_questions: Int
+  }
+
+  type ConversationPerson {
+    id: ID!
+    name: String!
+    detail: String
+  }
+
   type EditImpactTotal {
     currency_code: String!
     before: String!
@@ -3491,6 +3571,15 @@
   extend type Query {
     vendor(id: ID!): Vendor
     poLineComments(poId: ID!): [POLineComment!]!
+    # docType is 'requisition' or 'purchase_order'. Null when the document is not the caller's company's or the
+    # caller may not open it (the same gate as the page).
+    documentConversation(docType: String!, docId: ID!): DocumentConversation
+    # Only the unread count, for the badge on the Conversation tab.
+    documentConversationSummary(docType: String!, docId: ID!): DocumentConversationSummary
+    # the open questions put to the caller on documents the caller can open, oldest first
+    myOpenQuestions: [MyOpenQuestion!]!
+    # who a question on this document may be put to; null where the conversation is not open to the caller
+    conversationParticipants(docType: String!, docId: ID!): [ConversationPerson!]
   }
 
   extend type Mutation {
@@ -3509,6 +3598,11 @@
     cancelReceipt(id: ID!): POReceipt!
     reverseReceipt(id: ID!, reason: String!): POReceipt!
     addPOLogNote(poId: ID!, note: String!): POApprovalLogEntry!
+    postDocumentMessage(docType: String!, docId: ID!, body: String!, lineId: ID, fileIds: [ID!]): DocumentConversationEntry!
+    askQuestion(docType: String!, docId: ID!, askedUserId: ID!, body: String!, lineId: ID, fileIds: [ID!]): DocumentConversationEntry!
+    answerQuestion(questionId: ID!, body: String!, fileIds: [ID!]): DocumentConversationEntry!
+    closeQuestion(questionId: ID!, reason: String!): DocumentConversationEntry!
+    markConversationRead(docType: String!, docId: ID!): Boolean!
     recordDirectDelivery(poId: ID!, input: DirectDeliveryInput!): DirectDeliveryResult!
     undoDirectDelivery(poId: ID!, input: UndoDirectDeliveryInput!): DirectDeliveryResult!
     attachReceiptPhoto(receiptId: ID!, fileId: ID!, label: String): ReceiptPhoto!

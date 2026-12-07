@@ -361,6 +361,85 @@ export type SetInvoicePaymentTypeMutationVariables = Exact<{
 
 export type SetInvoicePaymentTypeMutation = { setInvoicePaymentType: boolean };
 
+export type ConversationEntryFieldsFragment = { id: string, source: string, kind: string | null, action: string | null, from_status: string | null, to_status: string | null, author_id: string | null, author_name: string | null, author_position: string | null, body: string | null, po_line_id: string | null, line_label: string | null, created_at: string, mine: boolean | null, asked_user_id: string | null, asked_name: string | null, reply_to_id: string | null, question_status: string | null, can_answer: boolean | null, can_close: boolean | null, attachments: Array<{ id: string, file_id: string, filename: string, mime_type: string | null, size_bytes: number | null }> | null, flags: Array<{ line_label: string, reason: string, state: string }> | null };
+
+export type DocumentConversationQueryVariables = Exact<{
+  docType: string;
+  docId: string | number;
+}>;
+
+
+export type DocumentConversationQuery = { documentConversation: { doc_number: string | null, total: number | null, truncated: boolean | null, unread: number | null, open_questions: number | null, my_open_questions: number | null, entries: Array<{ id: string, source: string, kind: string | null, action: string | null, from_status: string | null, to_status: string | null, author_id: string | null, author_name: string | null, author_position: string | null, body: string | null, po_line_id: string | null, line_label: string | null, created_at: string, mine: boolean | null, asked_user_id: string | null, asked_name: string | null, reply_to_id: string | null, question_status: string | null, can_answer: boolean | null, can_close: boolean | null, attachments: Array<{ id: string, file_id: string, filename: string, mime_type: string | null, size_bytes: number | null }> | null, flags: Array<{ line_label: string, reason: string, state: string }> | null }> | null } | null };
+
+export type DocumentConversationSummaryQueryVariables = Exact<{
+  docType: string;
+  docId: string | number;
+}>;
+
+
+export type DocumentConversationSummaryQuery = { documentConversationSummary: { unread: number | null, open_questions: number | null, my_open_questions: number | null } | null };
+
+export type ConversationParticipantsQueryVariables = Exact<{
+  docType: string;
+  docId: string | number;
+}>;
+
+
+export type ConversationParticipantsQuery = { conversationParticipants: Array<{ id: string, name: string, detail: string | null }> | null };
+
+export type PostDocumentMessageMutationVariables = Exact<{
+  docType: string;
+  docId: string | number;
+  body: string;
+  lineId?: string | number | null | undefined;
+  fileIds?: Array<string | number> | string | number | null | undefined;
+}>;
+
+
+export type PostDocumentMessageMutation = { postDocumentMessage: { id: string, source: string, kind: string | null, action: string | null, from_status: string | null, to_status: string | null, author_id: string | null, author_name: string | null, author_position: string | null, body: string | null, po_line_id: string | null, line_label: string | null, created_at: string, mine: boolean | null, asked_user_id: string | null, asked_name: string | null, reply_to_id: string | null, question_status: string | null, can_answer: boolean | null, can_close: boolean | null, attachments: Array<{ id: string, file_id: string, filename: string, mime_type: string | null, size_bytes: number | null }> | null, flags: Array<{ line_label: string, reason: string, state: string }> | null } };
+
+export type AskQuestionMutationVariables = Exact<{
+  docType: string;
+  docId: string | number;
+  askedUserId: string | number;
+  body: string;
+  lineId?: string | number | null | undefined;
+  fileIds?: Array<string | number> | string | number | null | undefined;
+}>;
+
+
+export type AskQuestionMutation = { askQuestion: { id: string, source: string, kind: string | null, action: string | null, from_status: string | null, to_status: string | null, author_id: string | null, author_name: string | null, author_position: string | null, body: string | null, po_line_id: string | null, line_label: string | null, created_at: string, mine: boolean | null, asked_user_id: string | null, asked_name: string | null, reply_to_id: string | null, question_status: string | null, can_answer: boolean | null, can_close: boolean | null, attachments: Array<{ id: string, file_id: string, filename: string, mime_type: string | null, size_bytes: number | null }> | null, flags: Array<{ line_label: string, reason: string, state: string }> | null } };
+
+export type AnswerQuestionMutationVariables = Exact<{
+  questionId: string | number;
+  body: string;
+  fileIds?: Array<string | number> | string | number | null | undefined;
+}>;
+
+
+export type AnswerQuestionMutation = { answerQuestion: { id: string, source: string, kind: string | null, action: string | null, from_status: string | null, to_status: string | null, author_id: string | null, author_name: string | null, author_position: string | null, body: string | null, po_line_id: string | null, line_label: string | null, created_at: string, mine: boolean | null, asked_user_id: string | null, asked_name: string | null, reply_to_id: string | null, question_status: string | null, can_answer: boolean | null, can_close: boolean | null, attachments: Array<{ id: string, file_id: string, filename: string, mime_type: string | null, size_bytes: number | null }> | null, flags: Array<{ line_label: string, reason: string, state: string }> | null } };
+
+export type CloseQuestionMutationVariables = Exact<{
+  questionId: string | number;
+  reason: string;
+}>;
+
+
+export type CloseQuestionMutation = { closeQuestion: { id: string, source: string, kind: string | null, action: string | null, from_status: string | null, to_status: string | null, author_id: string | null, author_name: string | null, author_position: string | null, body: string | null, po_line_id: string | null, line_label: string | null, created_at: string, mine: boolean | null, asked_user_id: string | null, asked_name: string | null, reply_to_id: string | null, question_status: string | null, can_answer: boolean | null, can_close: boolean | null, attachments: Array<{ id: string, file_id: string, filename: string, mime_type: string | null, size_bytes: number | null }> | null, flags: Array<{ line_label: string, reason: string, state: string }> | null } };
+
+export type MarkConversationReadMutationVariables = Exact<{
+  docType: string;
+  docId: string | number;
+}>;
+
+
+export type MarkConversationReadMutation = { markConversationRead: boolean };
+
+export type MyOpenQuestionsQueryVariables = Exact<{ [key: string]: never; }>;
+
+
+export type MyOpenQuestionsQuery = { myOpenQuestions: Array<{ id: string, doc_type: string, doc_id: string, doc_number: string, asker_name: string | null, body: string, line_label: string | null, created_at: string }> };
+
 export type DepartmentReviewEmployeesQueryVariables = Exact<{ [key: string]: never; }>;
 
 
@@ -2296,24 +2375,6 @@ export type PoLineCommentsQueryVariables = Exact<{
 
 
 export type PoLineCommentsQuery = { poLineComments: Array<{ id: string, po_line_id: string, comment: string, created_by_name: string, created_at: string, flag: string | null, resolved: boolean, resolved_by: string | null, resolved_at: string | null, resolved_by_email: string | null }> };
-
-export type AddPoLineCommentMutationVariables = Exact<{
-  poId: string | number;
-  lineId: string | number;
-  comment: string;
-  flag?: string | null | undefined;
-}>;
-
-
-export type AddPoLineCommentMutation = { addPOLineComment: { id: string, po_line_id: string, comment: string, created_by_name: string, created_at: string, flag: string | null, resolved: boolean } };
-
-export type ResolvePoLineCommentMutationVariables = Exact<{
-  poId: string | number;
-  commentId: string | number;
-}>;
-
-
-export type ResolvePoLineCommentMutation = { resolvePOLineComment: { id: string, resolved: boolean, resolved_at: string | null } };
 
 export type PoPhotosQueryVariables = Exact<{
   id: string | number;
