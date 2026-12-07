@@ -5,6 +5,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@apollo/client'
 import { MY_PO_QUEUE_QUERY } from '../../../graphql/procurement'
 import { MY_REQUISITION_QUEUE_QUERY } from '../../../graphql/requisitions'
+import { MY_OPEN_QUESTIONS_QUERY, type MyOpenQuestionsQuery } from '../../../graphql/conversation'
 import { useAuthStore } from '../../../store/authStore'
 import { useTheme } from '../../../theme/ThemeContext'
 import { Card } from '../../../components/ui/Card'
@@ -50,7 +51,7 @@ import type {
 // pages. Each source keeps its own server-side rule for "who can act" — this
 // page only merges and presents them.
 
-type Kind = 'requisition' | 'po' | 'expense' | 'advance' | 'settlement'
+type Kind = 'requisition' | 'po' | 'expense' | 'advance' | 'settlement' | 'question'
 
 interface QueueItem {
   key: string
@@ -117,6 +118,7 @@ const KIND_LABELS: Record<Kind, string> = {
   expense: 'Expense claim',
   advance: 'Advance request',
   settlement: 'Advance settlement',
+  question: 'Question',
 }
 const KIND_TAGS: Record<Kind, string> = {
   requisition: 'REQ',
@@ -124,6 +126,7 @@ const KIND_TAGS: Record<Kind, string> = {
   expense: 'EXP',
   advance: 'ADV',
   settlement: 'SET',
+  question: 'Q',
 }
 const KIND_OPTIONS = (Object.keys(KIND_LABELS) as Kind[]).map((k) => ({
   value: k,
@@ -263,6 +266,12 @@ export default function MyQueuePage() {
     MY_REQUISITION_QUEUE_QUERY,
     { fetchPolicy: 'cache-and-network', pollInterval: 60_000 },
   )
+  // Questions put to this person in a conversation (migration 347): open until answered or closed, and a row opens the
+  // document's Conversation tab, where they answer.
+  const { data: questionData } = useQuery<MyOpenQuestionsQuery>(MY_OPEN_QUESTIONS_QUERY, {
+    fetchPolicy: 'cache-and-network',
+    pollInterval: 60_000,
+  })
   useEntityChanged('purchase_order', () => void refetchPO())
   useEntityChanged('requisition', () => void refetchReq())
 
@@ -540,6 +549,29 @@ export default function MyQueuePage() {
         priority: null,
       })
     }
+    for (const q of questionData?.myOpenQuestions ?? []) {
+      const isReq = q.doc_type === 'requisition'
+      out.push({
+        key: `q-${q.id}`,
+        kind: 'question',
+        id: q.id,
+        number: q.doc_number,
+        headline: q.asker_name ?? '',
+        sub: q.line_label ? `${q.line_label}: ${q.body}` : q.body,
+        status: 'open',
+        statusLabel: tAct('Open question'),
+        statusVariant: 'warning',
+        action: tAct('Answer question'),
+        role: i18n.t('queue.role.asked', { defaultValue: 'Asked of you' }),
+        updatedAt: q.created_at,
+        href: isReq
+          ? `/procurement/requisitions/${q.doc_id}?tab=conversation`
+          : `/procurement/purchase-orders/${q.doc_id}?tab=conversation`,
+        // a question is a request for an answer, not a sign-off
+        needsApproval: false,
+        priority: null,
+      })
+    }
     // Longest-waiting first — the oldest item is the most overdue.
     return out.sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
   }, [
@@ -550,6 +582,7 @@ export default function MyQueuePage() {
     settlementRows,
     advancePending,
     advanceIssue,
+    questionData,
     currentUserId,
     t,
   ])

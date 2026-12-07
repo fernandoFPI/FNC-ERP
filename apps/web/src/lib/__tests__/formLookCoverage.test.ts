@@ -122,7 +122,6 @@ describe('the PO pages take their colours and buttons from the theme', () => {
     'pages/procurement/purchase-orders/POReturnDetail.tsx',
     'pages/procurement/purchase-orders/POReturnForm.tsx',
     'pages/procurement/receipts/ReceiptForm.tsx',
-    'pages/procurement/requisitions/LineCommentsModal.tsx',
     'components/procurement/EditRequestCard.tsx',
     'components/procurement/OverflowMenu.tsx',
   ]

@@ -50,12 +50,9 @@ import {
   FINISH_BUYING_PO,
   SET_PO_FUNDING,
   PO_LINE_COMMENTS_QUERY,
-  ADD_PO_LINE_COMMENT,
-  RESOLVE_PO_LINE_COMMENT,
   PO_FX_RATES_QUERY,
   ADMIN_CORRECT_PO,
   RESOLVE_LINE_FLAG,
-  ADD_PO_LOG_NOTE,
   PO_RETURNS_QUERY,
 } from '../../../graphql/procurement'
 import { useAuthStore } from '../../../store/authStore'
@@ -118,7 +115,10 @@ import { poLineCurrency } from '../../../lib/poLineCurrency'
 import { isEditAdminRole, poNeedsAdminToChange } from '../../../lib/approvedEdit'
 import { receivableLocationsKeeping } from '../../../lib/receivingLocations'
 import { orderCoverage } from '../../../lib/poLineCoverage'
-import { ActivityTimeline } from '../../../components/procurement/ActivityTimeline'
+import { LineNoteButton } from '../requisitions/LineNoteButton'
+import { ConversationTab } from '../../../components/procurement/ConversationTab'
+import { conversationLineLabel, flaggedLinesOf } from '../../../lib/conversation'
+import { useConversationSummary } from '../../../hooks/useConversationUnread'
 import {
   AuditCheckButtons,
   AuditFlagEditor,
@@ -136,10 +136,11 @@ import {
   buildTourDemoPO,
   buildTourDemoStockAvailability,
 } from '../../../components/help/tourDemoPO'
-import type { AccountsQuery, AccountsQueryVariables, AddPoLineCommentMutation, AddPoLineCommentMutationVariables, AddPoLogNoteMutation, AddPoLogNoteMutationVariables, AdminCorrectPoMutation, AdminCorrectPoMutationVariables, AdminSetPoStatusMutation, AdminSetPoStatusMutationVariables, AnalyticAccountsQuery, AnalyticAccountsQueryVariables, ApprovePoEditRequestMutation, ApprovePoEditRequestMutationVariables, ApprovePoMutation, ApprovePoMutationVariables, ApproveStockIssuanceMutation, ApproveStockIssuanceMutationVariables, CancelPoMutation, CancelPoMutationVariables, CompanyBranchesQuery, CompanyBranchesQueryVariables, CompletePoMutation, CompletePoMutationVariables, ConfirmPoInventoryCheckMutation, ConfirmPoInventoryCheckMutationVariables, CostCentersQuery, CostCentersQueryVariables, DeletePoMutation, DeletePoMutationVariables, EmployeesQuery, EmployeesQueryVariables, EntityAttachmentsQuery, EntityAttachmentsQueryVariables, FailPoAuditMutation, FailPoAuditMutationVariables, FinishBuyingPoMutation, FinishBuyingPoMutationVariables, MarkPoLineBoughtMutation, MarkPoLineBoughtMutationVariables, PassPoAuditMutation, PassPoAuditMutationVariables, PoFxRatesQuery, PoFxRatesQueryVariables, PoReturnsQuery, PoReturnsQueryVariables, PoStockAvailabilityQuery, PoStockAvailabilityQueryVariables, ProductsQuery, ProductsQueryVariables, PurchaseOrderLifecycleQuery, PurchaseOrderLifecycleQueryVariables, RejectPoEditRequestMutation, RejectPoEditRequestMutationVariables, RejectPoMutation, RejectPoMutationVariables, RejectPoToMarketPricingMutation, RejectPoToMarketPricingMutationVariables, RejectPoVerificationToMarketPricingMutation, RejectPoVerificationToMarketPricingMutationVariables, RejectPoVerificationToStorePricingMutation, RejectPoVerificationToStorePricingMutationVariables, ReopenPoMutation, ReopenPoMutationVariables, ResolveLineFlagMutation, ResolveLineFlagMutationVariables, ResolvePoLineCommentMutation, ResolvePoLineCommentMutationVariables, SendPoToAuditMutation, SendPoToAuditMutationVariables, SetPoFundingMutation, SetPoFundingMutationVariables, SetPoLineAccountingMutation, SetPoLineAccountingMutationVariables, SetPoLineActualPriceMutation, SetPoLineActualPriceMutationVariables, SetPoLineAuditStatusMutation, SetPoLineAuditStatusMutationVariables, SetPoPriorityMutation, SetPoPriorityMutationVariables, SetPoReceiverMutation, SetPoReceiverMutationVariables, SetPoVendorMutation, SetPoVendorMutationVariables, StockLocationsQuery, StockLocationsQueryVariables, SubmitPoEditRequestMutation, SubmitPoEditRequestMutationVariables, SubmitPoMarketPricingMutation, SubmitPoMarketPricingMutationVariables, SubmitPoPriceVerificationMutation, SubmitPoPriceVerificationMutationVariables, SubmitPoStorePricingMutation, SubmitPoStorePricingMutationVariables, SubmitPoToInventoryCheckMutation, SubmitPoToInventoryCheckMutationVariables, VendorsQuery, VendorsQueryVariables } from '../../../graphql/generated'
+import type { AccountsQuery, AccountsQueryVariables, AdminCorrectPoMutation, AdminCorrectPoMutationVariables, AdminSetPoStatusMutation, AdminSetPoStatusMutationVariables, AnalyticAccountsQuery, AnalyticAccountsQueryVariables, ApprovePoEditRequestMutation, ApprovePoEditRequestMutationVariables, ApprovePoMutation, ApprovePoMutationVariables, ApproveStockIssuanceMutation, ApproveStockIssuanceMutationVariables, CancelPoMutation, CancelPoMutationVariables, CompanyBranchesQuery, CompanyBranchesQueryVariables, CompletePoMutation, CompletePoMutationVariables, ConfirmPoInventoryCheckMutation, ConfirmPoInventoryCheckMutationVariables, CostCentersQuery, CostCentersQueryVariables, DeletePoMutation, DeletePoMutationVariables, EmployeesQuery, EmployeesQueryVariables, EntityAttachmentsQuery, EntityAttachmentsQueryVariables, FailPoAuditMutation, FailPoAuditMutationVariables, FinishBuyingPoMutation, FinishBuyingPoMutationVariables, MarkPoLineBoughtMutation, MarkPoLineBoughtMutationVariables, PassPoAuditMutation, PassPoAuditMutationVariables, PoFxRatesQuery, PoFxRatesQueryVariables, PoReturnsQuery, PoReturnsQueryVariables, PoStockAvailabilityQuery, PoStockAvailabilityQueryVariables, ProductsQuery, ProductsQueryVariables, PurchaseOrderLifecycleQuery, PurchaseOrderLifecycleQueryVariables, RejectPoEditRequestMutation, RejectPoEditRequestMutationVariables, RejectPoMutation, RejectPoMutationVariables, RejectPoToMarketPricingMutation, RejectPoToMarketPricingMutationVariables, RejectPoVerificationToMarketPricingMutation, RejectPoVerificationToMarketPricingMutationVariables, RejectPoVerificationToStorePricingMutation, RejectPoVerificationToStorePricingMutationVariables, ReopenPoMutation, ReopenPoMutationVariables, ResolveLineFlagMutation, ResolveLineFlagMutationVariables, SendPoToAuditMutation, SendPoToAuditMutationVariables, SetPoFundingMutation, SetPoFundingMutationVariables, SetPoLineAccountingMutation, SetPoLineAccountingMutationVariables, SetPoLineActualPriceMutation, SetPoLineActualPriceMutationVariables, SetPoLineAuditStatusMutation, SetPoLineAuditStatusMutationVariables, SetPoPriorityMutation, SetPoPriorityMutationVariables, SetPoReceiverMutation, SetPoReceiverMutationVariables, SetPoVendorMutation, SetPoVendorMutationVariables, StockLocationsQuery, StockLocationsQueryVariables, SubmitPoEditRequestMutation, SubmitPoEditRequestMutationVariables, SubmitPoMarketPricingMutation, SubmitPoMarketPricingMutationVariables, SubmitPoPriceVerificationMutation, SubmitPoPriceVerificationMutationVariables, SubmitPoStorePricingMutation, SubmitPoStorePricingMutationVariables, SubmitPoToInventoryCheckMutation, SubmitPoToInventoryCheckMutationVariables, VendorsQuery, VendorsQueryVariables } from '../../../graphql/generated'
 
 export interface POLine {
   id: string
+  line_number?: number | null
   product_id: string | null
   product_name: string | null
   product_name_ar?: string | null
@@ -633,6 +634,11 @@ export default function PurchaseOrderDetail() {
   // PO instead of querying the real backend — see tourDemoPO.ts.
   const [searchParams] = useSearchParams()
   const isTourDemo = id === TOUR_DEMO_PO_ID
+  // the number on the Conversation tab: messages other people wrote that this person has not read yet (the tour's demo PO has none)
+  const conversationAttention = useConversationSummary(
+    'purchase_order',
+    isTourDemo ? undefined : id,
+  ).attention
   const tourStatus = searchParams.get('tourStatus') ?? 'inventory_check'
   const { theme, themeKey } = useTheme()
   const rtl = useIsRtl()
@@ -648,7 +654,10 @@ export default function PurchaseOrderDetail() {
   // On a phone the Next Step panel can be folded away so the lines are one scroll closer; open by default.
   const [nextStepOpen, setNextStepOpen] = useState(true)
   const pagePadding = usePagePadding()
-  const [activeTab, setActiveTab] = useState<Tab>('lines')
+  // a link can open the Conversation tab straight away (?tab=conversation), as My Queue does for a question
+  const [activeTab, setActiveTab] = useState<Tab>(
+    searchParams.get('tab') === 'conversation' ? 'approval_log' : 'lines',
+  )
   const [rejectReason, setRejectReason] = useState('')
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null)
   const [lbScale, setLbScale] = useState(1)
@@ -826,9 +835,13 @@ export default function PurchaseOrderDetail() {
   const [returnToOrganizerFlags, setReturnToOrganizerFlags] = useState<Record<string, string>>({})
   const [confirmDeletePO, setConfirmDeletePO] = useState(false)
   const [lineComments, setLineComments] = useState<Record<string, LineComment[]>>({})
-  const [commentModal, setCommentModal] = useState<{ lineId: string; description: string } | null>(
-    null,
-  )
+  // A note on a line is a conversation message about that line (migration 351): the note button switches to the Conversation tab
+  // with that line chosen. `n` makes the same line asked for twice count as a new request.
+  const [lineRequest, setLineRequest] = useState<{ lineId: string; n: number } | null>(null)
+  const openLineConversation = (lineId: string) => {
+    setLineRequest({ lineId, n: Date.now() })
+    setActiveTab('approval_log')
+  }
   // Per-line flags for approval review — key=lineId, value=note text
   const [lineFlagNotes, setLineFlagNotes] = useState<Record<string, string>>({})
 
@@ -848,10 +861,6 @@ export default function PurchaseOrderDetail() {
   function setFlagNote(lineId: string, note: string) {
     setLineFlagNotes((prev) => ({ ...prev, [lineId]: note }))
   }
-  const [newComment, setNewComment] = useState('')
-  const [newFlag, setNewFlag] = useState<'' | 'info' | 'warning' | 'dispute'>('')
-  const [addingComment, setAddingComment] = useState(false)
-  const [resolvingId, setResolvingId] = useState<string | null>(null)
   const [showPrintModal, setShowPrintModal] = useState(false)
   const [printWithNotes, setPrintWithNotes] = useState(false)
   const printIframeRef = useRef<HTMLIFrameElement>(null)
@@ -929,17 +938,13 @@ export default function PurchaseOrderDetail() {
     resolved: boolean
     resolved_at?: string | null
   }
-  const { data: lineCommentsData, refetch: refetchLineComments } = useQuery<{
+  const { data: lineCommentsData } = useQuery<{
     poLineComments: RawComment[]
   }>(PO_LINE_COMMENTS_QUERY, {
     variables: { poId: id },
     skip: !id || isTourDemo,
     fetchPolicy: 'cache-and-network',
   })
-  const fetchLineComments = React.useCallback(() => {
-    void refetchLineComments()
-  }, [refetchLineComments])
-
   useEffect(() => {
     const grouped: Record<string, LineComment[]> = {}
     for (const c of lineCommentsData?.poLineComments ?? []) {
@@ -1101,14 +1106,6 @@ export default function PurchaseOrderDetail() {
     mutOpts,
   )
   const [approvePO, { loading: l8 }] = useMutation<ApprovePoMutation, ApprovePoMutationVariables>(APPROVE_PO, mutOpts)
-  const [logNoteText, setLogNoteText] = useState('')
-  const [addLogNote, { loading: addingLogNote }] = useMutation<AddPoLogNoteMutation, AddPoLogNoteMutationVariables>(ADD_PO_LOG_NOTE, {
-    onCompleted: () => {
-      setLogNoteText('')
-      void refetch()
-    },
-    onError: onErr,
-  })
   const [rejectPO, { loading: l6 }] = useMutation<RejectPoMutation, RejectPoMutationVariables>(REJECT_PO, {
     onCompleted: () => {
       setRejectReason('')
@@ -1300,8 +1297,6 @@ export default function PurchaseOrderDetail() {
       addToast({ type: 'error', message: e.message })
     },
   })
-  const [addLineComment] = useMutation<AddPoLineCommentMutation, AddPoLineCommentMutationVariables>(ADD_PO_LINE_COMMENT)
-  const [resolveLineComment] = useMutation<ResolvePoLineCommentMutation, ResolvePoLineCommentMutationVariables>(RESOLVE_PO_LINE_COMMENT)
   const [adminCorrectPO, { loading: adminCorrecting }] = useMutation<AdminCorrectPoMutation, AdminCorrectPoMutationVariables>(ADMIN_CORRECT_PO, {
     onCompleted: () => {
       addToast({ type: 'success', message: t('po.detail.correctionApplied') })
@@ -1586,7 +1581,12 @@ export default function PurchaseOrderDetail() {
     { key: 'lines', label: t('po.detail.lines') },
     { key: 'receipts', label: t('po.detail.receipts') },
     { key: 'returns', label: t('po.detail.returns'), badge: poReturns.length || undefined },
-    { key: 'approval_log', label: t('po.detail.log') },
+    {
+      key: 'approval_log',
+      label: t('convo.tab'),
+      // reading the conversation clears it, so the badge only shows while another tab is open
+      badge: activeTab === 'approval_log' ? undefined : conversationAttention || undefined,
+    },
     { key: 'changes', label: t('po.detail.editRequests'), badge: pendingEdits },
     ...(showAdminCorrectionTab
       ? [{ key: 'admin_correction' as Tab, label: t('po.detail.adminCorrection') }]
@@ -1597,7 +1597,7 @@ export default function PurchaseOrderDetail() {
     lines: t('po.detail.lines'),
     receipts: t('po.detail.tabReceiptsShort'),
     returns: t('po.detail.tabReturnsShort'),
-    approval_log: t('po.detail.log'),
+    approval_log: t('convo.tab'),
     changes: t('po.detail.tabEditsShort'),
     admin_correction: t('nav.Admin'),
   }
@@ -4104,47 +4104,11 @@ export default function PurchaseOrderDetail() {
       {/* Tab content */}
       {activeTab === 'lines' &&
         (() => {
-          const FLAG_COLORS: Record<
-            string,
-            { bg: string; border: string; dot: string; label: string }
-          > = {
-            dispute: {
-              bg: `${theme.danger}14`,
-              border: `${theme.danger}40`,
-              dot: theme.danger,
-              label: t('po.detail.dispute'),
-            },
-            warning: {
-              bg: `${theme.warning}14`,
-              border: `${theme.warning}40`,
-              dot: theme.warning,
-              label: t('po.detail.warning'),
-            },
-            info: {
-              bg: `${theme.info}14`,
-              border: `${theme.info}40`,
-              dot: theme.info,
-              label: t('po.detail.info'),
-            },
-          }
-          const FLAG_PRIORITY = ['dispute', 'warning', 'info']
-
           const fmtN = (n: number | string) =>
             parseFloat(String(n)).toLocaleString('en-US', {
               minimumFractionDigits: 0,
               maximumFractionDigits: 2,
             })
-
-          const getLineFlag = (lineId: string): string | null => {
-            const comments = lineComments[lineId] ?? []
-            const unresolved = comments
-              .filter((c) => c.flag && !c.resolved)
-              .map((c) => c.flag as string)
-            for (const f of FLAG_PRIORITY) {
-              if (unresolved.includes(f)) return f
-            }
-            return null
-          }
 
           const lineColumns: Column<POLine>[] = [
             // Flag-to-reject checkbox — only at the two statuses a reject
@@ -4438,10 +4402,6 @@ export default function PurchaseOrderDetail() {
               header: t('po.detail.notes2'),
               render: (line) => {
                 const comments = lineComments[line.id] ?? []
-                const activeFlag = getLineFlag(line.id)
-                const flagStyle = activeFlag ? FLAG_COLORS[activeFlag] : null
-                const openCount = comments.filter((c) => c.flag && !c.resolved).length
-                const totalCount = comments.length
                 const isAuditFlagged = line.audit_status === 'flagged'
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
@@ -4462,56 +4422,12 @@ export default function PurchaseOrderDetail() {
                         </span>
                       </div>
                     )}
-                    <button
+                    <LineNoteButton
+                      count={comments.length}
                       onClick={() => {
-                        setCommentModal({
-                          lineId: line.id,
-                          description:
-                            line.description || line.product_name || `Line ${line.id.slice(0, 6)}`,
-                        })
-                        setNewComment('')
-                        setNewFlag('')
+                        openLineConversation(line.id)
                       }}
-                      style={{
-                        cursor: 'pointer',
-                        background: flagStyle
-                          ? `${flagStyle.dot}18`
-                          : totalCount > 0
-                            ? `${theme.accent}12`
-                            : theme.bgSurface,
-                        border: `1px solid ${flagStyle ? flagStyle.dot : totalCount > 0 ? theme.accent : theme.border}`,
-                        borderRadius: '6px',
-                        padding: '4px 10px',
-                        fontSize: '12px',
-                        color: flagStyle
-                          ? flagStyle.dot
-                          : totalCount > 0
-                            ? theme.accent
-                            : theme.textSecondary,
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '5px',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {flagStyle && (
-                        <span
-                          style={{
-                            width: '7px',
-                            height: '7px',
-                            borderRadius: '50%',
-                            background: flagStyle.dot,
-                            display: 'inline-block',
-                            flexShrink: 0,
-                          }}
-                        />
-                      )}
-                      {flagStyle
-                        ? `${flagStyle.label} · ${openCount} open`
-                        : totalCount > 0
-                          ? `💬 ${totalCount}`
-                          : t('po.detail.note')}
-                    </button>
+                    />
                   </div>
                 )
               },
@@ -4745,30 +4661,20 @@ export default function PurchaseOrderDetail() {
                       borderLeft: `4px solid ${color}`,
                     }
                   }
-                  const activeFlag = getLineFlag(line.id)
-                  const flagStyle = activeFlag ? FLAG_COLORS[activeFlag] : null
                   const isAuditFlagged = line.audit_status === 'flagged'
                   // A phone card keeps the fill and the edge it is drawn with unless the line has a state to show: the plain
                   // style below made it transparent, so the cards ran together with no space between them.
-                  if (isPhone && !isAuditFlagged && !flagStyle && !(auditing && line.audit_status === 'ok')) return {}
+                  if (isPhone && !isAuditFlagged && !(auditing && line.audit_status === 'ok')) return {}
                   return {
                     borderBottom: isAuditFlagged
                       ? `1px solid ${theme.danger}4d`
-                      : flagStyle
-                        ? `1px solid ${flagStyle.border}`
-                        : `1px solid ${theme.border}22`,
+                      : `1px solid ${theme.border}22`,
                     background: isAuditFlagged
                       ? `${theme.danger}0f`
-                      : flagStyle
-                        ? flagStyle.bg
-                        : auditing && line.audit_status === 'ok'
-                          ? `${theme.success}0d`
-                          : 'transparent',
-                    borderLeft: isAuditFlagged
-                      ? `3px solid ${theme.danger}`
-                      : flagStyle
-                        ? `3px solid ${flagStyle.dot}`
-                        : '3px solid transparent',
+                      : auditing && line.audit_status === 'ok'
+                        ? `${theme.success}0d`
+                        : 'transparent',
+                    borderLeft: isAuditFlagged ? `3px solid ${theme.danger}` : '3px solid transparent',
                   }
                 }}
                 renderExpanded={(line) => {
@@ -5223,107 +5129,22 @@ export default function PurchaseOrderDetail() {
       )}
 
       {activeTab === 'approval_log' && (
-        <Card>
-          <div
-            style={{
-              padding: '16px 20px',
-              borderBottom: `1px solid ${theme.border}`,
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              fontWeight: 600,
-              fontSize: '15px',
-              color: theme.textPrimary,
-            }}
-          >
-            <span style={{ color: theme.textSecondary, display: 'flex' }}>
-              <IconDocument />
-            </span>
-            {t('po.detail.approvalLog')}
-          </div>
-          <div
-            style={{
-              padding: '14px 16px',
-              borderBottom: `1px solid ${theme.border}`,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '8px',
-            }}
-          >
-            <Textarea
-              field
-              value={logNoteText}
-              onChange={(e) => setLogNoteText(e.target.value)}
-              placeholder={t('po.detail.addNotePlaceholder')}
-              rows={2}
-            />
-            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <ActionButton
-                variant="solid"
-                size="sm"
-                disabled={!logNoteText.trim() || addingLogNote}
-                loading={addingLogNote}
-                onClick={() =>
-                  void addLogNote({ variables: { poId: po.id, note: logNoteText.trim() } })
-                }
-              >
-                {t('po.detail.addNote')}
-              </ActionButton>
-            </div>
-          </div>
-          {po.notes && (
-            <div
-              style={{
-                padding: '14px 16px',
-                borderBottom: `1px solid ${theme.border}`,
-                background: theme.bgCanvas,
-              }}
-            >
-              <div
-                style={{
-                  fontSize: '12px',
-                  fontWeight: 600,
-                  color: theme.textSecondary,
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.05em',
-                  marginBottom: '6px',
-                }}
-              >
-                {t('po.detail.poNotes')}
-              </div>
-              <div style={{ fontSize: '14px', color: theme.textPrimary, whiteSpace: 'pre-wrap' }}>
-                {po.notes}
-              </div>
-            </div>
+        <ConversationTab
+          docType="purchase_order"
+          docId={po.id}
+          lineRequest={lineRequest}
+          actionLabel={getPOLogActionLabel}
+          actionTone={getPOLogActionTone}
+          systemActor={t('po.detail.systemActor')}
+          documentNotes={po.notes}
+          lines={po.lines.map((l, i) => ({
+            id: l.id,
+            label: conversationLineLabel(l, t('convo.lineN', { n: l.line_number ?? i + 1 })),
+          }))}
+          flaggedLines={flaggedLinesOf(po.lines, (l, i) =>
+            conversationLineLabel(l, t('convo.lineN', { n: l.line_number ?? i + 1 })),
           )}
-          {po.approval_log.length === 0 && (
-            <div
-              style={{
-                padding: po.notes ? '16px' : '32px',
-                textAlign: 'center',
-                color: theme.textSecondary,
-                fontSize: '14px',
-              }}
-            >
-              {po.notes ? t('po.detail.noApprovalActivityYet') : t('po.detail.noActivityYet')}
-            </div>
-          )}
-          {po.approval_log.length > 0 && (
-            <ActivityTimeline
-              entries={po.approval_log.map((entry) => ({
-                id: entry.id,
-                action: entry.action,
-                actor_name: entry.user_email,
-                notes: entry.notes,
-                created_at: entry.created_at,
-              }))}
-              systemActor={t('po.detail.systemActor')}
-              label={t('po.detail.approvalLog')}
-              actionLabel={getPOLogActionLabel}
-              actionTone={getPOLogActionTone}
-            />
-          )}
-        </Card>
+        />
       )}
 
       {activeTab === 'changes' &&
@@ -7007,290 +6828,6 @@ export default function PurchaseOrderDetail() {
           </button>
         </div>
       )}
-
-      {/* Line Comments Modal */}
-      {commentModal &&
-        (() => {
-          const FLAG_META: Record<string, { color: string; bg: string; label: string }> = {
-            info: { color: theme.info, bg: `${theme.info}1a`, label: t('po.detail.info') },
-            warning: { color: theme.warning, bg: `${theme.warning}1a`, label: t('po.detail.warning') },
-            dispute: { color: theme.danger, bg: `${theme.danger}1a`, label: t('po.detail.dispute') },
-          }
-          const comments = lineComments[commentModal.lineId] ?? []
-          const auditLine = po.lines.find((l) => l.id === commentModal.lineId)
-          const auditFlag = auditLine?.audit_status === 'flagged' ? auditLine : null
-          const fmt = (iso: string) => {
-            const d = new Date(iso)
-            return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()} | ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-          }
-          const handleAddComment = async () => {
-            if (!newComment.trim() || !id) return
-            setAddingComment(true)
-            try {
-              await addLineComment({
-                variables: {
-                  poId: id,
-                  lineId: commentModal.lineId,
-                  comment: newComment.trim(),
-                  flag: newFlag || undefined,
-                },
-              })
-              fetchLineComments()
-              setNewComment('')
-              setNewFlag('')
-              addToast({ type: 'success', message: t('po.detail.commentAdded') })
-            } catch {
-              addToast({ type: 'error', message: t('po.detail.failedToAddComment') })
-            } finally {
-              setAddingComment(false)
-            }
-          }
-          const handleResolve = async (commentId: string) => {
-            if (!id) return
-            setResolvingId(commentId)
-            try {
-              await resolveLineComment({ variables: { poId: id, commentId } })
-              fetchLineComments()
-              addToast({ type: 'success', message: t('po.detail.flagResolved') })
-            } catch {
-              addToast({ type: 'error', message: t('po.detail.failedToResolveFlag') })
-            } finally {
-              setResolvingId(null)
-            }
-          }
-          // The shared Modal: Escape, focus trap and focus back, a named dialog, and the title / description header.
-          return (
-            <Modal
-              open
-              onClose={() => {
-                setCommentModal(null)
-              }}
-              title={t('po.detail.comments')}
-              description={t('po.detail.itemDescriptionLabel', { text: commentModal.description })}
-              size="md"
-              noPadding
-            >
-              <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-                {/* Comment list */}
-                <div style={{ maxHeight: '44vh', overflowY: 'auto', padding: '4px 0' }}>
-                  {/* Pinned finance audit flag */}
-                  {auditFlag && (
-                    <div
-                      style={{
-                        padding: '12px 20px',
-                        borderBottom: `1px solid ${theme.danger}33`,
-                        background: `${theme.danger}0f`,
-                        borderInlineStart: `3px solid ${theme.danger}`,
-                      }}
-                    >
-                      <div style={{ marginBottom: '4px' }}>
-                        <span
-                          style={{
-                            fontSize: '10px',
-                            fontWeight: 700,
-                            textTransform: 'uppercase',
-                            letterSpacing: '0.06em',
-                            padding: '2px 7px',
-                            borderRadius: '4px',
-                            background: `${theme.danger}1f`,
-                            color: theme.danger,
-                            border: `1px solid ${theme.danger}`,
-                          }}
-                        >
-                          {t('po.detail.financeAuditFlag')}
-                        </span>
-                      </div>
-                      <div
-                        style={{ fontSize: '14px', color: theme.textPrimary, marginBottom: '4px' }}
-                      >
-                        {auditFlag.audit_note || t('po.detail.noReasonGiven')}
-                      </div>
-                      <div style={{ fontSize: '12px', color: theme.textSecondary }}>
-                        {auditFlag.audit_flagged_by_email ?? t('po.detail.financeTeam')}
-                        {auditFlag.audit_flagged_at && (
-                          <span>&nbsp;&nbsp;{fmt(auditFlag.audit_flagged_at)}</span>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                  {!auditFlag && comments.length === 0 && (
-                    <div
-                      style={{
-                        padding: '24px 20px',
-                        textAlign: 'center',
-                        fontSize: '14px',
-                        color: theme.textSecondary,
-                      }}
-                    >
-                      {t('po.detail.noCommentsYet')}
-                    </div>
-                  )}
-                  {comments.map((c, idx) => {
-                    const fm = c.flag ? FLAG_META[c.flag] : null
-                    return (
-                      <div
-                        key={c.id}
-                        style={{
-                          padding: '12px 20px',
-                          borderBottom:
-                            idx < comments.length - 1 ? `1px solid ${theme.border}22` : 'none',
-                          background: fm && !c.resolved ? fm.bg : 'transparent',
-                          borderInlineStart: fm
-                            ? `3px solid ${c.resolved ? theme.border : fm.color}`
-                            : '3px solid transparent',
-                        }}
-                      >
-                        <div
-                          style={{
-                            display: 'flex',
-                            alignItems: 'flex-start',
-                            justifyContent: 'space-between',
-                            gap: '8px',
-                          }}
-                        >
-                          <div style={{ flex: 1 }}>
-                            {fm && (
-                              <div style={{ marginBottom: '4px' }}>
-                                <span
-                                  style={{
-                                    fontSize: '10px',
-                                    fontWeight: 700,
-                                    textTransform: 'uppercase',
-                                    letterSpacing: '0.06em',
-                                    padding: '2px 7px',
-                                    borderRadius: '4px',
-                                    background: c.resolved ? theme.bgCanvas : fm.bg,
-                                    color: c.resolved ? theme.textMuted : fm.color,
-                                    border: `1px solid ${c.resolved ? theme.border : fm.color}`,
-                                    textDecoration: c.resolved ? 'line-through' : 'none',
-                                  }}
-                                >
-                                  {fm.label}
-                                  {c.resolved ? t('po.detail.resolved') : ''}
-                                </span>
-                              </div>
-                            )}
-                            <div
-                              style={{
-                                fontSize: '14px',
-                                color: theme.textPrimary,
-                                marginBottom: '4px',
-                                fontStyle: c.comment === 'item added' ? 'italic' : 'normal',
-                                opacity: c.resolved ? 0.6 : 1,
-                              }}
-                            >
-                              {c.comment}
-                            </div>
-                            <div style={{ fontSize: '12px', color: theme.textSecondary }}>
-                              {c.created_by_name}&nbsp;&nbsp;{fmt(c.created_at)}
-                              {c.resolved && c.resolved_at && (
-                                <span style={{ marginInlineStart: '8px', color: theme.success }}>
-                                  {t('po.detail.resolvedOn', { date: fmt(c.resolved_at) })}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                          {fm && !c.resolved && (
-                            <ActionButton
-                              variant="outline"
-                              size="sm"
-                              onClick={() => void handleResolve(c.id)}
-                              disabled={resolvingId === c.id}
-                            >
-                              {resolvingId === c.id ? '…' : t('po.detail.resolve')}
-                            </ActionButton>
-                          )}
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-
-                {/* Add comment footer */}
-                <div style={{ padding: '14px 20px', borderTop: `1px solid ${theme.border}` }}>
-                  <div
-                    style={{
-                      fontSize: '12px',
-                      fontWeight: 600,
-                      color: theme.textSecondary,
-                      marginBottom: '8px',
-                    }}
-                  >
-                    {t('po.detail.addCommentN', { n: comments.length + (auditFlag ? 2 : 1) })}
-                  </div>
-                  <textarea
-                    value={newComment}
-                    onChange={(e) => {
-                      setNewComment(e.target.value)
-                    }}
-                    rows={2}
-                    placeholder={t('po.detail.typeYourComment')}
-                    style={textareaStyle}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void handleAddComment()
-                    }}
-                  />
-                  {/* Flag picker */}
-                  <div style={{ display: 'flex', gap: '6px', marginTop: '8px', flexWrap: 'wrap' }}>
-                    <span
-                      style={{
-                        fontSize: '12px',
-                        fontWeight: 600,
-                        color: theme.textSecondary,
-                        alignSelf: 'center',
-                        marginInlineEnd: '2px',
-                      }}
-                    >
-                      {t('po.detail.flag2')}
-                    </span>
-                    {(
-                      [
-                        ['', t('po.detail.noneOption')],
-                        ['info', t('po.detail.info')],
-                        ['warning', t('po.detail.warning')],
-                        ['dispute', t('po.detail.dispute')],
-                      ] as [string, string][]
-                    ).map(([val, label]) => (
-                      <ChipButton
-                        key={val}
-                        selected={newFlag === val}
-                        onClick={() => {
-                          setNewFlag(val as typeof newFlag)
-                        }}
-                      >
-                        {label}
-                      </ChipButton>
-                    ))}
-                  </div>
-                  <div
-                    style={{
-                      display: 'flex',
-                      gap: '8px',
-                      justifyContent: 'flex-end',
-                      marginTop: '10px',
-                    }}
-                  >
-                    <ActionButton
-                      variant="outline"
-                      onClick={() => {
-                        setCommentModal(null)
-                      }}
-                    >
-                      {t('po.detail.close')}
-                    </ActionButton>
-                    <ActionButton
-                      variant="solid"
-                      onClick={() => void handleAddComment()}
-                      disabled={!newComment.trim() || addingComment}
-                    >
-                      {addingComment ? t('po.detail.adding') : t('po.detail.add')}
-                    </ActionButton>
-                  </div>
-                </div>
-              </div>
-            </Modal>
-          )
-        })()}
 
       <ConfirmDialog
         open={confirmDeletePO}

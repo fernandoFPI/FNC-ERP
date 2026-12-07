@@ -95,6 +95,8 @@ const PurchaseOrderForm = lazy(
 const RequisitionPhotoViewerPage = lazy(
   () => import('../pages/procurement/requisitions/RequisitionPhotoViewerPage'),
 )
+// The conversation of a document in a window of its own (opened from its Conversation tab)
+const ConversationWindowPage = lazy(() => import('../pages/procurement/ConversationWindowPage'))
 const PoPhotoViewerPage = lazy(
   () => import('../pages/procurement/purchase-orders/PoPhotoViewerPage'),
 )
@@ -355,6 +357,22 @@ export const router = createBrowserRouter([
   {
     path: '/viewer/purchase-orders/:id/photos',
     element: <PrivateRoute>{withPerm('procurement.po.view', <PoPhotoViewerPage />)}</PrivateRoute>,
+  },
+  {
+    path: '/viewer/purchase-orders/:id/conversation',
+    element: (
+      <PrivateRoute>
+        {withPerm('procurement.po.view', <ConversationWindowPage docType="purchase_order" />)}
+      </PrivateRoute>
+    ),
+  },
+  {
+    path: '/viewer/requisitions/:id/conversation',
+    element: (
+      <PrivateRoute>
+        {withPerm('procurement.po.view', <ConversationWindowPage docType="requisition" />)}
+      </PrivateRoute>
+    ),
   },
   {
     path: '/viewer/requisitions/:id/photos',

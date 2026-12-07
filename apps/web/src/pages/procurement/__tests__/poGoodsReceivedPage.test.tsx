@@ -11,6 +11,15 @@ import { ThemeProvider } from '../../../theme/ThemeContext'
 import i18n from '../../../i18n'
 import { themes } from '../../../theme/tokens'
 import { PO_RETURNS_QUERY, VENDORS_QUERY } from '../../../graphql/procurement'
+import {
+  DOCUMENT_CONVERSATION_QUERY,
+  DOCUMENT_CONVERSATION_SUMMARY_QUERY,
+} from '../../../graphql/conversation'
+import {
+  conversationResult,
+  conversationSummaryResult,
+  type LogRow,
+} from '../../../components/procurement/__tests__/conversationFixtures'
 
 const mockUseQuery = vi.fn()
 const mockUseMutation = vi.fn()
@@ -109,6 +118,9 @@ const results = {
   returns: { data: { poReturns: [] as unknown[] }, loading: false },
   vendors: { data: { vendors: [{ id: 'v1', name: 'Acme Supplies' }] }, loading: false },
   other: { data: undefined, loading: false },
+  // what the Conversation tab reads: the feed built from the PO's log, and the unread count for the tab badge
+  conversation: conversationResult([]),
+  summary: conversationSummaryResult(0),
 }
 function mockPO(status: string, over: Record<string, unknown> = {}) {
   const po = {
@@ -147,6 +159,7 @@ function mockPO(status: string, over: Record<string, unknown> = {}) {
     loading: false,
     refetch: vi.fn(),
   }
+  results.conversation = conversationResult((po.approval_log as LogRow[] | undefined) ?? [])
 }
 
 // Mutations by operation name, so a test can see which one ran and with what.
@@ -165,9 +178,9 @@ beforeAll(async () => {
   PurchaseOrderDetail = (await import('../purchase-orders/PurchaseOrderDetail')).default
 }, 120_000)
 
-async function openPO() {
+async function openPO(url = '/procurement/purchase-orders/po-1') {
   const view = render(
-    <MemoryRouter initialEntries={['/procurement/purchase-orders/po-1']}>
+    <MemoryRouter initialEntries={[url]}>
       <ThemeProvider>
         <Routes>
           <Route path="/procurement/purchase-orders/:id" element={<PurchaseOrderDetail />} />
@@ -192,8 +205,12 @@ beforeEach(() => {
   lockedByOther = false
   mutationCalls.clear()
   results.returns = { data: { poReturns: [] }, loading: false }
+  results.conversation = conversationResult([])
+  results.summary = conversationSummaryResult(0)
   mockUseQuery.mockImplementation((doc: unknown) => {
     if (doc === PO_RETURNS_QUERY) return results.returns
+    if (doc === DOCUMENT_CONVERSATION_QUERY) return results.conversation
+    if (doc === DOCUMENT_CONVERSATION_SUMMARY_QUERY) return results.summary
     if (doc === VENDORS_QUERY) return results.vendors
     return results.po
   })
@@ -677,7 +694,33 @@ describe('the Returns tab', () => {
   })
 })
 
-describe('the Log tab', () => {
+describe('the Conversation tab', () => {
+  it('opens on the Conversation tab when the link says so (My Queue sends a question there)', async () => {
+    mockPO('goods_received')
+    await openPO('/procurement/purchase-orders/po-1?tab=conversation')
+    expect(screen.getByPlaceholderText(i18n.t('convo.placeholder'))).toBeInTheDocument()
+  })
+
+  it('the note button of a line opens the Conversation with that line chosen, and the old comments dialog is gone', async () => {
+    mockPO('goods_received', { lines: [line('l1', { description: 'Steel pipe' })] })
+    await openPO()
+    expect(screen.queryByPlaceholderText(i18n.t('convo.placeholder'))).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '+ Note' }))
+    const box = screen.getByPlaceholderText(i18n.t('convo.placeholder'))
+    expect(box).toBeInTheDocument()
+    expect(box).toHaveFocus()
+    expect(screen.queryByPlaceholderText('Type your comment…')).toBeNull()
+    // "About" is that line, not the whole document
+    expect(screen.queryByText(i18n.t('convo.wholeDocument'))).toBeNull()
+    expect(screen.getByText(/Line 1 · Steel pipe/)).toBeInTheDocument()
+  })
+
+  it('opens on the lines as usual with no tab in the link, or one it does not know', async () => {
+    mockPO('goods_received')
+    await openPO('/procurement/purchase-orders/po-1?tab=whatever')
+    expect(screen.queryByPlaceholderText(i18n.t('convo.placeholder'))).toBeNull()
+  })
+
   const log = [
     {
       id: 'a1',
@@ -701,67 +744,94 @@ describe('the Log tab', () => {
       created_at: '2026-10-27T10:15:00Z',
     },
   ]
+  const feed = () => screen.getByRole('list', { name: 'Conversation' })
 
-  it('is a timeline: what happened, by whom and when, with a reason drawn as a quote', async () => {
+  it('is a feed: what happened, by whom and when, with a rejection drawn as a card with its reason', async () => {
     mockPO('goods_received', { approval_log: log })
     await openPO()
-    goTab(/^Log/)
-    const timeline = screen.getByRole('list', { name: 'Approval Log' })
-    expect(within(timeline).getAllByRole('listitem')).toHaveLength(3)
-    expect(within(timeline).getByText('Approved')).toBeInTheDocument()
-    expect(within(timeline).getByText('Rejected to draft')).toBeInTheDocument()
-    expect(within(timeline).getByText('Edit applied')).toBeInTheDocument()
-    expect(within(timeline).getByText(/checker@example\.com/)).toBeInTheDocument()
-    expect(within(timeline).getByText('Wrong vendor')).toBeInTheDocument()
+    goTab(/^Conversation/)
+    expect(within(feed()).getAllByRole('listitem')).toHaveLength(3)
+    expect(within(feed()).getByText('Approved')).toBeInTheDocument()
+    expect(within(feed()).getByText('Rejected to draft')).toBeInTheDocument()
+    expect(within(feed()).getByText('Edit applied')).toBeInTheDocument()
+    expect(within(feed()).getByText(/checker@example\.com/)).toBeInTheDocument()
+    expect(within(feed()).getByText('Wrong vendor')).toBeInTheDocument()
     // an entry with no person behind it is the system
-    expect(within(timeline).getByText(/System/)).toBeInTheDocument()
+    expect(within(feed()).getByText(/System/)).toBeInTheDocument()
   })
 
-  it('colours the dot by the action: approved, rejected and the rest all differ', async () => {
+  it('colours an event by its action: approved and the rest differ, a rejection is a card', async () => {
     mockPO('goods_received', { approval_log: log })
     await openPO()
-    goTab(/^Log/)
-    const dotColour = (li: HTMLElement) => {
-      const dot = li.querySelector<HTMLElement>('span[style*="border-radius: 50%"]')
-      if (!dot) throw new Error('an entry has no dot')
-      return dot.style.background
-    }
-    const dots = within(screen.getByRole('list', { name: 'Approval Log' }))
-      .getAllByRole('listitem')
-      .map(dotColour)
-    expect(new Set(dots).size).toBe(3)
-    expect(dots[0]).toContain('rgb')
+    goTab(/^Conversation/)
+    const items = within(feed()).getAllByRole('listitem')
+    const dot = (li: HTMLElement) => li.querySelector<HTMLElement>('span[aria-hidden="true"]')
+    expect(dot(items[0])).toHaveStyle({ background: themes['light-flat'].success })
+    expect(dot(items[2])).toHaveStyle({ background: themes['light-flat'].accent })
+    // the rejection has no dot: it is a card with its own header
+    expect(dot(items[1])).toBeNull()
   })
 
-  it('says so when there is no activity, and when there are only notes', async () => {
+  it('says nothing is here yet when there is no activity', async () => {
     mockPO('goods_received')
     await openPO()
-    goTab(/^Log/)
-    expect(screen.getByText('No activity yet.')).toBeInTheDocument()
+    goTab(/^Conversation/)
+    expect(screen.getByText('Nothing here yet. Write the first message.')).toBeInTheDocument()
   })
 
-  it('with PO notes but no activity it says there is no approval activity', async () => {
+  it('shows the PO notes first, even with no activity', async () => {
     mockPO('goods_received', { notes: 'Deliver to gate 2' })
     await openPO()
-    goTab(/^Log/)
+    goTab(/^Conversation/)
+    expect(screen.getByText('Notes on the document')).toBeInTheDocument()
     expect(screen.getByText('Deliver to gate 2')).toBeInTheDocument()
-    expect(screen.getByText('No approval activity yet.')).toBeInTheDocument()
   })
 
-  it('adds a note to the log', async () => {
+  it('writes a message on this purchase order', async () => {
     mockPO('goods_received')
     await openPO()
-    goTab(/^Log/)
-    const add = screen.getByRole('button', { name: 'Add Note' })
-    expect(add).toBeDisabled()
-    fireEvent.change(screen.getByPlaceholderText(i18n.t('po.detail.addNotePlaceholder')), {
+    goTab(/^Conversation/)
+    const send = screen.getByRole('button', { name: 'Send' })
+    expect(send).toBeDisabled()
+    fireEvent.change(screen.getByPlaceholderText(i18n.t('convo.placeholder')), {
       target: { value: ' Vendor called ' },
     })
-    expect(add).toBeEnabled()
-    fireEvent.click(add)
-    expect(mutation('AddPOLogNote')).toHaveBeenCalledWith({
-      variables: { poId: 'po-1', note: 'Vendor called' },
+    expect(send).toBeEnabled()
+    fireEvent.click(send)
+    expect(mutation('PostDocumentMessage')).toHaveBeenCalledWith({
+      variables: { docType: 'purchase_order', docId: 'po-1', body: 'Vendor called', lineId: null },
     })
+  })
+
+  it('asks for the conversation of THIS purchase order', async () => {
+    mockPO('goods_received')
+    await openPO()
+    goTab(/^Conversation/)
+    const asked = mockUseQuery.mock.calls.filter(([doc]) => doc === DOCUMENT_CONVERSATION_QUERY)
+    expect(asked.length).toBeGreaterThan(0)
+    expect((asked[0] as unknown[] | undefined)?.[1]).toMatchObject({
+      variables: { docType: 'purchase_order', docId: 'po-1' },
+    })
+  })
+
+  it('is not behind the edit lock: someone else editing does not stop a message', async () => {
+    lockedByOther = true
+    mockPO('goods_received')
+    await openPO()
+    goTab(/^Conversation/)
+    fireEvent.change(screen.getByPlaceholderText(i18n.t('convo.placeholder')), {
+      target: { value: 'Still able to talk' },
+    })
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled()
+  })
+
+  it('shows how many messages are unread on the tab while another tab is open', async () => {
+    mockPO('goods_received')
+    results.summary = conversationSummaryResult(2)
+    await openPO()
+    expect(screen.getByRole('button', { name: /^Conversation\s*2$/ })).toBeInTheDocument()
+    goTab(/^Conversation/)
+    expect(screen.getByRole('button', { name: /^Conversation$/ })).toBeInTheDocument()
   })
 })
 
