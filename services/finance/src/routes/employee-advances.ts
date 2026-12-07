@@ -5,6 +5,7 @@ import { query, withTransaction, nextDocumentNumber, type PoolClient, firstRowOr
 import { sendOk, sendError, requireParam } from '../lib/errors.js'
 import { requirePermission } from '@fnc-erp/permissions'
 import { logAudit } from '@fnc-erp/audit'
+import { addApprovalNote, approvalNotesSelectSql, readApprovalNote } from '../lib/approvalNotes.js'
 import { SETTLEABLE_PO_STATUSES, PROJECT_COST_ALREADY_BOOKED_SQL } from '../lib/advancePOLines.js'
 import {
   ACCOUNT_PROBLEM_SQL,
@@ -293,6 +294,7 @@ employeeAdvancesRouter.get(
       const a = await query(
         `SELECT a.*, pr.code AS project_code, pr.name AS project_name, f.name AS cashbox_name,
                 cc.code AS cost_center_code, cc.name AS cost_center_name,
+                ${approvalNotesSelectSql('a', 'employee_advance')},
                 (a.status = 'rejected' AND (${advanceOwnerSql('$3')} OR $4::boolean)) AS can_revise
          FROM employee_advances a
          LEFT JOIN projects pr ON pr.id = a.project_id AND pr.company_id = a.company_id
@@ -510,7 +512,8 @@ employeeAdvancesRouter.get('/mine', asyncHandler(async (req, res) => {
       `SELECT a.id, a.advance_number, a.employee_id, a.employee_name, a.purpose, a.project_id,
               p.code AS project_code, p.name AS project_name, a.amount, a.settled_amount, a.outstanding_amount,
               a.currency_code, a.status, a.rejection_reason, a.rejected_at, a.created_at, a.updated_at,
-              a.submitted_at, a.approved_at, a.issued_at, a.returned_amount
+              a.submitted_at, a.approved_at, a.issued_at, a.returned_amount,
+              ${approvalNotesSelectSql('a', 'employee_advance')}
        FROM employee_advances a
        LEFT JOIN projects p ON p.id = a.project_id AND p.company_id = a.company_id
        WHERE a.company_id=$1 AND a.employee_id=$2
@@ -637,12 +640,37 @@ employeeAdvancesRouter.post(
           return
         }
       }
+      // Approval notes (migration 348): judged before anything changes, saved in the approval's own transaction.
+      const noteRead = readApprovalNote((req.body as { note?: unknown } | undefined)?.note)
+      if (!noteRead.ok) {
+        sendError(res, 422, 'NOTE_TOO_LONG', noteRead.message)
+        return
+      }
+      const auth = getAuth(req)
+      const advanceId = req.params['id'] ?? ''
       // One atomic UPDATE: the WHERE is the guard, so two managers clicking together cannot both approve.
-      const updated = await query(
-        `UPDATE employee_advances SET status='pending_issue', approved_by=$1, approved_at=NOW(),
-           cost_center_id=COALESCE($2, cost_center_id), updated_at=NOW()
-         WHERE id=$3 AND company_id=$4 AND status='pending_approval' RETURNING *`,
-        [getAuth(req).userId, d.cost_center_id ?? null, req.params['id'], getAuth(req).companyId],
+      const updated = await withTransaction(
+        { companyId: auth.companyId, userId: auth.userId, role: auth.role },
+        async (client) => {
+          const upd = await client.query(
+            `UPDATE employee_advances SET status='pending_issue', approved_by=$1, approved_at=NOW(),
+               cost_center_id=COALESCE($2, cost_center_id), updated_at=NOW()
+             WHERE id=$3 AND company_id=$4 AND status='pending_approval' RETURNING *`,
+            [auth.userId, d.cost_center_id ?? null, advanceId, auth.companyId],
+          )
+          const row = upd.rows[0] as Record<string, unknown> | undefined
+          if (row && noteRead.note !== null) {
+            await addApprovalNote(client, {
+              companyId: auth.companyId,
+              userId: auth.userId,
+              entityType: 'employee_advance',
+              entityId: advanceId,
+              step: 'approve',
+              note: noteRead.note,
+            })
+          }
+          return { rows: row ? [row] : ([] as Record<string, unknown>[]) }
+        },
       )
       if (!updated.rows[0]) {
         sendError(res, 409, 'INVALID_STATUS', 'Advance is not pending approval')

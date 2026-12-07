@@ -2947,6 +2947,11 @@ describe('RequisitionDetail: send back', () => {
       mockReq(approval())
       await open()
       fireEvent.click(within(bar(APPROVE_BAR)).getByRole('button', { name: /^approve$/i }))
+      // the note dialog comes first (migration 348); with no note typed the call is exactly the old one
+      expect(calls.ApproveRequisition).not.toHaveBeenCalled()
+      fireEvent.click(
+        within(screen.getByRole('dialog')).getByRole('button', { name: /^approve$/i }),
+      )
       expect(calls.ApproveRequisition).toHaveBeenCalledWith({ variables: { id: 'req-1' } })
       expect(dialogTitle()).not.toBeInTheDocument()
     })

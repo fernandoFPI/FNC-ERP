@@ -13,6 +13,7 @@ import { useCompany } from '../../hooks/useCompany'
 import { buildExpenseClaimHTML } from '../../lib/expenseClaimHtml'
 import { cityOptionLabel } from '../../lib/cityOption'
 import { PrintPreviewModal } from './PrintPreviewModal'
+import { ApprovalNotesCard, type ApprovalNote } from '../approval/ApprovalNotesCard'
 
 export interface MyExpenseClaim {
   id: string
@@ -29,6 +30,8 @@ export interface MyExpenseClaim {
   branch_name?: string | null
   branch_city?: string | null
   rejection_reason?: string | null
+  // Notes approvers left when they approved (migration 348), oldest first, from /mine.
+  approval_notes?: ApprovalNote[]
   // From GET /finance/expense-claims/mine: the same rule the server applies on save.
   can_revise?: boolean
   // Also from /mine (the whole claim row), used only for the printed form.
@@ -161,6 +164,8 @@ export function MyExpenseClaimModal({
               )}
             </div>
           )}
+
+          {!editing && <ApprovalNotesCard notes={claim.approval_notes} />}
 
           {editing ? (
             <ExpenseClaimEditor

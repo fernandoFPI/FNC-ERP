@@ -12,6 +12,12 @@ import { AmountDisplay } from '../../../components/ui/AmountDisplay'
 import { EntityAttachments } from '../../../components/inventory/EntityAttachments'
 import { AssignToDepartmentModal } from '../../../components/procurement/AssignToDepartmentModal'
 import {
+  ApprovalNotesCard,
+  type ApprovalNote,
+} from '../../../components/approval/ApprovalNotesCard'
+import { ApproveWithNoteDialog } from '../../../components/approval/ApproveWithNoteDialog'
+import { noteToSend } from '../../../lib/approvalNote'
+import {
   DepartmentReviewNotice,
   type DepartmentReviewView,
 } from '../../../components/procurement/DepartmentReviewNotice'
@@ -87,6 +93,8 @@ interface Claim {
   department_review: DepartmentReviewView | null
   can_assign_department: boolean
   can_decide_department: boolean
+  // Notes approvers left when they approved (migration 348), oldest first. Absent on an older server.
+  approval_notes?: ApprovalNote[]
   lines: ClaimLine[]
 }
 
@@ -136,6 +144,8 @@ export default function ExpenseClaimDetail() {
   const addToast = useToastStore((s) => s.addToast)
   // The Assign to department dialog (migration 339).
   const [assignOpen, setAssignOpen] = useState(false)
+  // Approve and Pass Audit each open the "leave a note" dialog first (migration 348); this says which one is open.
+  const [noteDialog, setNoteDialog] = useState<'approve' | 'pass-audit' | null>(null)
   // Reject mode: the Reject button opens a panel above the lines and adds a tick box to every
   // row, as on a requisition. flaggedLines is key = line id, value = that line's own reason.
   const [showReject, setShowReject] = useState(false)
@@ -184,15 +194,18 @@ export default function ExpenseClaimDetail() {
     void load()
   }, [load])
 
-  async function act(action: string, body?: Record<string, unknown>) {
-    if (!id) return
+  // True when the server accepted it, so a dialog that asked for the action can close only then.
+  async function act(action: string, body?: Record<string, unknown>): Promise<boolean> {
+    if (!id) return false
     setActing(true)
     try {
       await api.post(`/finance/expense-claims/${id}/${action}`, body ?? {})
       void load()
+      return true
     } catch (err) {
       // a refused action says why (for example: assigned to someone who has to review it first)
       addToast({ type: 'error', message: serverMessage(err, t('deptReview.actionFailed')) })
+      return false
     } finally {
       setActing(false)
     }
@@ -436,7 +449,9 @@ export default function ExpenseClaimDetail() {
               <Button
                 variant="primary"
                 size="sm"
-                onClick={() => void act('approve')}
+                onClick={() => {
+                  setNoteDialog('approve')
+                }}
                 // the final approve waits for the assigned employee (the server holds it too)
                 disabled={acting || claim.department_review?.status === 'pending'}
               >
@@ -458,7 +473,9 @@ export default function ExpenseClaimDetail() {
                 <Button
                   variant="primary"
                   size="sm"
-                  onClick={() => void act('pass-audit')}
+                  onClick={() => {
+                    setNoteDialog('pass-audit')
+                  }}
                   disabled={acting || (claim.receipt_pending && !claim.has_receipt)}
                 >
                   {t('fin.expDetail.passAudit')}
@@ -575,6 +592,29 @@ export default function ExpenseClaimDetail() {
           }}
         />
       )}
+      {/* Approve and Pass Audit: an optional note that stays with the claim (migration 348). */}
+      <ApproveWithNoteDialog
+        open={noteDialog !== null}
+        title={
+          noteDialog === 'pass-audit'
+            ? t('fin.expDetail.passAuditTitle', { number: claim.claim_number })
+            : t('fin.expDetail.approveTitle', { number: claim.claim_number })
+        }
+        confirmLabel={
+          noteDialog === 'pass-audit' ? t('fin.expDetail.passAudit') : t('fin.expDetail.approve')
+        }
+        busy={acting}
+        onClose={() => {
+          setNoteDialog(null)
+        }}
+        onConfirm={(typed) => {
+          const action = noteDialog
+          if (!action) return
+          void act(action, noteToSend(typed)).then((ok) => {
+            if (ok) setNoteDialog(null)
+          })
+        }}
+      />
       <AssignToDepartmentModal
         open={assignOpen}
         documentNumber={claim.claim_number}
@@ -799,6 +839,12 @@ export default function ExpenseClaimDetail() {
               </div>
             )}
           </Card>
+
+          {(claim.approval_notes?.length ?? 0) > 0 && (
+            <div style={{ marginTop: '16px' }}>
+              <ApprovalNotesCard notes={claim.approval_notes} />
+            </div>
+          )}
 
           <div style={{ marginTop: '16px' }}>
             <EntityAttachments

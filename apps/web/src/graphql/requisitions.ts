@@ -141,6 +141,14 @@ export const REQUISITION_QUERY = gql`
         decided_at
         note
       }
+      # notes approvers left when they approved (migration 348), oldest first
+      approval_notes {
+        id
+        step
+        note
+        created_at
+        author_name
+      }
       owner_pricing_submitted_at
       procurement_pricing_submitted_at
       currencyTotals {
@@ -524,8 +532,8 @@ export const REJECT_REQUISITION_VERIFICATION_TO_INVENTORY_CHECK = gql`
 `
 
 export const APPROVE_REQUISITION = gql`
-  mutation ApproveRequisition($id: ID!) {
-    approveRequisition(id: $id) {
+  mutation ApproveRequisition($id: ID!, $note: String) {
+    approveRequisition(id: $id, note: $note) {
       id
       status
     }
@@ -535,8 +543,8 @@ export const APPROVE_REQUISITION = gql`
 // Assign to department (migration 339, playbook #143). Every reply carries the review, so the page cannot blank it.
 // The organizer review BEFORE the approval (playbook #144)
 export const CONFIRM_ORGANIZER_CHECK = gql`
-  mutation ConfirmOrganizerCheck($requisitionId: ID!) {
-    confirmOrganizerCheck(requisitionId: $requisitionId) {
+  mutation ConfirmOrganizerCheck($requisitionId: ID!, $note: String) {
+    confirmOrganizerCheck(requisitionId: $requisitionId, note: $note) {
       id
       status
     }
@@ -913,8 +921,8 @@ export const SUBMIT_REVIEW_FOR_APPROVAL = gql`
 `
 
 export const APPROVE_REVIEW = gql`
-  mutation ApproveReview($requisitionId: ID!) {
-    approveReview(requisitionId: $requisitionId) {
+  mutation ApproveReview($requisitionId: ID!, $note: String) {
+    approveReview(requisitionId: $requisitionId, note: $note) {
       id
       status
     }

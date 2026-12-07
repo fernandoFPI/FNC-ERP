@@ -20,6 +20,8 @@ import {
   type ReviewChangeReason,
 } from '../../lib/reviewReasons'
 import { AttachReceiptModal } from './AttachReceiptModal'
+import { ApproveWithNoteDialog } from '../approval/ApproveWithNoteDialog'
+import { noteToSend } from '../../lib/approvalNote'
 import { TakeFromStockModal } from './TakeFromStockModal'
 import { RowMenu } from './ListKit'
 import type { MenuItem } from './ListKit'
@@ -113,6 +115,8 @@ export interface ReviewLineRow {
   flagged_from_status?: string | null
   flag_addressed_at?: string | null
   flag_resolved_at?: string | null
+  /** Set on a line the buyers accepted as short (nothing more is bought for it). After the purchase orders were made, what is left of a split line. */
+  short_marked_at?: string | null
   /** The line's own total and currency: what a line with no purchase shows on a phone card. */
   total?: string | null
   currency_code?: string | null
@@ -379,6 +383,8 @@ export function useOrganizerReview(
   } | null>(null)
   const [sendBackOpen, setSendBackOpen] = useState(false)
   const [rejectOpen, setRejectOpen] = useState(false)
+  // The approve button opens a dialog with an optional note first (migration 348, playbook #157).
+  const [approveOpen, setApproveOpen] = useState(false)
   const [reason, setReason] = useState('')
   // the store keeper's "no" on the items taken from stock: a reason the administrator reads
   const [stockRejectOpen, setStockRejectOpen] = useState(false)
@@ -431,9 +437,11 @@ export function useOrganizerReview(
     onError: failed,
   })
   const [approveReview, { loading: approving }] = useMutation(APPROVE_REVIEW, {
-    onCompleted: done(
-      reopened ? t('req.review.toastApprovedReopened') : t('req.review.toastApproved'),
-    ),
+    onCompleted: () => {
+      // closes only when the approval went through, so a refused one keeps the note that was typed
+      setApproveOpen(false)
+      done(reopened ? t('req.review.toastApprovedReopened') : t('req.review.toastApproved'))()
+    },
     onError: failed,
   })
   const [approveStock, { loading: approvingStock }] = useMutation(APPROVE_REVIEW_STOCK, {
@@ -654,6 +662,8 @@ export function useOrganizerReview(
     sendBack,
     rejectOpen,
     setRejectOpen,
+    approveOpen,
+    setApproveOpen,
     rejecting,
     rejectReview,
     stockRejectOpen,
@@ -1178,7 +1188,7 @@ export function ReviewLineDetails({
           ) : (
             changedOnes.map((p) => (
               <div key={p.id} style={small}>
-                {p.review_original_qty != null && (
+                {purchaseQtyDiffers(p) && (
                   <span style={{ marginInlineEnd: '10px' }}>
                     {t('req.review.qty')}:{' '}
                     {t('req.review.was', { value: fmt(p.review_original_qty) })}
@@ -1191,7 +1201,7 @@ export function ReviewLineDetails({
                     })}
                   </span>
                 )}
-                {(p.review_original_price != null || p.review_original_currency != null) && (
+                {purchasePriceDiffers(p) && (
                   <span>
                     {t('req.review.unitPrice')}:{' '}
                     {t('req.review.was', {
@@ -1307,6 +1317,28 @@ export function reviewLineTotals(line: ReviewLineRow): { currency: string; amoun
     sums.set(p.currency_code, (sums.get(p.currency_code) ?? 0) + purchaseMoney(p))
   return [...sums.entries()].map(([currency, amount]) => ({ currency, amount }))
 }
+
+/**
+ * The Qty column during the review. Normally what the line was ordered for. But a line the buyers accepted as short and that the
+ * purchase orders were made from (a reopened review) stays on the requisition with only the SHORT part as its ordered quantity,
+ * while its purchases still hang off it: the row would say 2 beside a purchase of 3. For that row the quantity that was bought is
+ * the one that counts. Returns null when the line's own ordered quantity is the right one to show.
+ */
+export function reviewLineBoughtQty(line: ReviewLineRow): number | null {
+  const purchases = line.purchases ?? []
+  if (!line.short_marked_at || purchases.length === 0) return null
+  return purchases.reduce((sum, p) => sum + num(p.qty), 0)
+}
+
+/** The quantity of a purchase differs from what it was when the review began (a stored "was" that equals it is no change). */
+export const purchaseQtyDiffers = (p: ReviewPurchaseRow): boolean =>
+  p.review_original_qty != null && num(p.review_original_qty) !== num(p.qty)
+
+/** The price (or currency) of a purchase differs from what it was when the review began. */
+export const purchasePriceDiffers = (p: ReviewPurchaseRow): boolean =>
+  (p.review_original_price != null &&
+    Math.abs(num(p.review_original_price) - purchaseUnitPrice(p)) > 0.00005) ||
+  (p.review_original_currency != null && p.review_original_currency !== p.currency_code)
 
 // ── One status per line, one menu for the rare actions (playbook #121) ─────────────────────────────────────
 
@@ -2111,9 +2143,9 @@ export function OrganizerReviewPanel({ ctl, barSlot }: OrganizerReviewPanelProps
                 variant="solid"
                 loading={ctl.approving}
                 disabled={stockWaiting}
-                onClick={() =>
-                  void ctl.approveReview({ variables: { requisitionId: requisition.id } })
-                }
+                onClick={() => {
+                  ctl.setApproveOpen(true)
+                }}
               >
                 {ctl.reopened ? t('req.review.approveReopened') : t('req.review.approve')}
               </ActionButton>
@@ -2524,6 +2556,22 @@ export function OrganizerReviewPanel({ ctl, barSlot }: OrganizerReviewPanelProps
           />
         </div>
       </Modal>
+
+      {/* Approve, with an optional note that stays with the requisition (migration 348) */}
+      <ApproveWithNoteDialog
+        open={ctl.approveOpen}
+        title={ctl.reopened ? t('req.review.approveReopened') : t('req.review.approve')}
+        confirmLabel={ctl.reopened ? t('req.review.approveReopened') : t('req.review.approve')}
+        busy={ctl.approving}
+        onClose={() => {
+          ctl.setApproveOpen(false)
+        }}
+        onConfirm={(typed) =>
+          void ctl.approveReview({
+            variables: { requisitionId: requisition.id, ...noteToSend(typed) },
+          })
+        }
+      />
 
       <Modal
         open={ctl.rejectOpen}

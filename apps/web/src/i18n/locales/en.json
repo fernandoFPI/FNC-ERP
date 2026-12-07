@@ -5731,6 +5731,8 @@
       "paid": "Paid",
       "paidVia": "Paid Via",
       "passAudit": "Pass Audit",
+      "approveTitle": "Approve {{number}}",
+      "passAuditTitle": "Pass audit for {{number}}",
       "payFromAPettyCashFloat": "Pay from a petty cash float",
       "perLineReceipts": "Per-line receipts",
       "pettyCashFloat": "Petty cash — {{name}}",
@@ -11084,6 +11086,23 @@
     "typeOne": "Type a unit",
     "backToList": "Choose from the list",
     "ariaLabel": "Unit of measure"
+  },
+  "approvalNotes": {
+    "title": "Approval notes",
+    "approveTitle": "Approve {{number}}",
+    "confirmTitle": "Confirm {{number}}",
+    "anonymous": "Someone",
+    "step": {
+      "approve": "Approved",
+      "pass_audit": "Passed audit",
+      "organizer_check": "Organizer check",
+      "review_approval": "Review approved"
+    },
+    "noteLabel": "Note (optional)",
+    "notePlaceholder": "For example: approved, the receipt will follow",
+    "noteHint": "The note stays with this document for good and everyone who can open it will see it.",
+    "characters": "{{n}} of {{max}} characters",
+    "cancel": "Cancel"
   },
   "deptReview": {
     "assign": "Assign to department",

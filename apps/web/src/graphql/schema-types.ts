@@ -144,6 +144,14 @@ export type AnalyticAccount = {
   name: Scalars['String']['output'];
 };
 
+export type ApprovalNote = {
+  author_name?: Maybe<Scalars['String']['output']>;
+  created_at: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  note: Scalars['String']['output'];
+  step: Scalars['String']['output'];
+};
+
 export type ApprovePoReturnInput = {
   deduct_from_salary?: InputMaybe<Scalars['Boolean']['input']>;
   deduction_amount?: InputMaybe<Scalars['Float']['input']>;
@@ -3193,6 +3201,7 @@ export type MutationApproveRfqArgs = {
 
 export type MutationApproveRequisitionArgs = {
   id: Scalars['ID']['input'];
+  note?: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -3203,6 +3212,7 @@ export type MutationApproveRequisitionDepartmentReviewArgs = {
 
 
 export type MutationApproveReviewArgs = {
+  note?: InputMaybe<Scalars['String']['input']>;
   requisitionId: Scalars['ID']['input'];
 };
 
@@ -3469,6 +3479,7 @@ export type MutationConfirmMoArgs = {
 
 
 export type MutationConfirmOrganizerCheckArgs = {
+  note?: InputMaybe<Scalars['String']['input']>;
   requisitionId: Scalars['ID']['input'];
 };
 
@@ -9693,6 +9704,7 @@ export type RentalInvoice = {
 
 export type Requisition = {
   approval_log?: Maybe<Array<RequisitionApprovalLogEntry>>;
+  approval_notes?: Maybe<Array<ApprovalNote>>;
   assigned_approver_id?: Maybe<Scalars['ID']['output']>;
   assigned_receiver_id?: Maybe<Scalars['ID']['output']>;
   assigned_receiver_name?: Maybe<Scalars['String']['output']>;

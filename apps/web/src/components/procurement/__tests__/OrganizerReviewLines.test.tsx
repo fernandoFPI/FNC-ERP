@@ -8,8 +8,18 @@ import type * as ApolloClientModule from '@apollo/client'
 import i18n from '../../../i18n'
 import { ThemeProvider } from '../../../theme/ThemeContext'
 import { ReviewHarness } from './reviewHarness'
-import { reviewLineTotals } from '../OrganizerReviewPanel'
-import type { ReviewData, ReviewRequisition } from '../OrganizerReviewPanel'
+import {
+  purchasePriceDiffers,
+  purchaseQtyDiffers,
+  reviewLineBoughtQty,
+  reviewLineTotals,
+} from '../OrganizerReviewPanel'
+import type {
+  ReviewData,
+  ReviewLineRow,
+  ReviewPurchaseRow,
+  ReviewRequisition,
+} from '../OrganizerReviewPanel'
 
 const mutationFns: Record<string, ReturnType<typeof vi.fn>> = {}
 interface MutationOptions {
@@ -1571,5 +1581,142 @@ describe('the phone sheet, laid out', () => {
     fireEvent.click(sheet.getByRole('button', { name: 'Change' }))
     expect(sheet.getByLabelText(/Quantity: Pipe 20mm/i)).toBeInTheDocument()
     expect(sheet.queryByTestId('review-sheet-actions')).toBeNull() // the actions step aside while editing
+  })
+})
+
+describe('the quantity of a split, short line and the "was" lines (playbook #158)', () => {
+  // NY REQ-2026-0042, HDMI cable: ordered 5, the purchase was lowered to 3 and the 2 not bought were accepted as short. When the
+  // purchase orders were made the line split: the order line holds the 3, the requisition line stays behind as the short part
+  // (ordered 2, short) and the purchase still hangs off it. Finance then sent the order back, so the review shows that row.
+  const leftover = (over: Record<string, unknown> = {}): ReviewLineRow => ({
+    id: 'l-short',
+    line_number: 2,
+    description: 'HDMI cable for the TV',
+    product_name: null,
+    qty: '2',
+    short_marked_at: '2026-11-26T12:30:00Z',
+    purchases: [
+      purchase({
+        id: 'pp',
+        currency_code: 'IQD',
+        qty: '3',
+        actual_unit_price: '7000',
+        review_original_qty: '3',
+        review_original_price: '6999',
+      }),
+    ],
+    ...over,
+  })
+
+  describe('reviewLineBoughtQty', () => {
+    it('is the quantity bought for a short line that has purchases (the 3, not the leftover 2)', () => {
+      expect(reviewLineBoughtQty(leftover())).toBe(3)
+    })
+
+    it('adds up several purchases', () => {
+      const l = leftover({
+        purchases: [purchase({ id: 'a', qty: '3' }), purchase({ id: 'b', qty: '1.5' })],
+      })
+      expect(reviewLineBoughtQty(l)).toBe(4.5)
+    })
+
+    it('leaves a line that was not marked short alone (ordered 10, bought 4 still reads 10)', () => {
+      expect(
+        reviewLineBoughtQty(
+          leftover({ short_marked_at: null, qty: '10', purchases: [purchase({ qty: '4' })] }),
+        ),
+      ).toBeNull()
+      expect(reviewLineBoughtQty(leftover({ short_marked_at: undefined }))).toBeNull()
+    })
+
+    it('leaves a short line with no purchase alone (nothing was bought, its own quantity is the answer)', () => {
+      expect(reviewLineBoughtQty(leftover({ purchases: [] }))).toBeNull()
+      expect(reviewLineBoughtQty(leftover({ purchases: null }))).toBeNull()
+    })
+  })
+
+  describe('what a purchase was', () => {
+    const p = (over: Record<string, unknown>) => purchase(over) as ReviewPurchaseRow
+
+    it('a stored quantity equal to the current one is no change', () => {
+      expect(purchaseQtyDiffers(p({ qty: '3', review_original_qty: '3' }))).toBe(false)
+      expect(purchaseQtyDiffers(p({ qty: '3.0000', review_original_qty: '3' }))).toBe(false)
+      expect(purchaseQtyDiffers(p({ qty: '3', review_original_qty: null }))).toBe(false)
+      expect(purchaseQtyDiffers(p({ qty: '4', review_original_qty: '3' }))).toBe(true)
+    })
+
+    it('a price that moved is a change, one that did not is not', () => {
+      expect(
+        purchasePriceDiffers(p({ actual_unit_price: '7000', review_original_price: '6999' })),
+      ).toBe(true)
+      expect(
+        purchasePriceDiffers(p({ actual_unit_price: '7000', review_original_price: '7000' })),
+      ).toBe(false)
+      expect(
+        purchasePriceDiffers(p({ actual_unit_price: '7000', review_original_price: null })),
+      ).toBe(false)
+    })
+
+    it('a price under the discount counts: the price that counts is the one compared', () => {
+      expect(
+        purchasePriceDiffers(
+          p({ actual_unit_price: '50', discounted_unit_price: '45', review_original_price: '45' }),
+        ),
+      ).toBe(false)
+      expect(
+        purchasePriceDiffers(
+          p({ actual_unit_price: '50', discounted_unit_price: '45', review_original_price: '50' }),
+        ),
+      ).toBe(true)
+    })
+
+    it('a different currency is a change even when the number is the same', () => {
+      expect(
+        purchasePriceDiffers(
+          p({
+            currency_code: 'USD',
+            actual_unit_price: '7000',
+            review_original_price: '7000',
+            review_original_currency: 'IQD',
+          }),
+        ),
+      ).toBe(true)
+      expect(
+        purchasePriceDiffers(
+          p({
+            currency_code: 'IQD',
+            actual_unit_price: '7000',
+            review_original_price: '7000',
+            review_original_currency: 'IQD',
+          }),
+        ),
+      ).toBe(false)
+    })
+  })
+
+  describe('the details of the row', () => {
+    const detailsOf = (l: ReviewLineRow) => {
+      show(requisition({ lines: [l] }))
+      expandLine('HDMI cable for the TV')
+      return screen.getByTestId('review-line-details').textContent
+    }
+
+    it('says only that the price was 6,999 when the quantity did not change (the case in the screenshot)', () => {
+      const details = detailsOf(leftover())
+      expect(details).toContain('Unit price')
+      expect(details).toContain('was 6,999')
+      expect(details).not.toContain('Qty:')
+      expect(details).not.toContain('was 3')
+    })
+
+    it('still says the quantity was 5 when it really changed (the control for the test above)', () => {
+      const l = leftover()
+      if (!l.purchases) throw new Error('no purchases')
+      l.purchases = [{ ...l.purchases[0], review_original_qty: '5', review_original_price: '7000' }]
+      const details = detailsOf(l)
+      expect(details).toContain('Qty:')
+      expect(details).toContain('was 5')
+      expect(details).not.toContain('Unit price')
+    })
   })
 })

@@ -610,7 +610,14 @@ describe("the action bar follows the server's flags", () => {
     )
     expect(screen.getByText('Next step: approve the changes')).toBeInTheDocument()
     expect(screen.getByText(/Olivia Organizer changed what was bought/)).toBeInTheDocument()
+    // Approve opens the note dialog first; nothing is sent until it is confirmed (migration 348)
     fireEvent.click(button('Approve and create purchase orders'))
+    expect(mutationFns.ApproveReview).not.toHaveBeenCalled()
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: 'Approve and create purchase orders',
+      }),
+    )
     expect(mutationFns.ApproveReview).toHaveBeenCalledWith({
       variables: { requisitionId: 'req-1' },
     })
@@ -1558,5 +1565,88 @@ describe('line total', () => {
       ],
     } as never)
     expect(total).toEqual([{ currency: 'USD', amount: 67000 + 20 }])
+  })
+})
+
+// ── Approve, with an optional note (migration 348, playbook #157) ─────────────────────────────────────────────────────────
+describe('approving with a note', () => {
+  const approving = () =>
+    requisition({
+      status: 'review_approval',
+      review: reviewData({
+        caller_can_edit: false,
+        caller_can_approve: true,
+        needs_approval: true,
+        approval_reason: '1 purchase was changed',
+      }),
+    })
+  const dialog = () => screen.getByRole('dialog')
+  const noteBox = () => screen.getByPlaceholderText(/approved, the receipt will follow/i)
+
+  it('sends the note typed, trimmed, with the approval', () => {
+    show(approving())
+    fireEvent.click(button('Approve and create purchase orders'))
+    fireEvent.change(noteBox(), { target: { value: '  Price change accepted  ' } })
+    fireEvent.click(
+      within(dialog()).getByRole('button', { name: 'Approve and create purchase orders' }),
+    )
+    expect(mutationFns.ApproveReview).toHaveBeenCalledTimes(1)
+    expect(mutationFns.ApproveReview).toHaveBeenCalledWith({
+      variables: { requisitionId: 'req-1', note: 'Price change accepted' },
+    })
+  })
+
+  it('sends no note at all when none was typed, and a blank one counts as none', () => {
+    show(approving())
+    fireEvent.click(button('Approve and create purchase orders'))
+    fireEvent.change(noteBox(), { target: { value: '    ' } })
+    fireEvent.click(
+      within(dialog()).getByRole('button', { name: 'Approve and create purchase orders' }),
+    )
+    const sent = mutationFns.ApproveReview.mock.calls[0][0] as {
+      variables: Record<string, unknown>
+    }
+    expect(sent.variables).toEqual({ requisitionId: 'req-1' })
+    expect('note' in sent.variables).toBe(false)
+  })
+
+  it('Cancel closes the dialog and approves nothing', () => {
+    show(approving())
+    fireEvent.click(button('Approve and create purchase orders'))
+    fireEvent.change(noteBox(), { target: { value: 'never mind' } })
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(mutationFns.ApproveReview).not.toHaveBeenCalled()
+  })
+
+  it('closes only once the approval went through; a refusal keeps the dialog and the note, and shows the reason', () => {
+    show(approving())
+    fireEvent.click(button('Approve and create purchase orders'))
+    fireEvent.change(noteBox(), { target: { value: 'Keep this text' } })
+    fireEvent.click(
+      within(dialog()).getByRole('button', { name: 'Approve and create purchase orders' }),
+    )
+    act(() => {
+      fail('ApproveReview', { message: 'Only a PO Admin or an admin can approve this' })
+    })
+    expect(addToast).toHaveBeenCalledWith({
+      message: 'Only a PO Admin or an admin can approve this',
+      type: 'error',
+    })
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect((noteBox() as HTMLTextAreaElement).value).toBe('Keep this text')
+    act(() => {
+      complete('ApproveReview')
+    })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('starts empty each time it is opened', () => {
+    show(approving())
+    fireEvent.click(button('Approve and create purchase orders'))
+    fireEvent.change(noteBox(), { target: { value: 'first time' } })
+    fireEvent.click(within(dialog()).getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(button('Approve and create purchase orders'))
+    expect((noteBox() as HTMLTextAreaElement).value).toBe('')
   })
 })

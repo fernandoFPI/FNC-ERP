@@ -17,6 +17,7 @@ import { useToastStore } from '../../store/toastStore'
 import { useCompany } from '../../hooks/useCompany'
 import { buildAdvanceHTML } from '../../lib/advanceHtml'
 import { PrintPreviewModal } from './PrintPreviewModal'
+import { ApprovalNotesCard, type ApprovalNote } from '../approval/ApprovalNotesCard'
 
 export interface MyAdvance {
   id: string
@@ -29,6 +30,8 @@ export interface MyAdvance {
   currency_code: string
   status: string
   rejection_reason?: string | null
+  // Notes approvers left when they approved (migration 348), oldest first, from /mine.
+  approval_notes?: ApprovalNote[]
   // From GET /finance/advances/mine: the same rule the server applies on save (the person who filed it, or an admin).
   can_revise?: boolean
   // Also from /mine, used only for the printed form.
@@ -284,6 +287,8 @@ export function MyAdvanceModal({
               )}
             </div>
           )}
+
+          {!editing && <ApprovalNotesCard notes={advance.approval_notes} />}
 
           {editing ? (
             <AdvanceRequestEditor

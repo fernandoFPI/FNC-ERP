@@ -5697,3 +5697,175 @@ Don't re-derive, check these first.
     Consequences worth knowing. The count on a PO line no longer includes notes written about the same line while it was still on the requisition (those stay in the requisition's conversation); the old stale-tab calls to the two removed mutations fail until a refresh; some locale keys of the old dialog (`po.detail.info/warning/dispute/comments/itemDescriptionLabel`, `req.detail.noteFlagOpen`) are now unused and were left; a migrated message from an unmatched or ambiguous author shows only the name that was typed. How to spot the class: two write paths for "a note about X" with different permissions; before removing one, copy its data into the other through an idempotent migration tested by running the real file, and check every count and badge that read the old table.
     Traps met. (1) A fixture that attaches a requisition line to a PO that already has line 1 hits `po_lines_po_id_line_number_key`; make the PO with no lines. (2) A cut of `graphql/procurement.ts` left a fragment of the deleted mutation that broke codegen with "Missing semicolon": run codegen right after removing GraphQL documents. (3) The shell again ate backslashes in patch scripts and test titles (#69): the file tool or the Edit tool only.
     Mutation-checked: 11 web mutations (the line-exists guard, setting the line, the focus, the effect's key, the refetch of the counts, the count label, the click, the PO and requisition wiring) all killed against a 403-test baseline; the backend rules (placement, labels, flags as words, left-out notes, author matching, never unread, idempotence, trigger and CHECK, the new `poLineComments`, the removed mutations) are pinned by `services/gateway/tests/line-notes-in-conversation.test.ts` (30, real Postgres). Not verified in a browser, in Arabic on the real pages or on a phone, and production was only counted, never changed. Tests: web `ConversationTab.test.tsx` (the `lineRequest` block), `LineNoteButton.test.tsx`, the line-note blocks of `RequisitionDetail.test.tsx`, the notes-button test in `poGoodsReceivedPage.test.tsx`. Needs migrations 346, 347, 349, 350 and 351 on dev AND test, and the gateway restarted. Related to #156, #162, #164, #165, #36 and #26.
+157. **A note left at an approval, kept for good: one append-only table, saved in the approval's own transaction, and a
+    mutation runner that read every failing run as a pass.** The request: "when an approver approves something he can leave a
+    note and it is shown with it and does not get removed". Asked how long it must live, the user chose a permanent list of
+    notes (not one field that the next approval overwrites), and, after "every document with an approve button", narrowed it to
+    expense claims, advances and requisitions. Migration 348, `approval_notes (company_id, entity_type, entity_id, step, note,
+    created_by, created_at)`: one generic table, so another document type is one registry entry (`APPROVAL_NOTE_STEPS`) plus
+    one screen hook-up. Append-only on purpose (no edit or delete path), so a rejection and a resubmission never remove an
+    earlier note and a second approval adds a second one. The note is optional, at most 1,000 characters counted as a person
+    sees them (code points); the database keeps only "not blank" and the length as CHECKs, NOT the entity type or step (an
+    allow-list in code, a CHECK would need a migration per document type).
+    Rules worth keeping.
+    (a) *The note is written in the approval's transaction.* Claim Approve and Pass Audit, advance Approve (REST, `withTransaction`)
+    and `approveRequisition`, `confirmOrganizerCheck`, `approveReview` (GraphQL; the last inside `forkChildPurchaseOrders`'s
+    `beforeFork`) insert it next to the status change, and only when the approval really happened (`row &&`), so a refused
+    approval (409, department review pending) leaves no note. A note that is too long is refused BEFORE anything changes (REST 422
+    `NOTE_TOO_LONG`, GraphQL error with the count and the limit); a blank or non-text note means "no note" and never blocks an
+    approval. The GraphQL argument is nullable (`note: String`) so an older tab keeps working (#38, #112).
+    (b) *Reads carry the notes everywhere the document is read.* Finance builds them in SQL (`approvalNotesSelectSql`, json_agg
+    in time order, company AND entity type filtered) in claim GET `/:id`, `/mine`, `/awaiting-my-review` and advance GET `/:id`,
+    `/mine`; the gateway adds `Requisition.approval_notes` as a FIELD RESOLVER (#34), in the same `Object.assign` block as
+    `department_review`: a second `Requisition:` key in another block would silently overwrite the first. The employee's own popups
+    and the page of an employee a claim was handed to (#143) show the card read only, so the person who filed it reads what was
+    said. The card is not printed.
+    (c) *One shared lib in two services.* Finance cannot import the gateway's file, so `approvalNotes.ts` exists twice and a test
+    in the finance suite reads both and fails when the shared parts differ; the web limit is pinned to both by `approvalNote.test.ts`.
+    (d) *Approve now takes one more click.* A small dialog (`ApproveWithNoteDialog`; the advance page's own approve dialog got the
+    note box inside it) asks for the optional note. Six older web tests that clicked Approve and expected the call at once now click
+    the button, check nothing was sent, confirm in the dialog (scoped with `within(getByRole('dialog'))`) and then assert the call.
+    A rule that adds a step to an existing action is a fixture change in every suite that performs it (#112).
+    (e) *THE MUTATION RUNNER READ EVERY FAILING RUN AS A PASS (the lesson).* The first run reported all seven claim-route mutations
+    as SURVIVED, including "accepts a too-long note", although the same mutation by hand fails a test at once (500 where 422 was
+    expected). Cause: PowerShell 5.1 turns a native command's stderr into error records when it is captured with `2>&1`, and
+    vitest prints failures on stderr, so the summary line the classifier searched for was not in the captured text; green runs (all
+    stdout) parsed fine, which is why the unmutated baselines passed and the check looked sound. Fix: run through `cmd /c "node ...
+    > file 2>&1"` and read the file, strip ANSI with `[regex]::Replace`. Rules: a runner must be checked against ONE mutation known
+    to fail before its survivors are believed (an all-SURVIVED start is the tell, #17); a kill needs `Tests  N failed`, a run with no
+    test count is "not a result"; and stopping a runner by `TaskStop` can leave a mutation in the working tree: the run was stopped
+    in the middle of an advance-route mutation and `employee-advances.ts` was left with the wrong entity type until it was found by
+    `grep` and restored byte for byte from the runner's own backup (compared with `cmp`). After ANY interrupted runner, diff every
+    target against its backup before doing anything else.
+    (f) *Same traps as before, met again.* A shell heredoc or `node -e` ate backslashes and `\v` (a `\vitest` in a JS replacement
+    string became a vertical tab) while patching the runner (#69): write scripts with the file tool, and use forward slashes in paths
+    handed to node. Web tests must be started from PowerShell in this worktree (Git Bash gives duplicate-React failures on every
+    test); finance and gateway use their own `node_modules/vitest/vitest.mjs` (2.1.9).
+    Not covered, on purpose: advance settlement and cash-return approvals, an over-tolerance purchase's approval, and every other
+    document with an Approve button (vouchers, vendor invoices, project invoices, variation orders, leave). Each is one registry
+    entry and one hook-up when asked. Notes cannot be edited or deleted from the app (an administrator would use SQL). Not verified
+    in a browser or in Arabic on the real pages. Needs migration 348 on dev AND test (#11), then gateway and finance restarted.
+    Tests: `services/finance/tests/approval-notes.test.ts` (28, real Postgres through the routes), the "approval notes on a
+    requisition" block in `services/gateway/tests/requisition-organizer-review.test.ts` (14, through the real schema), and on the web
+    `approvalNote.test.ts`, `ApprovalNotesCard`, `ApproveWithNoteDialog`, `ExpenseClaimDetailApprovalNotes`,
+    `ExpenseClaimReviewPageNotes`, `EmployeeAdvanceDetailApprovalNotes`, `RequisitionDetailApprovalNotes`, `ApprovalNotesInPopups`
+    and the "approving with a note" block of `OrganizerReviewPanel.test.tsx`. Related to #34, #38, #57, #85, #112, #143.
+
+158. **A line that was split at the fork keeps one row on the requisition for two different things, and a "was" value is stored
+    whether or not it differs.** The organizer review of NY-REQ-2026-0042 (HDMI cable for the TV) showed Qty 2 beside a purchase of
+    3 @ 7,000 = 21,000, and "Qty: was 3" under it although the quantity was still 3. Nothing was wrong in the data. History: ordered 6,
+    an admin edit made it 5, bought 5; in the first review the organizer lowered the purchase to 3 and the 2 not bought were accepted
+    as short. When the purchase orders were made the line SPLIT (the fork's second shape, #145): the order line holds the 3 (received
+    3), and the original requisition line stays behind as the short part (ordered 2, `short_marked_at` set, total 0, on no order), with
+    the purchase record still pointing at it (`po_line_purchases.po_line_id` is the requisition line). Finance then returned the order,
+    the review reopened, and its table draws the requisition line: the Qty column printed the row's own ordered quantity (2) while the
+    Bought cell, built from the purchases, said 3. Second symptom, same row: the server stores `review_original_qty` AND
+    `review_original_price` together at the first edit of a purchase (the 2 Dec price fix 6,999 to 7,000 also stored "qty was 3"), and
+    the details printed a "was" for every stored value without comparing it with the current one.
+    How to spot it: a review row whose Qty disagrees with the purchase beside it; a requisition line with `short_marked_at` AND a
+    purchase hanging off it; a "was X" equal to the current value. Query: `po_lines` of the requisition with `short_marked_at IS NOT NULL`
+    joined to `po_line_purchases`.
+    Fix (display only, no data or schema change): `reviewLineBoughtQty` (`OrganizerReviewPanel.tsx`) returns the quantity bought
+    for a line that is short-marked and has purchases, and the requisition page's Qty column uses it only while a review is active; a
+    line not marked short keeps its ordered quantity, so the first review still reads "ordered 5, bought 3", and a short line with no
+    purchase keeps its own. `purchaseQtyDiffers` and `purchasePriceDiffers` decide whether the details print "Qty: was" and
+    "Unit price: was" (the price compares the price that counts, with a tolerance of 0.00005 and the currency; a currency change counts
+    on its own). The "Changed" chip still follows the stored marks (the server clears them when everything is back to the start), so it
+    was right all along. Not changed, noticed: the order line on the returned order still held the old price and total (6,999 and 27,000)
+    until the review is approved and the reapply recomputes it; why that total was 27,000 was not traced.
+    Traps met: PowerShell variable names are case-insensitive, so `$BK` (the backup folder) and `$bk` (the hashtable of backups) were
+    ONE variable and the mutation runner aborted at its backup step (before any mutation, which is the only reason it was harmless);
+    name them differently. All 17 new tests passed on the first run, so the 12-mutation check came before any claim (all killed). Not
+    verified in a browser. Tests: the "quantity of a split, short line and the 'was' lines" block in `OrganizerReviewLines.test.tsx`
+    and the "Qty column of a split, short line" block in `RequisitionDetailReview.test.tsx`. Related to #41 (a number shown two ways
+    on one page), #115 to #121 (the review), #129, #145 (the fork's two shapes).
+
+159. **Widening a column's limit is a layout change for everything that prints it: the invoice paginator kept "at least one row per
+    page, however tall", and a long description broke the printed letterhead invoice.** AW-INV-2026-0011 (Al Watanyia, a line with a
+    903-character description) printed 4 sheets for 3 pages: sheet 2 had no title block and no "Page N of M", its table ran up
+    over the letterhead's header, and page 1 was left with a gap. Cause chain: #153 turned `project_invoice_lines.description` from
+    `VARCHAR(500)` into `TEXT` with a 2,000-character rule, so a 903-character description could be saved for the first time (before,
+    it was refused), and the printed table has never had to hold a row that tall. The description column is only about 130 px wide, so
+    903 characters wrap to about 50 lines (about 180 mm), taller than the room on ANY page (138 mm on a continuation page).
+    `paginate()` placed the first row of a page however tall ("a page keeps at least one row, so this always terminates"), the row
+    carried `break-inside: avoid`, and Chrome could not fit it, so it pushed the whole row onto a fresh sheet that is a fragment of the
+    same page box (no top padding, no marker): exactly the symptom of #63. Not a data problem: the stored text really ended "...installation
+    is e" (cut before it was saved, likely when it was pasted; the client's completion certificate says "...excluded from our offer").
+    How to spot it: a printed invoice with more sheets than the markers say; a sheet whose first thing is the table head; a long
+    description; `SELECT max(char_length(description)) FROM project_invoice_lines`. Whenever a limit on a printed field is raised,
+    print the new worst case (here 2,000 characters) before shipping the limit (#153 did not).
+    Fix (print layout only, `invoiceHtml.ts`, the script inside the generated page): a row that is alone on its page and still too tall
+    has its description cut at a word boundary (binary search on the number of words that fit, measured with the same print geometry),
+    what fits stays on the page, and the rest comes back as a row of its own for the next page, repeated as often as needed. The first
+    piece keeps the number, quantity and prices; the pieces after it carry only text (their other cells are empty). A row that still fits
+    anywhere is moved whole as before, so ordinary invoices print exactly as they did (18 plain shapes: identical text on every sheet,
+    old code against new, in real Chrome). A row with other rows before it on its page moves to the next page first and is cut there only
+    if it is still too tall. When words can be cut but not even one fits under page 1's header block (a very tall Deliver To), the row
+    starts on page 2 and page 1's table (head only) is hidden; a row that is one unbreakable word taller than a page is left whole, as before.
+    Verified in real Chrome (a stand-in letterhead with the footer rising 25 and 41 mm, wire transfer with intermediary bank details): 79
+    PDFs, descriptions of 300, 600, 903, 1,500 and 2,000 characters as the first, only, middle or last row, plus two long rows and an
+    uncuttable word. For each: sheets equal the page markers, markers 1..M in order, a title block on every sheet, nothing but the title
+    in the top 55 mm, nothing in the stamp band, the cut description complete, once and in order (checked word by word). 78 of 79
+    clean; the one that is not (a 24-line delivery address) puts the ADDRESS block itself into the stamp band: the header boxes are not
+    paginated and that is older than this change, not fixed.
+    Traps met. (a) The script is inside a TS template literal: no backslash, backtick or dollar-brace in it, so the word split is
+    `split(' ')`, not a regex. (b) The stand-in layout of the pagination test measured a row by an `h=NNN` marker in its text, which a
+    cut destroys; it now also gives a row with 20 or more words a height by word count, and a test can give a block a fixed height
+    (`data-test-h`) to stand for the header boxes. (c) My own new `describe` sat outside the one with the `beforeEach` that installs
+    the stand-in layout, so every height was 0 and the tests failed for the wrong reason: copy the setup when adding a block next to
+    an existing one. (d) A first version moved an unbreakable tall row to page 2 as well, leaving page 1 empty; the fallback is limited
+    to rows whose words could have been cut. (e) PowerShell variable names are case-insensitive (#158); a Python or PowerShell check that
+    reads `FNC` in the stamp band is the stamp image's own text (#53).
+    Mutation-checked: 13 mutations on the script, 10 killed, 3 survive and are equivalent in practice (`hi = words.length`: the whole
+    text can never fit, so it is never chosen; not opening a page for the rest: the next loop pass opens one; "cut only when 2 words
+    fit": any 1 to 19 words are one height in the stand-in, so 1 word never is the answer). Not verified: the real company letterheads
+    (a stand-in was used), a physical print. Tests: the "row too tall for any page is split across pages" block in
+    `invoiceHtmlPagination.test.ts` (12, one older test rewritten for an unbreakable word). Related to #53, #63, #153.
+
+160. **Clearing a reference when a record is moved can silently take away the right to act on it, because positions are scoped by
+    that reference, and a screen that is hidden for lack of the right says nothing.** NF-REQ-2026-0186 (moved from Yakam to Factory in
+    #114) showed no way to record a purchase on line 22, Emergency Light Levant ("the dropdown is not working"). The page draws a
+    line's entry area only when the viewer is an administrator or holds the Buyer position for THAT requisition
+    (`userHasPositionForRequisitionGW`: a position matches by project, department, branch, or, with no scope at all, company-wide).
+    Sinan Toza, the procurement officer on the line, holds Buyer only for one branch (Erbil Office). The move had cleared the
+    requisition's branch (the old one was Yakam's), so his position no longer matched, and nothing on the row said why. It was the only
+    one of 273 Factory requisitions with no branch; the other 272 are all Erbil Office, Factory's only branch.
+    How to spot it: "I cannot do X on one document and can on its neighbours"; compare the document's scope columns (`branch_id`,
+    `project_id`, the organizer's department) with the viewer's `po_position_assignments`; a document with a NULL scope column that its
+    siblings all have. Query: `SELECT branch_id IS NULL, count(*) FROM requisitions WHERE company_id = ... GROUP BY 1`.
+    Fix (data, one row, production 2026-12-06): `branch_id` set to Erbil Office after a `pg_dump`, a rehearsal that rolled back, one
+    guarded transaction (aborts unless the requisition is still at Items Bought with no branch and Factory has exactly one active branch,
+    Erbil Office) and one `audit_log` row (`restore_requisition_branch`, old and new value), re-read on a second connection. No code change.
+    Lessons. (a) When a data move clears a column, list what READS that column before choosing "clear": here a scoped permission. The
+    move had been done at the user's choice ("branch cleared") and I did not say what that would do to the people who buy for this branch.
+    (b) A permission that hides a control with no explanation looks like a broken control; the Items Bought page does say "only a buyer
+    position holder..." at the top, but a person looking at a row does not read the top. Not changed: a per-row note where the entry area
+    would be. Related to #24 (a queue and the gate it mirrors), #114 (the move) and #130.
+
+161. **Mixed Arabic and English in one text box: the box takes the page's direction, so English typed after Arabic lands on the
+    wrong side. One CSS rule fixes every box, and `dir="auto"` was the wrong tool.** In an English page, typing Arabic and then
+    switching to English put the English to the RIGHT of the Arabic (the box is left to right, the Arabic run is laid out right to
+    left inside it, and what follows in reading order goes after it, on its right). People writing Arabic expect the English to
+    continue to the LEFT of it. Nothing in the shared `Input`, `Textarea` or the searchable select's search box set a direction.
+    Fix (CSS only, `theme/themes.css`, one rule): `unicode-bidi: plaintext` on `input` with no type, `type="text"`, `type="search"`,
+    and `textarea`, none of them with their own `dir`. Each box then takes its direction from its own first strong letter: Arabic
+    first makes it right to left and right aligned (English typed next continues to the left of the Arabic), English first stays left
+    to right, and a box with no letters yet falls back to the page's direction. Because it is a stylesheet rule it covers every text
+    box in the app, the raw ones that are not the shared `Input` included, and no component changed.
+    Why not `dir="auto"` (checked side by side in real Chrome, both a left to right and a right to left page): it does the same for
+    Arabic-first text, but an EMPTY box with `dir="auto"` is left to right even in an Arabic page, so its placeholder jumped to the
+    left; `unicode-bidi: plaintext` keeps the placeholder where the page puts it. It would also have needed a JavaScript value check in
+    each component, and a prefix or suffix drawn with `inset-inline-*` would have followed the box's flipped direction. Not covered on
+    purpose: number, date, time, email, tel, URL and password boxes (left to right whatever they hold), checkboxes and the like, and a
+    box that sets its own `dir` (a code field can force `ltr`).
+    How to spot it: Arabic text followed by English or digits that sit on the wrong side; any new input type or component that draws
+    its own box (a `contentEditable`, a custom editor) is not covered by this rule and needs `unicode-bidi: plaintext` of its own.
+    Verified in real Chrome with the real stylesheet (an English and an Arabic page): the boxes that should match do, and number, email
+    and own-`dir` boxes do not; Arabic first gives "X2" on the left of the Arabic in both pages, English first stays left to right,
+    empty placeholders sit per the page direction. Not verified: Safari and Firefox (both support the property), and a physical phone.
+    Traps met: the test pulls the rule's selector out of the real CSS and asks which elements it matches (jsdom does not apply
+    stylesheets), and my first parser found the property name inside the explanatory comment above the rule: find the rule by its
+    selector. A literal `new URL('../x', import.meta.url)` in a Vitest file is rewritten and refused (#88): read the file through a
+    helper. Mutation-checked: 9 mutations (property, each selector, the `dir` exclusion, number boxes, every input, a forced direction),
+    all killed. Tests: `theme/__tests__/textDirection.test.tsx` (9). Related to #25 (RTL and i18n conventions), #80 (put `dir` on the
+    inline text, not on the block).
