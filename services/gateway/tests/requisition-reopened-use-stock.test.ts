@@ -333,6 +333,8 @@ describe('use stock instead of the whole purchase', () => {
     expect(await reservedAt()).toBe(5) // still reserved until a store keeper confirms the Store Out
     const log = await pool.query<{ notes: string }>(`SELECT notes FROM po_approval_log WHERE po_id=$1 ORDER BY created_at DESC LIMIT 1`, [f.poA])
     expect(log.rows[0]!.notes).toContain('1 line(s) moved to stock')
+    // the note names the item and says it is covered from stock now (playbook #167)
+    expect(log.rows[0]!.notes).toContain('\n• "Reopen item 1": no longer bought, covered from stock instead. Reason: Test reason')
   })
 })
 
@@ -433,6 +435,8 @@ describe('an item that was already part stock when the purchase orders were made
     const ordered = await pool.query<{ qty_ordered: string; po_id: string | null }>(`SELECT qty_ordered, po_id FROM po_lines WHERE id=$1`, [f.lines[0]])
     expect(Number(ordered.rows[0]!.qty_ordered)).toBe(5)
     expect(ordered.rows[0]!.po_id).toBeNull()
+    const note = await pool.query<{ notes: string }>(`SELECT notes FROM po_approval_log WHERE po_id=$1 ORDER BY created_at DESC LIMIT 1`, [f.poA])
+    expect(note.rows[0]!.notes).toContain('\n• "Reopen item 1": no longer bought, covered from stock instead. Reason: Test reason')
   })
 
   it('part of it: the order line is lowered and the item takes the rest as stock', async () => {
@@ -448,6 +452,9 @@ describe('an item that was already part stock when the purchase orders were made
     expect(Number(made.qty_ordered)).toBe(2)
     expect(Number(made.total_price)).toBe(80)
     expect(await storeOutQty(f.reqId, f.lines[0]!)).toBe(3)
+    // a part taken from stock lowers the order line, and the note says from what to what
+    const note = await pool.query<{ notes: string }>(`SELECT notes FROM po_approval_log WHERE po_id=$1 ORDER BY created_at DESC LIMIT 1`, [f.poA])
+    expect(note.rows[0]!.notes).toMatch(/quantity 3 → 2 pc/)
   })
 
   it('undo gives the item its ordered quantity and its purchase back, linked to its order line', async () => {

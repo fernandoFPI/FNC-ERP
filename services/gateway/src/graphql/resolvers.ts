@@ -94,6 +94,15 @@ import {
   effectiveUnitPrice,
 } from '../lib/purchaseDiscount.js'
 import {
+  composeApplyNote,
+  describeAddedLine,
+  describeChangedLine,
+  describeMovedToStock,
+  describeReceiptChange,
+  describeRemovedLine,
+  type RemovedPurchase,
+} from '../lib/reviewApplySummary.js'
+import {
   derivedUnitPrice,
   lineAmountSql,
   lineTotalProblem,
@@ -3465,6 +3474,25 @@ async function reapplyHeldPurchaseOrdersGW(
   const counts = await reviewCountsGW(reqId, organizerId, client)
   const runHere: Runner = (sql, params) => client.query(sql, params)
   const droppedByPo = new Map<string, number>()
+  // What changed, in words, for the note each PO gets when it leaves the held status (playbook #167): the old and new values and
+  // the reason the organizer gave, not just a count.
+  const detailsByPo = new Map<string, string[]>()
+  const addDetail = (poId: string, text: string) => {
+    const list = detailsByPo.get(poId) ?? []
+    list.push(text)
+    detailsByPo.set(poId, list)
+  }
+  const reasonRows = (
+    await client.query<{ kind: string; target_id: string; reason: string }>(
+      `SELECT kind, target_id, reason FROM requisition_review_change_reasons
+        WHERE requisition_id=$1 AND closed_at IS NULL ORDER BY created_at, id`,
+      [reqId],
+    )
+  ).rows
+  const reasonsFor = (kind: string, ...ids: (string | null)[]) =>
+    reasonRows
+      .filter((r) => r.kind === kind && ids.includes(r.target_id))
+      .map((r) => r.reason)
   // Items the organizer covered from stock instead of their purchase (playbook #145). After the fork a requisition line whose
   // purchase covered all of it IS its PO line, so there are three things to do, all under the checks made when stock was chosen
   // (something may have been received or invoiced since):
@@ -3488,8 +3516,14 @@ async function reapplyHeldPurchaseOrdersGW(
     if (why) throw new Error(why)
   }
   if (stockDrops.length > 0) {
-    const gone = await client.query<{ id: string; po_id: string }>(
-      `DELETE FROM po_lines WHERE id = ANY($1::uuid[]) AND po_id = ANY($2::uuid[]) RETURNING id, po_id`,
+    const gone = await client.query<{
+      id: string
+      po_id: string
+      description: string | null
+      origin_line_id: string | null
+    }>(
+      `DELETE FROM po_lines WHERE id = ANY($1::uuid[]) AND po_id = ANY($2::uuid[])
+       RETURNING id, po_id, description, origin_line_id`,
       [stockDrops, heldIds],
     )
     // the cost booked for a delivered line and the history of dead receipts go first, as when a line is removed
@@ -3497,13 +3531,22 @@ async function reapplyHeldPurchaseOrdersGW(
       client,
       gone.rows.map((g) => g.id),
     )
-    for (const g of gone.rows) droppedByPo.set(g.po_id, (droppedByPo.get(g.po_id) ?? 0) + 1)
+    for (const g of gone.rows) {
+      droppedByPo.set(g.po_id, (droppedByPo.get(g.po_id) ?? 0) + 1)
+      addDetail(
+        g.po_id,
+        describeMovedToStock({
+          name: g.description,
+          reasons: reasonsFor('stock', g.id, g.origin_line_id),
+        }),
+      )
+    }
   }
   const detach = leavers.filter((id) => !stockDrops.includes(id))
   if (detach.length > 0) {
     // RETURNING would give the order AFTER the update (none), so read it first
-    const was = await client.query<{ id: string; po_id: string }>(
-      `SELECT id, po_id FROM po_lines WHERE id = ANY($1::uuid[]) AND po_id = ANY($2::uuid[])`,
+    const was = await client.query<{ id: string; po_id: string; description: string | null }>(
+      `SELECT id, po_id, description FROM po_lines WHERE id = ANY($1::uuid[]) AND po_id = ANY($2::uuid[])`,
       [detach, heldIds],
     )
     await client.query(
@@ -3512,7 +3555,13 @@ async function reapplyHeldPurchaseOrdersGW(
         WHERE id = ANY($1::uuid[])`,
       [was.rows.map((g) => g.id)],
     )
-    for (const g of was.rows) droppedByPo.set(g.po_id, (droppedByPo.get(g.po_id) ?? 0) + 1)
+    for (const g of was.rows) {
+      droppedByPo.set(g.po_id, (droppedByPo.get(g.po_id) ?? 0) + 1)
+      addDetail(
+        g.po_id,
+        describeMovedToStock({ name: g.description, reasons: reasonsFor('stock', g.id) }),
+      )
+    }
   }
   for (const rootId of splitRoots) {
     const x = (
@@ -3583,6 +3632,45 @@ async function reapplyHeldPurchaseOrdersGW(
       ],
     )
   }
+  const removedRows = (
+    await client.query<{
+      description: string
+      qty_ordered: string
+      uom: string | null
+      purchases: RemovedPurchase[] | null
+      reason: string
+    }>(
+      `SELECT description, qty_ordered, uom, purchases, reason FROM requisition_review_removed_lines
+        WHERE requisition_id=$1 AND closed_at IS NULL ORDER BY removed_at, id`,
+      [reqId],
+    )
+  ).rows
+  const vendorNameByPo = new Map(
+    (
+      await client.query<{ id: string; name: string | null }>(
+        `SELECT po.id, v.name FROM purchase_orders po LEFT JOIN vendors v ON v.id = po.vendor_id
+          WHERE po.id = ANY($1::uuid[])`,
+        [heldIds],
+      )
+    ).rows.map((r) => [r.id, (r.name ?? '').trim().toLowerCase()] as const),
+  )
+  for (const rm of removedRows) {
+    // an item removed in the review belongs to the order of the vendor it was bought from; with one held order it is that one
+    const vendors = (rm.purchases ?? []).map((p) => (p.vendor ?? '').trim().toLowerCase())
+    const owners = held.filter((h) => vendors.includes(vendorNameByPo.get(h.id) ?? '\u0000'))
+    const target = owners.length > 0 ? owners : held.length === 1 ? held : []
+    for (const h of target)
+      addDetail(
+        h.id,
+        describeRemovedLine({
+          name: rm.description,
+          qty: rm.qty_ordered,
+          unit: rm.uom,
+          purchases: rm.purchases ?? [],
+          reason: rm.reason,
+        }),
+      )
+  }
   for (const po of held) {
     const purchases = await client.query<{
       id: string
@@ -3592,10 +3680,16 @@ async function reapplyHeldPurchaseOrdersGW(
       discounted_unit_price: string | null
       line_total: string | null
       currency_code: string
+      review_receipt_changed_at: string | null
+      review_receipt_was: string | null
+      receipt_now: string | null
     }>(
       `SELECT plp.id, plp.po_line_id, plp.qty, plp.actual_unit_price, plp.discounted_unit_price, plp.line_total,
-              plp.currency_code
+              plp.currency_code, plp.review_receipt_changed_at, plp.review_receipt_was,
+              rf.original_filename AS receipt_now
          FROM po_line_purchases plp JOIN po_lines root ON root.id = plp.po_line_id
+         LEFT JOIN document_attachments rda ON rda.id = plp.receipt_attachment_id
+         LEFT JOIN files rf ON rf.id = rda.file_id
         WHERE root.requisition_id=$1 AND plp.vendor_id=$2 ORDER BY plp.bought_at, plp.id`,
       [reqId, po.vendor_id],
     )
@@ -3608,8 +3702,9 @@ async function reapplyHeldPurchaseOrdersGW(
       currency_code: string
       qty_received: string | null
       description: string | null
+      uom: string | null
     }>(
-      `SELECT id, purchase_id, qty_ordered, unit_price, total_price, currency_code, qty_received, description
+      `SELECT id, purchase_id, qty_ordered, unit_price, total_price, currency_code, qty_received, description, uom
          FROM po_lines WHERE po_id=$1 FOR UPDATE`,
       [po.id],
     )
@@ -3632,6 +3727,16 @@ async function reapplyHeldPurchaseOrdersGW(
       })
       const line = lineByPurchase.get(pu.id)
       if (line) {
+        if (pu.review_receipt_changed_at !== null)
+          addDetail(
+            po.id,
+            describeReceiptChange({
+              name: line.description,
+              was: pu.review_receipt_was,
+              now: pu.receipt_now,
+              reasons: reasonsFor('receipt', pu.id),
+            }),
+          )
         const cur = {
           qty: parseFloat(line.qty_ordered),
           price: parseFloat(line.unit_price ?? '0'),
@@ -3649,6 +3754,21 @@ async function reapplyHeldPurchaseOrdersGW(
           throw new Error(
             `"${line.description ?? 'The item'}" already has ${received} received, so its quantity cannot go below that`,
           )
+        const said = describeChangedLine({
+          name: line.description,
+          oldQty: cur.qty,
+          newQty: qty,
+          oldPrice: cur.price,
+          newPrice: price,
+          oldCurrency: cur.currency,
+          newCurrency: pu.currency_code,
+          oldTotal: line.total_price === null ? null : parseFloat(line.total_price),
+          newTotal: money,
+          unit: line.uom,
+          quotedPrice: pu.discounted_unit_price === null ? null : parseFloat(pu.actual_unit_price),
+          reasons: reasonsFor('purchase_edit', pu.id),
+        })
+        if (said) addDetail(po.id, said)
         await client.query(
           `UPDATE po_lines SET qty_ordered=$2, unit_price=$3, actual_unit_price=$3, currency_code=$4,
                   total_price=$5::numeric
@@ -3661,8 +3781,13 @@ async function reapplyHeldPurchaseOrdersGW(
           needsReceipt = true
       } else {
         // an item added in this review: its own requisition line becomes a line of this PO
-        const root = await client.query<{ id: string; po_id: string | null }>(
-          `SELECT id, po_id FROM po_lines WHERE id=$1 FOR UPDATE`,
+        const root = await client.query<{
+          id: string
+          po_id: string | null
+          description: string | null
+          uom: string | null
+        }>(
+          `SELECT id, po_id, description, uom FROM po_lines WHERE id=$1 FOR UPDATE`,
           [pu.po_line_id],
         )
         if (!root.rows[0] || root.rows[0].po_id !== null)
@@ -3683,6 +3808,18 @@ async function reapplyHeldPurchaseOrdersGW(
         )
         added++
         needsReceipt = true
+        addDetail(
+          po.id,
+          describeAddedLine({
+            name: root.rows[0].description,
+            qty,
+            unit: root.rows[0].uom,
+            price,
+            currency: pu.currency_code,
+            total: money,
+            reasons: reasonsFor('line_added', pu.po_line_id),
+          }),
+        )
       }
     }
     await repriceDirectDeliveryCost(client, repriceIds)
@@ -3700,11 +3837,14 @@ async function reapplyHeldPurchaseOrdersGW(
       target,
       target === 'goods_received' ? 'reopen_receiving' : 'resubmit_to_finance',
       auth,
-      `Review ${action === 'approve_review' ? 'approved again' : 'confirmed'}: ${changed} line(s) changed, ${added} added` +
-        (droppedByPo.get(po.id) ? `, ${droppedByPo.get(po.id)} line(s) moved to stock` : '') +
-        (target === 'goods_received'
-          ? '. A quantity was raised or an item added: record a receipt for the extra, then send it to Finance review again'
-          : ''),
+      composeApplyNote(
+        `Review ${action === 'approve_review' ? 'approved again' : 'confirmed'}: ${changed} line(s) changed, ${added} added` +
+          (droppedByPo.get(po.id) ? `, ${droppedByPo.get(po.id)} line(s) moved to stock` : '') +
+          (target === 'goods_received'
+            ? '. A quantity was raised or an item added: record a receipt for the extra, then send it to Finance review again'
+            : ''),
+        detailsByPo.get(po.id) ?? [],
+      ),
     )
   }
   if (counts.added > 0 || counts.removed > 0) await refreshApprovedTotalsGW(client, reqId)
