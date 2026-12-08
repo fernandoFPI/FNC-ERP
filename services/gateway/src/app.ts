@@ -65,7 +65,8 @@ export async function createApp(): Promise<express.Application> {
   app.use(
     cors({
       origin: allowedOrigins,
-      credentials: true,
+      // No `credentials: true`: auth is a bearer token in the Authorization header, nothing uses
+      // cookies, so telling browsers to send them cross-origin has no purpose (DAST finding, 2026-12).
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization'],
     }),
