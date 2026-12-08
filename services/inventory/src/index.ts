@@ -16,7 +16,7 @@ async function start() {
     process.exit(1)
   }
 
-  const server = app.listen(port, () => {
+  const server = app.listen(port, env.BIND_HOST, () => {
     log.info({ port }, 'Inventory service started')
     process.send?.('ready')
   })

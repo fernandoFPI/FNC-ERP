@@ -5910,3 +5910,18 @@ Don't re-derive, check these first.
     `/opt/fnc-erp/.env.bak-20260811` (still holds the other secrets, JWT and encryption keys, though the DB password in it is dead), the old
     password line in `/root/.bash_history` and `dump.pm2.bak`; making `fnc_app` a non-superuser (migrations may rely on it); a
     report-only CSP. The scan was unauthenticated and external only: IDOR and authorization logic remain untested. Related to #8, #39.
+
+169. **Internal services that listen on every interface are protected only by the host firewall.** `app.listen(port)` binds `0.0.0.0` / `::`,
+    so on the VPS the gateway (`*:3000`) and the eight cluster-mode services (`*:3001` to `*:3011`, held by the pm2 "God" daemon) were reachable
+    from the internet except for UFW (found during the DAST follow-up, #168; the external scan confirmed only 22/80/443/5432 answered, so nothing was
+    exposed, the firewall was the ONLY control). Same family as #168: one misconfigured firewall rule, or one container publishing a port (Docker
+    bypasses UFW), would have exposed every internal API. Fix: `env.BIND_HOST` (`packages/config/src/env.ts`, default `0.0.0.0` so local dev and LAN
+    testing from a phone keep working) passed to `app.listen(port, env.BIND_HOST, ...)` in the nine HTTP services, and `ecosystem.config.cjs` sets
+    `BIND_HOST: '127.0.0.1'` for every app in production plus `127.0.0.1` in the pm2 health-check URLs. nginx already proxies to 127.0.0.1:3000, and
+    the gateway reaches the services through `*_SERVICE_URL`. Trap: on the VPS `localhost` resolves to `::1` FIRST (`getent hosts localhost`) and every
+    `*_SERVICE_URL` in `/opt/fnc-erp/.env` was `http://localhost:300x`; a service bound to 127.0.0.1 refuses `::1`, so callers rely on Node's
+    happy-eyeballs fallback. Set the URLs to `http://127.0.0.1:300x` in the server `.env` BEFORE deploying the loopback binding (harmless while the
+    services still bind all interfaces). In pm2 cluster mode the God daemon creates the listening socket, so the host argument of `listen` is what
+    decides the bind address. Also seen, not changed: pm2 still runs `procurement`, `manufacturing` and `interco` (apps from the removed REST
+    services, absent from the current ecosystem file, nothing listening on 3003, 3007, 3008) and the God daemon holds an unexplained internal port
+    (`*:37961`). How to spot it: `ss -ltn` showing `*:<port>` or `0.0.0.0:<port>` for anything that is not nginx or sshd.
