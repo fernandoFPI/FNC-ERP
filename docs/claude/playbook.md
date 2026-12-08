@@ -5918,10 +5918,14 @@ Don't re-derive, check these first.
     bypasses UFW), would have exposed every internal API. Fix: `env.BIND_HOST` (`packages/config/src/env.ts`, default `0.0.0.0` so local dev and LAN
     testing from a phone keep working) passed to `app.listen(port, env.BIND_HOST, ...)` in the nine HTTP services, and `ecosystem.config.cjs` sets
     `BIND_HOST: '127.0.0.1'` for every app in production plus `127.0.0.1` in the pm2 health-check URLs. nginx already proxies to 127.0.0.1:3000, and
-    the gateway reaches the services through `*_SERVICE_URL`. Trap: on the VPS `localhost` resolves to `::1` FIRST (`getent hosts localhost`) and every
-    `*_SERVICE_URL` in `/opt/fnc-erp/.env` was `http://localhost:300x`; a service bound to 127.0.0.1 refuses `::1`, so callers rely on Node's
-    happy-eyeballs fallback. Set the URLs to `http://127.0.0.1:300x` in the server `.env` BEFORE deploying the loopback binding (harmless while the
-    services still bind all interfaces). In pm2 cluster mode the God daemon creates the listening socket, so the host argument of `listen` is what
-    decides the bind address. Also seen, not changed: pm2 still runs `procurement`, `manufacturing` and `interco` (apps from the removed REST
+    the gateway reaches the services through `*_SERVICE_URL`. Two things were MEASURED on the VPS with a throwaway two-instance cluster app on a spare
+    port (not guessed; deleted afterwards): (a) on the VPS `localhost` resolves to `::1` first and every `*_SERVICE_URL` in `/opt/fnc-erp/.env` is
+    `http://localhost:300x`, but both `http.get` and `fetch` (Node 22) reached a service bound only to 127.0.0.1 through the name `localhost`
+    (happy-eyeballs fallback), so the `.env` URLs did NOT need changing; (b) a graceful `pm2 reload` that switches a cluster app from `*` to
+    `127.0.0.1` succeeds and ends up serving on loopback, but the new workers crash-loop with `EADDRINUSE` (13 and 7 restarts in the test) until the
+    pm2 daemon drops the old wildcard socket, because Linux refuses a specific-address bind while a wildcard socket on the port is listening. In
+    cluster mode the God daemon creates the listening socket, so the host argument of `listen` decides the bind address, and a change of that
+    address is noisy under `pm2 reload`: do it in a quiet hour, expect restart counters to jump, and check that nothing ended `errored` (the
+    services have `max_restarts: 10`). The gateway is fork mode (one process holds its own socket), so it simply restarts. Also seen, not changed: pm2 still runs `procurement`, `manufacturing` and `interco` (apps from the removed REST
     services, absent from the current ecosystem file, nothing listening on 3003, 3007, 3008) and the God daemon holds an unexplained internal port
     (`*:37961`). How to spot it: `ss -ltn` showing `*:<port>` or `0.0.0.0:<port>` for anything that is not nginx or sshd.
