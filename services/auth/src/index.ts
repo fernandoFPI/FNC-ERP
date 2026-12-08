@@ -17,7 +17,7 @@ async function start() {
   const app = createApp()
   const port = env.AUTH_SERVICE_PORT
 
-  const server = app.listen(port, () => {
+  const server = app.listen(port, env.BIND_HOST, () => {
     log.info({ port }, 'Auth service started')
     process.send?.('ready')
   })

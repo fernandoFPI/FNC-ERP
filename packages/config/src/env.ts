@@ -29,6 +29,9 @@ const envSchema = z.object({
   JWT_REFRESH_SECRET: z.string().min(32, 'JWT_REFRESH_SECRET must be at least 32 characters'),
   JWT_ACCESS_EXPIRES_IN: z.string().default('15m'),
   JWT_REFRESH_EXPIRES_IN: z.string().default('7d'),
+  // Address the HTTP services bind to. The default keeps local dev and LAN testing working;
+  // production sets 127.0.0.1 (ecosystem.config.cjs) so a service is never reachable from outside.
+  BIND_HOST: z.string().min(1).default('0.0.0.0'),
   GATEWAY_PORT: z.coerce.number().default(3000),
   GATEWAY_URL: z.string().url().default('http://localhost:3000'),
   AUTH_SERVICE_PORT: z.coerce.number().default(3001),

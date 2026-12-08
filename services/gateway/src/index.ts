@@ -18,7 +18,7 @@ async function start() {
   }
 
   const port = env.GATEWAY_PORT
-  const server = app.listen(port, () => {
+  const server = app.listen(port, env.BIND_HOST, () => {
     log.info({ port }, 'Gateway service started')
     process.send?.('ready')
   })
