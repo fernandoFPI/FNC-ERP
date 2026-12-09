@@ -3459,6 +3459,181 @@ async function removeReviewLineReopenedGW(
   return getRequisitionForReturn(requisitionId)
 }
 
+// Removing ONE purchase of an item that has several, in a REOPENED review (playbook #172). Remove item takes the whole item, with
+// every purchase; this takes only the purchase that is wrong (Finance flagged "remove this" on one of two purchases of the same
+// item). The purchase, its receipt link and the line it became on the held purchase order go; the item and its other purchases stay.
+// Not offered for: the item's FIRST purchase (that purchase's line IS the item on the order, so removing it would pull the item
+// out from under the others: use Remove item), a purchase that is the item's only one, an item added in this review, an item that
+// stock replaced purchases on (its Undo entries point at those purchases), or a purchase whose order was not sent back. What
+// really blocks it (a receipt, an invoice, a return, an order left with no line) is named in plain words.
+async function removeReviewPurchaseReopenedGW(
+  auth: GWAuth,
+  req: { requisition_number: string },
+  requisitionId: string,
+  purchaseId: string,
+  reason: string,
+): Promise<Record<string, unknown>> {
+  const client = await pool.connect()
+  let boughtBy: string | null = null
+  let itemName = ''
+  try {
+    await client.query('BEGIN')
+    const run: Runner = (sql, params) => client.query(sql, params)
+    const locked = await client.query<{ status: string }>(
+      `SELECT status FROM requisitions WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+      [requisitionId, auth.companyId],
+    )
+    if (locked.rows.at(0)?.status !== 'organizer_review')
+      throw new Error('A purchase can be removed only while the requisition is in Organizer Review')
+    const held = await heldPurchaseOrdersGW(run, requisitionId)
+    if (held.length === 0)
+      throw new Error(
+        'A single purchase can be removed only in a review reopened for a purchase order Finance sent back. Before the purchase orders exist, send the requisition back to Items Bought with that purchase removed',
+      )
+    // a purchase of another requisition, or of an order that was not sent back, is refused with the reason
+    const found = await client.query<{ id: string }>(
+      `SELECT plp.id FROM po_line_purchases plp JOIN po_lines root ON root.id = plp.po_line_id
+        WHERE plp.id=$1 AND root.requisition_id=$2`,
+      [purchaseId, requisitionId],
+    )
+    if (!found.rows.at(0)) throw new Error('Purchase entry not found')
+    await assertPurchaseInHeldPOGW(client, requisitionId, purchaseId)
+
+    const pRes = await client.query<{
+      po_line_id: string
+      bought_by: string | null
+      description: string | null
+      line_number: number | null
+      product_id: string | null
+      uom: string | null
+      line_currency: string | null
+      unit_price: string | null
+      qty: string
+      review_added_at: string | null
+      undo_entries: number
+      snapshot: unknown
+    }>(
+      `SELECT plp.po_line_id, plp.bought_by, root.description, root.line_number, root.product_id, root.uom,
+              root.currency_code AS line_currency, root.unit_price, plp.qty::text AS qty, root.review_added_at,
+              COALESCE(jsonb_array_length(root.review_stock_undo), 0) AS undo_entries,
+              jsonb_build_object(
+                'vendor', v.name, 'qty', plp.qty::text, 'price', ${effectivePriceSql('plp')}::text,
+                'total', ${purchaseMoneySql('plp')}::text,
+                'currency', plp.currency_code, 'had_receipt', plp.receipt_attachment_id IS NOT NULL,
+                'bought_by', COALESCE(NULLIF(TRIM(u.first_name || ' ' || u.last_name), ''), u.email),
+                'part', true
+              ) AS snapshot
+         FROM po_line_purchases plp
+         JOIN po_lines root ON root.id = plp.po_line_id
+         LEFT JOIN vendors v ON v.id = plp.vendor_id
+         LEFT JOIN users u ON u.id = plp.bought_by
+        WHERE plp.id=$1 FOR UPDATE OF plp, root`,
+      [purchaseId],
+    )
+    const p = pRes.rows.at(0)
+    if (!p) throw new Error('Purchase entry not found')
+    itemName = p.description?.trim() ? p.description.trim() : 'the item'
+    boughtBy = p.bought_by
+    if (p.review_added_at)
+      throw new Error(
+        `"${itemName}" was added in this review: remove the item instead of one of its purchases`,
+      )
+    if (Number(p.undo_entries) > 0)
+      throw new Error(
+        `Stock was used instead of purchases on "${itemName}": undo that first, then remove the purchase`,
+      )
+    const siblings = await client.query<{ c: string }>(
+      `SELECT COUNT(*) AS c FROM po_line_purchases WHERE po_line_id=$1`,
+      [p.po_line_id],
+    )
+    if (parseInt(siblings.rows[0]?.c ?? '0', 10) < 2)
+      throw new Error(
+        `This is the only purchase of "${itemName}": use Remove item to take the whole item out`,
+      )
+    const mapped = await client.query<{ id: string; po_id: string | null }>(
+      `SELECT id, po_id FROM po_lines WHERE purchase_id=$1`,
+      [purchaseId],
+    )
+    if (mapped.rows.length !== 1 || !mapped.rows[0]?.po_id)
+      throw new Error(
+        `This purchase of "${itemName}" could not be matched to a line on a purchase order, so it cannot be removed here`,
+      )
+    const mappedLineId = mapped.rows[0].id
+    if (mappedLineId === p.po_line_id)
+      throw new Error(
+        `This is the first purchase of "${itemName}" and its line is the item itself on the purchase order, so it cannot be removed on its own. Remove the other purchases, or use Remove item to take the whole item out`,
+      )
+    // receipts, invoices, returns ... and each held order keeping at least one line (counting what stock already plans to take)
+    const why = await reopenedDropBlockReasonGW(
+      run,
+      requisitionId,
+      held,
+      [mappedLineId],
+      await pendingStockLeaversGW(run, requisitionId, held),
+    )
+    if (why) throw new Error(why)
+
+    // what it was, for the approver (the same table the removed items use; `part` says only this purchase went)
+    await client.query(
+      `INSERT INTO requisition_review_removed_lines
+         (requisition_id, company_id, line_number, description, product_id, qty_ordered, qty_from_stock, uom,
+          currency_code, unit_price, purchases, reason, removed_by)
+       VALUES ($1,$2,$3,$4,$5,$6,0,$7,$8,$9,$10::jsonb,$11,$12)`,
+      [
+        requisitionId,
+        auth.companyId,
+        p.line_number,
+        p.description ?? '',
+        p.product_id,
+        p.qty,
+        p.uom,
+        p.line_currency,
+        p.unit_price,
+        JSON.stringify([p.snapshot]),
+        reason,
+        auth.userId,
+      ],
+    )
+    // the purchase first: po_line_purchases.receipt_attachment_id references document_attachments (playbook #21)
+    await client.query(`DELETE FROM po_line_purchases WHERE id=$1`, [purchaseId])
+    await client.query(
+      `DELETE FROM document_attachments WHERE entity_type='po_line_purchase' AND entity_id=$1`,
+      [purchaseId],
+    )
+    await dropDirectDeliveryCost(client, [mappedLineId])
+    await detachDeadLineHistory(client, [mappedLineId])
+    await client.query(`DELETE FROM po_lines WHERE id=$1 AND requisition_id=$2`, [
+      mappedLineId,
+      requisitionId,
+    ])
+    await client.query(
+      `INSERT INTO requisition_approval_log (requisition_id, from_status, to_status, action, actor_id, notes)
+       VALUES ($1,'organizer_review','organizer_review','review_purchase_removed',$2,$3)`,
+      [requisitionId, auth.userId, `Removed one purchase of ${itemName}: ${reason}`],
+    )
+    await client.query(`UPDATE requisitions SET updated_at=NOW() WHERE id=$1`, [requisitionId])
+    await client.query('COMMIT')
+  } catch (e) {
+    await client.query('ROLLBACK')
+    throw e
+  } finally {
+    client.release()
+  }
+  void publishEntityChanged(auth.companyId, 'requisition', requisitionId, 'updated')
+  if (boughtBy && boughtBy !== auth.userId) {
+    try {
+      await notifyUserForRequisitionGW(boughtBy, requisitionId, {
+        type: 'REQ_REVIEW_LINE_REMOVED',
+        title: 'A purchase you recorded was removed in the review',
+        body: `${req.requisition_number}: one purchase of ${itemName} was removed. ${reason}`,
+      })
+    } catch (err) {
+      console.error('[review] could not tell the buyer a purchase was removed', requisitionId, err)
+    }
+  }
+  return getRequisitionForReturn(requisitionId)
+}
+
 // When a reopened review is approved (or confirmed), the organizer's changes are applied to the HELD purchase orders in place,
 // so each keeps its number (playbook #129): a changed purchase updates its own PO line (found through po_lines.purchase_id), an
 // item added in the review becomes a new line of the PO of its vendor, the totals are recalculated and the jobsite cost booked
@@ -14213,7 +14388,16 @@ export const resolvers = {
                      'review_receipt_changed_at', plp.review_receipt_changed_at, 'review_receipt_was', plp.review_receipt_was,
                      -- Finance flagged this purchase's line when it sent the purchase order back to the organizer (playbook #131)
                      'finance_flag_reason', ff.audit_note, 'finance_flagged_by', ff.audit_flagged_by_email,
-                     'finance_flagged_at', ff.audit_flagged_at
+                     'finance_flagged_at', ff.audit_flagged_at,
+                     -- playbook #172: this purchase can be removed on its own: several purchases on the item, this one is not the
+                     -- item's first (the item itself is its PO line), the item was not added in the review and no stock was used
+                     -- instead of purchases on it
+                     'review_can_remove', (
+                       pol.review_added_at IS NULL
+                       AND COALESCE(jsonb_array_length(pol.review_stock_undo), 0) = 0
+                       AND (SELECT COUNT(*) FROM po_line_purchases cnt WHERE cnt.po_line_id = plp.po_line_id) > 1
+                       AND EXISTS (SELECT 1 FROM po_lines mpl WHERE mpl.purchase_id = plp.id AND mpl.id <> plp.po_line_id)
+                     )
                    ) ORDER BY plp.bought_at), '[]')
                    FROM po_line_purchases plp
                    LEFT JOIN LATERAL (
@@ -41489,6 +41673,31 @@ const phase5MutationResolvers = {
       }
     }
     return getRequisitionForReturn(args.requisitionId)
+  },
+
+  // One purchase of an item that has several, taken out in a review reopened for a purchase order Finance sent back (playbook #172).
+  // The whole item has its own button (removeReviewLine); this keeps the item and its other purchases.
+  removeReviewPurchase: async (
+    _: unknown,
+    args: { requisitionId: string; purchaseId: string; reason?: string | null },
+    ctx: GQLContext,
+  ) => {
+    if (!ctx.auth) throw new Error('Unauthorized')
+    const auth = ctx.auth as GWAuth
+    const reason = reviewChangeReason(args.reason)
+    const req = await loadRequisitionInReviewGW(args.requisitionId, auth, 'organizer_review')
+    const isAdmin = await hasProcurementAuthorityGW(auth)
+    if (
+      !canActOnReview({
+        callerId: auth.userId,
+        callerIsAdmin: isAdmin,
+        organizerId: req.organizer_id,
+      })
+    )
+      throw new Error(
+        "Only the requisition's organizer, or an admin, can remove a purchase in the review",
+      )
+    return removeReviewPurchaseReopenedGW(auth, req, args.requisitionId, args.purchaseId, reason)
   },
 
   // Taking part of a line from stock (migration 332): the organizer lowered a purchase (or the line never had one for all of

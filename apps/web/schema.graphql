@@ -282,6 +282,10 @@
     # with the same arguments as attachReviewPurchaseReceipt. The old photo leaves this purchase only; the change needs a PO Admin's approval.
     replaceReviewPurchaseReceipt(purchaseId: ID!, fileId: ID, reuseAttachmentId: ID, reason: String): Requisition!
     removeReviewLine(requisitionId: ID!, lineId: ID!, reason: String!): Requisition!
+    # Removes ONE purchase of an item that has several, in a review reopened for a purchase order Finance sent back (playbook #172):
+    # the purchase, its receipt link and its line on the held purchase order go, the item and its other purchases stay. The organizer or
+    # an admin, in organizer_review only; a reason is required; a PO Admin approves it with the other changes.
+    removeReviewPurchase(requisitionId: ID!, purchaseId: ID!, reason: String): Requisition!
     # Migration 332: take the part of a line that was not bought from stock instead (it reserves the stock; the Store Out is
     # made when the purchase orders are), and put it back. A PO Admin approves it with the other changes.
     takeReviewLineFromStock(requisitionId: ID!, lineId: ID!, sourceLocationId: ID!, qty: Float!, reason: String): Requisition!
@@ -2788,6 +2792,10 @@
     finance_flag_reason: String
     finance_flagged_by: String
     finance_flagged_at: String
+    # Playbook #172: this purchase can be removed on its own in the reopened review: its item has more than one purchase, this one is
+    # not the item's first (the item itself on the order) and nothing was done with stock instead of purchases on the item. The
+    # server still checks the rest (receipts, invoices, the order keeping a line) when the button is pressed.
+    review_can_remove: Boolean
   }
 
   input RecordLinePurchaseInput {
@@ -3302,6 +3310,8 @@
     currency: String
     had_receipt: Boolean
     bought_by: String
+    # Playbook #172: only this purchase was removed, the item itself is still in the review.
+    part: Boolean
   }
 
   type RequisitionStockReview {

@@ -2772,6 +2772,7 @@ export type Mutation = {
   removeProjectTeamMember: Scalars['Boolean']['output'];
   removeResourceAssignment: Scalars['Boolean']['output'];
   removeReviewLine: Requisition;
+  removeReviewPurchase: Requisition;
   removeUserRole: Scalars['Boolean']['output'];
   removeVODrawing: Scalars['Boolean']['output'];
   reopenEngClientComment: EngClientComment;
@@ -4981,6 +4982,13 @@ export type MutationRemoveReviewLineArgs = {
 };
 
 
+export type MutationRemoveReviewPurchaseArgs = {
+  purchaseId: Scalars['ID']['input'];
+  reason?: InputMaybe<Scalars['String']['input']>;
+  requisitionId: Scalars['ID']['input'];
+};
+
+
 export type MutationRemoveUserRoleArgs = {
   roleId: Scalars['ID']['input'];
 };
@@ -6682,6 +6690,7 @@ export type PoLinePurchase = {
   receipt_attachment_id?: Maybe<Scalars['ID']['output']>;
   receipt_file_id?: Maybe<Scalars['ID']['output']>;
   receipt_filename?: Maybe<Scalars['String']['output']>;
+  review_can_remove?: Maybe<Scalars['Boolean']['output']>;
   review_original_currency?: Maybe<Scalars['String']['output']>;
   review_original_price?: Maybe<Scalars['String']['output']>;
   review_original_qty?: Maybe<Scalars['String']['output']>;
@@ -9873,6 +9882,7 @@ export type RequisitionReviewRemovedPurchase = {
   bought_by?: Maybe<Scalars['String']['output']>;
   currency?: Maybe<Scalars['String']['output']>;
   had_receipt?: Maybe<Scalars['Boolean']['output']>;
+  part?: Maybe<Scalars['Boolean']['output']>;
   price?: Maybe<Scalars['String']['output']>;
   qty?: Maybe<Scalars['String']['output']>;
   vendor?: Maybe<Scalars['String']['output']>;
