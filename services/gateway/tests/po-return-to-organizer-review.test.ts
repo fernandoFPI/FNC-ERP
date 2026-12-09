@@ -11,7 +11,9 @@ import { typeDefs } from '../src/graphql/schema.js'
 import { resolvers } from '../src/graphql/resolvers.js'
 import {
   lineNeedsNewReceipt,
+  lineStillNeedsReceipt,
   purchaseChangesLine,
+  receiptReversalAllowedForPo,
   reopenedNotAvailable,
   returnTargetStatus,
 } from '../src/lib/poReturnReview.js'
@@ -76,6 +78,7 @@ async function cleanup(): Promise<void> {
   await pool.query(`DELETE FROM requisition_approved_totals WHERE requisition_id IN (${reqs})`, params)
   await pool.query(`DELETE FROM requisition_approval_log WHERE requisition_id IN (${reqs})`, params)
   await pool.query(`DELETE FROM po_approval_log WHERE po_id IN (SELECT id FROM purchase_orders WHERE requisition_id IN (${reqs}))`, params)
+  await pool.query(`DELETE FROM po_receipts WHERE po_id IN (SELECT id FROM purchase_orders WHERE requisition_id IN (${reqs}))`, params)
   await pool.query(`DELETE FROM po_lines WHERE po_id IN (SELECT id FROM purchase_orders WHERE requisition_id IN (${reqs}))`, params)
   await pool.query(`DELETE FROM purchase_orders WHERE requisition_id IN (${reqs})`, params)
   await pool.query(`DELETE FROM po_lines WHERE requisition_id IN (${reqs})`, params)
@@ -272,6 +275,26 @@ describe('the rules in lib/poReturnReview.ts', () => {
     expect(lineNeedsNewReceipt({ oldQty: 5, newQty: 4, received: 3, added: false })).toBe(false)
     // raised, but everything up to the new quantity was already received (an over-delivery recorded earlier)
     expect(lineNeedsNewReceipt({ oldQty: 5, newQty: 6, received: 6, added: false })).toBe(false)
+  })
+
+  it('a receipt may be reversed while held, plus the statuses the admin correction already allows, and nothing else', () => {
+    const correction = ['approved', 'goods_received']
+    expect(receiptReversalAllowedForPo('returned_to_organizer', correction)).toBe(true)
+    expect(receiptReversalAllowedForPo('goods_received', correction)).toBe(true)
+    expect(receiptReversalAllowedForPo('finance_review', correction)).toBe(false)
+    expect(receiptReversalAllowedForPo('payment_pending', correction)).toBe(false)
+    expect(receiptReversalAllowedForPo('closed', correction)).toBe(false)
+  })
+
+  it('a line whose receipt was reversed and is still short needs a receipt; one that was always short does not', () => {
+    const base = { ordered: 10, received: 0, fromStock: 0, hadReversedReceipt: true }
+    expect(lineStillNeedsReceipt(base)).toBe(true)
+    expect(lineStillNeedsReceipt({ ...base, hadReversedReceipt: false })).toBe(false)
+    // the quantity was lowered to what is already received again
+    expect(lineStillNeedsReceipt({ ...base, ordered: 4, received: 4 })).toBe(false)
+    // stock covers the rest
+    expect(lineStillNeedsReceipt({ ...base, ordered: 10, received: 6, fromStock: 4 })).toBe(false)
+    expect(lineStillNeedsReceipt({ ...base, ordered: 10, received: 6, fromStock: 3 })).toBe(true)
   })
 
   it('goes back to Goods received only when a receipt is needed, otherwise to Finance review', () => {
@@ -579,6 +602,69 @@ describe('approving the reopened review applies the changes to the same purchase
     const log = await pool.query(`SELECT action, notes FROM po_approval_log WHERE po_id=$1 ORDER BY created_at DESC LIMIT 1`, [f.poA])
     expect(log.rows[0]!.action).toBe('reopen_receiving')
     expect(String(log.rows[0]!.notes)).toMatch(/record a receipt for the extra/)
+  })
+
+  // The user's case (NF-PO-2026-0226): the quantity is wrong, the receipt has to be reversed, and the review lowers the quantity.
+  // The fixture shortcut: a receipt row that is already reversed and the line's received quantity at 0 (reverseReceipt itself is
+  // covered against real stock in reverse-receipt.test.ts).
+  async function reverseReceiptOf(poId: string, lineId: string, qty: number, status = 'reversed'): Promise<void> {
+    const r = await pool.query<{ id: string }>(
+      `INSERT INTO po_receipts (po_id, receipt_number, received_date, received_by, status)
+       VALUES ($1,$2,CURRENT_DATE,$3,$4) RETURNING id`,
+      [poId, `PORETTEST-RCPT-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, userIds.admin, status],
+    )
+    await pool.query(`INSERT INTO po_receipt_lines (receipt_id, po_line_id, qty_received) VALUES ($1,$2,$3)`, [r.rows[0]!.id, lineId, qty])
+    await pool.query(`UPDATE po_lines SET qty_received=$2 WHERE id=$1`, [lineId, status === 'reversed' ? 0 : qty])
+  }
+
+  it('a receipt reversed during the review sends the PO back to Goods received, even when the quantity was only lowered', async () => {
+    const f = await reachFinanceReview()
+    const line = (await poLines(f.poA)).find((l) => l.purchase_id === f.purchases[0])!
+    await reverseReceiptOf(f.poA, line.id, 5)
+    await send(f.poA)
+    await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: f.purchases[0], qty: 3 }, ctxFor('organizer'))
+    await passReview(f.reqId, ctxFor('organizer'))
+    const po = await poRow(f.poA)
+    expect(po.status).toBe('goods_received')
+    expect(po.po_number).toBe(f.numberA)
+    const after = (await poLines(f.poA)).find((l) => l.purchase_id === f.purchases[0])!
+    expect(Number(after.qty_ordered)).toBe(3)
+    expect(Number(after.qty_received)).toBe(0)
+    const log = await pool.query(`SELECT action, notes FROM po_approval_log WHERE po_id=$1 ORDER BY created_at DESC LIMIT 1`, [f.poA])
+    expect(log.rows[0]!.action).toBe('reopen_receiving')
+    expect(String(log.rows[0]!.notes)).toMatch(/A receipt was reversed: record a new receipt/)
+  })
+
+  it('an untouched line whose receipt was reversed also needs the receipt again, and the order goes to Goods received', async () => {
+    const f = await reachFinanceReview()
+    const flagged = (await poLines(f.poA)).find((l) => l.purchase_id === f.purchases[0])!
+    const other = (await poLines(f.poA)).find((l) => l.purchase_id === f.purchases[1])!
+    await reverseReceiptOf(f.poA, other.id, 5)
+    await send(f.poA, 'Prices differ', [{ lineId: flagged.id, reason: 'Invoice price is different' }])
+    await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: f.purchases[0], actualUnitPrice: 45 }, ctxFor('organizer'))
+    await passReview(f.reqId, ctxFor('organizer'))
+    expect((await poRow(f.poA)).status).toBe('goods_received')
+  })
+
+  it('a line short for any other reason (a confirmed receipt, none reversed) still returns to Finance review', async () => {
+    const f = await reachFinanceReview()
+    const line = (await poLines(f.poA)).find((l) => l.purchase_id === f.purchases[0])!
+    await reverseReceiptOf(f.poA, line.id, 3, 'confirmed') // 3 of 5 received on a confirmed receipt: an accepted shortfall
+    await send(f.poA)
+    await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: f.purchases[1], actualUnitPrice: 45 }, ctxFor('organizer'))
+    await passReview(f.reqId, ctxFor('organizer'))
+    expect((await poRow(f.poA)).status).toBe('finance_review')
+  })
+
+  it('a reversed receipt that was recorded again in full returns to Finance review', async () => {
+    const f = await reachFinanceReview()
+    const line = (await poLines(f.poA)).find((l) => l.purchase_id === f.purchases[0])!
+    await reverseReceiptOf(f.poA, line.id, 5)
+    await pool.query(`UPDATE po_lines SET qty_received=5 WHERE id=$1`, [line.id]) // the new receipt covers it again
+    await send(f.poA)
+    await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: f.purchases[0], actualUnitPrice: 45 }, ctxFor('organizer'))
+    await passReview(f.reqId, ctxFor('organizer'))
+    expect((await poRow(f.poA)).status).toBe('finance_review')
   })
 
   it('a lowered quantity that is still at least what was received returns to Finance review', async () => {

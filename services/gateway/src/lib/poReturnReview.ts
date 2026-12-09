@@ -29,6 +29,33 @@ export function lineNeedsNewReceipt(input: {
 }
 
 /**
+ * A receipt may be reversed while the PO is held for a Finance return, as well as in the statuses an admin correction allows
+ * (`approved`, `ready_to_issue`, `items_bought`, `goods_received`, `finance_audit`). Without this the review tells the organizer
+ * to "reverse the receipt first" and the Store In page refuses (playbook #170). Kept apart from the admin correction's own list on
+ * purpose: opening that one would also open the admin correction on a locked order.
+ */
+export function receiptReversalAllowedForPo(
+  poStatus: string,
+  correctionStatuses: readonly string[],
+): boolean {
+  return poStatus === RETURNED_TO_ORGANIZER || correctionStatuses.includes(poStatus)
+}
+
+/**
+ * Is a PO line still short of goods the review cannot send back to Finance as it is? Yes when its receipt was REVERSED (so
+ * what was received no longer covers the quantity, stock covering part of it counts) even though the review did not raise the
+ * quantity. A line that was always short and never had a receipt reversed is an accepted shortfall and does not count.
+ */
+export function lineStillNeedsReceipt(input: {
+  ordered: number
+  received: number
+  fromStock: number
+  hadReversedReceipt: boolean
+}): boolean {
+  return input.hadReversedReceipt && input.ordered - input.fromStock - input.received > EPS
+}
+
+/**
  * Where the PO goes when the reopened review ends. A raised or added quantity needs a new receipt, so the PO goes back to
  * Goods received (where Record Receipt is available) and reaches Finance review again through Send to Finance Audit; anything
  * else returns straight to Finance review.
