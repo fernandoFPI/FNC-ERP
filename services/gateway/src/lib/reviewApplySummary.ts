@@ -100,6 +100,8 @@ export interface RemovedPurchase {
   qty?: number | string | null
   price?: number | string | null
   currency?: string | null
+  /** Only this purchase was removed; the item itself is still on the order (playbook #172). */
+  part?: boolean | null
 }
 
 export function describeRemovedLine(args: {
@@ -110,6 +112,18 @@ export function describeRemovedLine(args: {
   reason: string | null
 }): string {
   const unit = args.unit && args.unit.trim() ? ` ${args.unit.trim()}` : ''
+  // one purchase of an item that stays (playbook #172): say so, the item itself is still on the order
+  if (args.purchases.length === 1 && args.purchases[0]?.part === true) {
+    const p = args.purchases[0]
+    const bits = [
+      p.qty !== null && p.qty !== undefined ? `${fmtNum(p.qty)}${unit}` : null,
+      p.price !== null && p.price !== undefined
+        ? `at ${fmtNum(p.price)}${p.currency ? ` ${p.currency}` : ''}`
+        : null,
+      p.vendor ? `from ${p.vendor}` : null,
+    ].filter((x): x is string => x !== null)
+    return `• Removed one purchase of ${label(args.name)}: ${bits.join(' ')}. The item stays.${withReasons(args.reason ? [args.reason] : [])}`
+  }
   const bought = args.purchases
     .map((p) => {
       const bits = [
