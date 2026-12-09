@@ -39,6 +39,7 @@ import {
   APPROVE_REVIEW_STOCK,
   REJECT_REVIEW_STOCK,
   REMOVE_REVIEW_LINE,
+  REMOVE_REVIEW_PURCHASE,
   SEND_BACK_TO_BUYING,
   SUBMIT_REVIEW_FOR_APPROVAL,
 } from '../../graphql/requisitions'
@@ -85,6 +86,11 @@ export interface ReviewPurchaseRow {
   finance_flagged_at?: string | null
   /** The vendor, which decides (with the purchase orders Finance sent back) whether the purchase can be changed in a reopened review. */
   vendor_id?: string | null
+  /**
+   * This purchase can be removed on its own in a reopened review (playbook #172): its item has several purchases and this is not the
+   * item's first. Decided on the server; the server still checks receipts, invoices and the order keeping a line when it is pressed.
+   */
+  review_can_remove?: boolean | null
 }
 
 export interface ReviewLineRow {
@@ -129,6 +135,8 @@ export interface ReviewRemovedPurchase {
   price?: string | null
   currency?: string | null
   had_receipt?: boolean | null
+  /** Only this purchase was removed; the item itself is still in the review (playbook #172). */
+  part?: boolean | null
 }
 
 export interface ReviewRemovedLine {
@@ -400,6 +408,18 @@ export function useOrganizerReview(
     mode: 'take' | 'replace'
   } | null>(null)
   const [removeLineReason, setRemoveLineReason] = useState('')
+  // The purchase that is being removed on its own (playbook #172), with the words that name it in the dialog.
+  const [removePurchaseFor, setRemovePurchaseTarget] = useState<{
+    id: string
+    item: string
+    label: string
+  } | null>(null)
+  const [removePurchaseReason, setRemovePurchaseReason] = useState('')
+  // opening or closing the dialog always starts the next one with an empty reason
+  const setRemovePurchaseFor = (target: { id: string; item: string; label: string } | null) => {
+    setRemovePurchaseReason('')
+    setRemovePurchaseTarget(target)
+  }
   // The simplified review (playbook #121): a line shows one status and its details only when opened; what was removed is a chip.
   const [expanded, setExpanded] = useState<string[]>([])
   const toggleExpanded = (lineId: string) => {
@@ -473,6 +493,13 @@ export function useOrganizerReview(
     },
     onError: failed,
   })
+  const [removePurchase, { loading: removingPurchase }] = useMutation(REMOVE_REVIEW_PURCHASE, {
+    onCompleted: () => {
+      setRemovePurchaseFor(null)
+      done(t('req.review.toastPurchaseRemoved'))()
+    },
+    onError: failed,
+  })
   const [putBackStock, { loading: puttingBack }] = useMutation(PUT_BACK_REVIEW_STOCK, {
     onCompleted: done(t('req.review.toastStockPutBack')),
     onError: failed,
@@ -502,6 +529,12 @@ export function useOrganizerReview(
     canChangePurchase(p) && !!p.receipt_file_id
   const canAttachReceipt = (p: { vendor_id?: string | null; receipt_file_id?: string | null }) =>
     canChangePurchase(p) && !p.receipt_file_id
+  // One purchase of an item that has several can be taken out in a reopened review (playbook #172). The server decides whether this
+  // purchase qualifies (`review_can_remove`); the screen adds who may edit and that the purchase's order was sent back.
+  const canRemovePurchase = (p: {
+    vendor_id?: string | null
+    review_can_remove?: boolean | null
+  }) => reopened && canChangePurchase(p) && p.review_can_remove === true
   const lines = [...(requisition?.lines ?? [])]
     // the lines the fork made from the purchases are shown through their original line
     .filter((l) => !(reopened && l.origin_line_id))
@@ -641,6 +674,13 @@ export function useOrganizerReview(
     canChangePurchase,
     canAttachReceipt,
     canChangeReceipt,
+    canRemovePurchase,
+    removePurchaseFor,
+    setRemovePurchaseFor,
+    removePurchaseReason,
+    setRemovePurchaseReason,
+    removePurchase,
+    removingPurchase,
     attachFor,
     setAttachFor,
     showActions,
@@ -980,6 +1020,23 @@ export function ReviewPurchasesCell({
                       </ActionButton>
                     </div>
                   )}
+                  {ctl.canRemovePurchase(p) && (
+                    <div style={{ gridColumn: '1 / -1' }}>
+                      <ActionButton
+                        fullWidth
+                        variant="outline"
+                        onClick={() => {
+                          ctl.setRemovePurchaseFor({
+                            id: p.id,
+                            item: f.lineName,
+                            label: `${fmt(p.qty)} @ ${fmt(purchaseUnitPrice(p))} ${p.currency_code}`,
+                          })
+                        }}
+                      >
+                        {t('req.review.removePurchase')}
+                      </ActionButton>
+                    </div>
+                  )}
                 </div>
               </div>
             ) : (
@@ -1022,6 +1079,23 @@ export function ReviewPurchasesCell({
                         }}
                       >
                         {t('req.review.changeReceipt')}
+                      </ActionButton>
+                    </div>
+                  )}
+                  {ctl.canRemovePurchase(p) && (
+                    <div>
+                      <ActionButton
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          ctl.setRemovePurchaseFor({
+                            id: p.id,
+                            item: f.lineName,
+                            label: `${fmt(p.qty)} @ ${fmt(purchaseUnitPrice(p))} ${p.currency_code}`,
+                          })
+                        }}
+                      >
+                        {t('req.review.removePurchase')}
                       </ActionButton>
                     </div>
                   )}
@@ -1925,11 +1999,16 @@ export function ReviewRemovedLines({ ctl }: { ctl: ReviewController }) {
       {removed.map((r) => (
         <div key={r.id} style={{ fontSize: '13px', color: theme.textPrimary }}>
           <div style={{ fontWeight: 600 }}>
-            {t('req.review.removedLine', {
-              name: orDash(r.description),
-              qty: fmt(r.qty_ordered),
-              unit: r.uom ?? '',
-            })}
+            {t(
+              r.purchases.length === 1 && r.purchases[0]?.part === true
+                ? 'req.review.removedPurchaseLine'
+                : 'req.review.removedLine',
+              {
+                name: orDash(r.description),
+                qty: fmt(r.qty_ordered),
+                unit: r.uom ?? '',
+              },
+            )}
           </div>
           {r.purchases.map((pp, i) => (
             <div key={i} style={{ color: theme.textSecondary }}>
@@ -2373,6 +2452,64 @@ export function OrganizerReviewPanel({ ctl, barSlot }: OrganizerReviewPanelProps
             autoFocus
             onChange={(e) => {
               ctl.setRemoveLineReason(e.target.value)
+            }}
+          />
+        </div>
+      </Modal>
+
+      <Modal
+        open={ctl.removePurchaseFor !== null}
+        onClose={() => {
+          ctl.setRemovePurchaseFor(null)
+        }}
+        title={t('req.review.removePurchaseTitle', { item: ctl.removePurchaseFor?.item ?? '' })}
+        size="md"
+        footer={
+          <>
+            <ActionButton
+              variant="outline"
+              onClick={() => {
+                ctl.setRemovePurchaseFor(null)
+              }}
+            >
+              {t('req.review.cancel')}
+            </ActionButton>
+            <ActionButton
+              variant="danger"
+              loading={ctl.removingPurchase}
+              disabled={ctl.removePurchaseReason.trim().length === 0}
+              onClick={() => {
+                if (!ctl.removePurchaseFor) return
+                void ctl.removePurchase({
+                  variables: {
+                    requisitionId: requisition.id,
+                    purchaseId: ctl.removePurchaseFor.id,
+                    reason: ctl.removePurchaseReason.trim(),
+                  },
+                })
+              }}
+            >
+              {t('req.review.removePurchaseConfirm')}
+            </ActionButton>
+          </>
+        }
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div style={{ fontSize: '13px', color: theme.textSecondary }}>
+            {t('req.review.removePurchaseIntro', { purchase: ctl.removePurchaseFor?.label ?? '' })}
+          </div>
+          <div style={{ fontSize: '13px', color: theme.textPrimary }}>
+            {t('req.review.removePurchaseWarn')}
+          </div>
+          <Textarea
+            field
+            label={t('req.review.removeItemReasonLabel')}
+            placeholder={t('req.review.removeItemReasonPlaceholder')}
+            value={ctl.removePurchaseReason}
+            rows={3}
+            autoFocus
+            onChange={(e) => {
+              ctl.setRemovePurchaseReason(e.target.value)
             }}
           />
         </div>

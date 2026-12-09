@@ -235,6 +235,8 @@ export const REQUISITION_QUERY = gql`
           finance_flag_reason
           finance_flagged_by
           finance_flagged_at
+          # this purchase can be removed on its own in a reopened review (playbook #172)
+          review_can_remove
         }
       }
       # The organizer review (migration 329): filled only while the requisition is in organizer_review or review_approval.
@@ -275,6 +277,7 @@ export const REQUISITION_QUERY = gql`
             currency
             had_receipt
             bought_by
+            part
           }
         }
         caller_can_edit
@@ -831,6 +834,16 @@ export const REPLACE_REVIEW_PURCHASE_RECEIPT = gql`
 export const REMOVE_REVIEW_LINE = gql`
   mutation RemoveReviewLine($requisitionId: ID!, $lineId: ID!, $reason: String!) {
     removeReviewLine(requisitionId: $requisitionId, lineId: $lineId, reason: $reason) {
+      id
+      status
+    }
+  }
+`
+
+// Playbook #172: one purchase of an item that has several, in a review reopened for a purchase order Finance sent back.
+export const REMOVE_REVIEW_PURCHASE = gql`
+  mutation RemoveReviewPurchase($requisitionId: ID!, $purchaseId: ID!, $reason: String!) {
+    removeReviewPurchase(requisitionId: $requisitionId, purchaseId: $purchaseId, reason: $reason) {
       id
       status
     }
