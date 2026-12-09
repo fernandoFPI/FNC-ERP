@@ -273,6 +273,77 @@ describe('reverseReceipt — happy path', () => {
   })
 })
 
+describe('reverseReceipt — a purchase order held for a Finance return (playbook #170)', () => {
+  it('reverses a Store In receipt while the PO is returned to the organizer, leaving the PO status alone', async () => {
+    const productId = await makeProduct('heldpo')
+    const poId = await makePO('approved')
+    const lineId = await makePOLine(poId, productId, 10, 20)
+    const receiptId = await receiveAndConfirm(poId, lineId, 10, 20)
+    await pool.query(`UPDATE purchase_orders SET status='returned_to_organizer' WHERE id=$1`, [poId])
+
+    const result = await resolvers.Mutation.reverseReceipt(
+      null,
+      { id: receiptId, reason: 'wrong quantity' },
+      ctx as never,
+    )
+    expect((result as { status: string }).status).toBe('reversed')
+    // the stock and the received quantity went back, so the review can lower the quantity
+    expect(await getBalance(productId, warehouseId)).toBe(0)
+    const line = await pool.query<{ qty_received: string }>(`SELECT qty_received FROM po_lines WHERE id=$1`, [lineId])
+    expect(parseFloat(line.rows[0]!.qty_received)).toBe(0)
+    // the order stays locked under the review
+    const po = await pool.query<{ status: string }>(`SELECT status FROM purchase_orders WHERE id=$1`, [poId])
+    expect(po.rows[0]!.status).toBe('returned_to_organizer')
+  })
+
+  it.each(['finance_review', 'payment_pending', 'closed', 'cancelled'])(
+    'still refuses a PO at %s',
+    async (status) => {
+      const productId = await makeProduct(`still-${status}`)
+      const poId = await makePO('approved')
+      const lineId = await makePOLine(poId, productId, 5, 10)
+      const receiptId = await receiveAndConfirm(poId, lineId, 5, 10)
+      await pool.query(`UPDATE purchase_orders SET status=$2 WHERE id=$1`, [poId, status])
+      await expect(
+        resolvers.Mutation.reverseReceipt(null, { id: receiptId, reason: 'test' }, ctx as never),
+      ).rejects.toThrow(/cannot reverse a receipt on a po with status/i)
+      expect(await getBalance(productId, warehouseId)).toBe(5)
+    },
+  )
+
+  it('keeps the other guards while held: stock that already moved on still refuses the reversal', async () => {
+    const productId = await makeProduct('heldmoved')
+    const poId = await makePO('approved')
+    const lineId = await makePOLine(poId, productId, 10, 10)
+    const receiptId = await receiveAndConfirm(poId, lineId, 10, 10)
+    await pool.query(`UPDATE purchase_orders SET status='returned_to_organizer' WHERE id=$1`, [poId])
+    await pool.query(
+      `UPDATE stock_balances SET qty_on_hand = 3 WHERE product_id=$1 AND location_id=$2 AND lot_id IS NULL`,
+      [productId, warehouseId],
+    )
+    await expect(
+      resolvers.Mutation.reverseReceipt(null, { id: receiptId, reason: 'test' }, ctx as never),
+    ).rejects.toThrow(/already moved on/i)
+    const receiptRow = await pool.query<{ status: string }>(`SELECT status FROM po_receipts WHERE id=$1`, [receiptId])
+    expect(receiptRow.rows[0]!.status).toBe('confirmed')
+  })
+
+  it('still needs a reason, and the permission, while held', async () => {
+    const productId = await makeProduct('heldperm')
+    const poId = await makePO('approved')
+    const lineId = await makePOLine(poId, productId, 5, 10)
+    const receiptId = await receiveAndConfirm(poId, lineId, 5, 10)
+    await pool.query(`UPDATE purchase_orders SET status='returned_to_organizer' WHERE id=$1`, [poId])
+    await expect(
+      resolvers.Mutation.reverseReceipt(null, { id: receiptId, reason: ' ' }, ctx as never),
+    ).rejects.toThrow(/reason is required/i)
+    const plain = { auth: { ...ctx.auth, role: 'user' } }
+    await expect(
+      resolvers.Mutation.reverseReceipt(null, { id: receiptId, reason: 'test' }, plain as never),
+    ).rejects.toThrow(/reverse_receipt/)
+  })
+})
+
 describe('reverseReceipt — guards', () => {
   it('refuses once the PO is invoiced, pointing at PO Returns instead', async () => {
     const productId = await makeProduct('invoiced')

@@ -177,7 +177,9 @@ import {
 import {
   RETURNED_TO_ORGANIZER,
   lineNeedsNewReceipt,
+  lineStillNeedsReceipt,
   purchaseChangesLine,
+  receiptReversalAllowedForPo,
   reopenedNotAvailable,
   returnTargetStatus,
 } from '../lib/poReturnReview.js'
@@ -3824,6 +3826,31 @@ async function reapplyHeldPurchaseOrdersGW(
     }
     await repriceDirectDeliveryCost(client, repriceIds)
     await recalcPOTotalsGW(client, po.id)
+    // A receipt reversed while the review was open (playbook #170) leaves lines short of what they now order, even when the
+    // review did not raise a quantity: the goods have to be received again before Finance can audit the order.
+    let receiptWasReversed = false
+    if (!needsReceipt) {
+      const afterReview = await client.query<{
+        qty_ordered: string
+        qty_received: string | null
+        qty_from_stock: string | null
+      }>(
+        `SELECT pl.qty_ordered, pl.qty_received, pl.qty_from_stock FROM po_lines pl
+          WHERE pl.po_id=$1
+            AND EXISTS (SELECT 1 FROM po_receipt_lines prl JOIN po_receipts r ON r.id = prl.receipt_id
+                         WHERE prl.po_line_id = pl.id AND r.status = 'reversed')`,
+        [po.id],
+      )
+      receiptWasReversed = afterReview.rows.some((l) =>
+        lineStillNeedsReceipt({
+          ordered: parseFloat(l.qty_ordered),
+          received: parseFloat(l.qty_received ?? '0'),
+          fromStock: parseFloat(l.qty_from_stock ?? '0'),
+          hadReversedReceipt: true,
+        }),
+      )
+      if (receiptWasReversed) needsReceipt = true
+    }
     // Finance audits the PO again from scratch
     await client.query(
       `UPDATE po_lines SET audit_status='pending', audit_note=NULL WHERE po_id=$1`,
@@ -3841,7 +3868,9 @@ async function reapplyHeldPurchaseOrdersGW(
         `Review ${action === 'approve_review' ? 'approved again' : 'confirmed'}: ${changed} line(s) changed, ${added} added` +
           (droppedByPo.get(po.id) ? `, ${droppedByPo.get(po.id)} line(s) moved to stock` : '') +
           (target === 'goods_received'
-            ? '. A quantity was raised or an item added: record a receipt for the extra, then send it to Finance review again'
+            ? receiptWasReversed
+              ? '. A receipt was reversed: record a new receipt for what arrived, then send it to Finance review again'
+              : '. A quantity was raised or an item added: record a receipt for the extra, then send it to Finance review again'
             : ''),
         detailsByPo.get(po.id) ?? [],
       ),
@@ -17742,7 +17771,7 @@ export const resolvers = {
               `Only a confirmed receipt can be reversed (this one is '${receipt.status as string}')`,
             )
           const poStatus = receipt.po_status as string
-          if (!ADMIN_CORRECTION_PO_STATUSES.includes(poStatus)) {
+          if (!receiptReversalAllowedForPo(poStatus, ADMIN_CORRECTION_PO_STATUSES)) {
             if (poStatus === 'invoiced' || poStatus === 'completed') {
               throw new Error(
                 `This PO is already '${poStatus}' — once invoiced, a receipt can no longer be reversed this way. Use PO Returns to send goods back to the vendor instead.`,
