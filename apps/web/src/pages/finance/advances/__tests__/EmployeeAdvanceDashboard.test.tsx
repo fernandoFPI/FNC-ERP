@@ -26,7 +26,9 @@ const totalsA = [
     currency_code: 'IQD',
     advance_count: 3,
     open_count: 1,
+    waiting_count: 3,
     employee_count: 1,
+    total_waiting: 4_017_776,
     total_issued: 1_700_000,
     total_settled: 1_100_000,
     total_returned: 0,
@@ -36,7 +38,9 @@ const totalsA = [
     currency_code: 'USD',
     advance_count: 1,
     open_count: 1,
+    waiting_count: 0,
     employee_count: 1,
+    total_waiting: 0,
     total_issued: 1_000,
     total_settled: 0,
     total_returned: 0,
@@ -80,6 +84,8 @@ const dashboardA = {
       currency_code: 'IQD',
       advance_count: 2,
       open_count: 1,
+      waiting_count: 2,
+      total_waiting: 17_776,
       total_issued: 1_500_000,
       total_settled: 900_000,
       total_returned: 0,
@@ -91,8 +97,23 @@ const dashboardA = {
       currency_code: 'IQD',
       advance_count: 1,
       open_count: 0,
+      waiting_count: 0,
+      total_waiting: 0,
       total_issued: 200_000,
       total_settled: 200_000,
+      total_returned: 0,
+      total_outstanding: 0,
+    },
+    {
+      employee_id: 'emp-eve',
+      employee_name: 'Eve Dash',
+      currency_code: 'IQD',
+      advance_count: 0,
+      open_count: 0,
+      waiting_count: 1,
+      total_waiting: 4_000_000,
+      total_issued: 0,
+      total_settled: 0,
       total_returned: 0,
       total_outstanding: 0,
     },
@@ -102,6 +123,8 @@ const dashboardA = {
       currency_code: 'USD',
       advance_count: 1,
       open_count: 1,
+      waiting_count: 0,
+      total_waiting: 0,
       total_issued: 1_000,
       total_settled: 0,
       total_returned: 0,
@@ -134,6 +157,8 @@ const dashboardB = {
       currency_code: 'IQD',
       advance_count: 1,
       open_count: 1,
+      waiting_count: 0,
+      total_waiting: 0,
       total_issued: 3_000_000,
       total_settled: 1_000_000,
       total_returned: 0,
@@ -145,7 +170,9 @@ const dashboardB = {
       currency_code: 'IQD',
       advance_count: 1,
       open_count: 1,
+      waiting_count: 0,
       employee_count: 1,
+      total_waiting: 0,
       total_issued: 3_000_000,
       total_settled: 1_000_000,
       total_returned: 0,
@@ -158,6 +185,21 @@ const companiesData = {
     { company_id: COMPANY_A, company_name: 'Company A', ...totalsA[0] },
     { company_id: COMPANY_A, company_name: 'Company A', ...totalsA[1] },
     { company_id: COMPANY_B, company_name: 'Company B', ...dashboardB.totals[0] },
+    // a currency in which the company only has a request waiting for approval
+    {
+      company_id: COMPANY_B,
+      company_name: 'Company B',
+      currency_code: 'EUR',
+      advance_count: 0,
+      open_count: 0,
+      waiting_count: 1,
+      employee_count: 0,
+      total_waiting: 40,
+      total_issued: 0,
+      total_settled: 0,
+      total_returned: 0,
+      total_outstanding: 0,
+    },
   ],
   accessibleCompanies: [
     { id: COMPANY_A, name: 'Company A' },
@@ -261,6 +303,36 @@ describe('what the employee table shows', () => {
     expect(annUsd.textContent).toContain('USD')
   })
 
+  it('shows an employee whose advances are all WAITING for the cash, with the amount and nothing issued', async () => {
+    await open()
+    const eve = screen.getByTestId('employee-row-emp-eve-IQD')
+    expect(within(eve).getByText('Eve Dash')).toBeInTheDocument()
+    const cells = within(eve).getAllByRole('cell')
+    // Employee, Advances, Not paid out yet, Issued, Settled, Returned, Outstanding
+    expect(cells[1].textContent).toBe('0· 0 open')
+    expect(cells[2].textContent).toContain('4,000,000')
+    expect(cells[2].textContent).toContain('1 waiting')
+    for (const i of [3, 4, 5, 6]) expect(cells[i].textContent).toContain('0 IQD')
+  })
+
+  it('shows a dash in the not-paid-out column for an employee with nothing waiting', async () => {
+    await open()
+    const bob = within(screen.getByTestId('employee-row-emp-bob-IQD')).getAllByRole('cell')
+    expect(bob[2].textContent).toBe('—')
+    const ann = within(screen.getByTestId('employee-row-emp-ann-IQD')).getAllByRole('cell')
+    expect(ann[2].textContent).toContain('17,776')
+    expect(ann[2].textContent).toContain('2 waiting')
+  })
+
+  it('explains the column: not part of Issued, Settled or Outstanding', async () => {
+    await open()
+    const heads = screen.getAllByText('Not Paid Out Yet', { selector: 'th' })
+    // the Companies table and the employee table
+    expect(heads).toHaveLength(2)
+    for (const h of heads)
+      expect(h.getAttribute('title')).toMatch(/not part of Issued, Settled or Outstanding/)
+  })
+
   it('keeps an employee whose advances are all settled, with 0 open', async () => {
     await open()
     const bob = screen.getByTestId('employee-row-emp-bob-IQD')
@@ -294,7 +366,7 @@ describe('what the employee table shows', () => {
         : ok(companiesData),
     )
     await open()
-    expect(screen.getByText('No issued advances.')).toBeInTheDocument()
+    expect(screen.getByText('No advances.')).toBeInTheDocument()
     expect(screen.getByText('No open advances.')).toBeInTheDocument()
   })
 })
@@ -316,6 +388,16 @@ describe('the cards', () => {
     expect(issued).toContain('USD')
     const settled = card('Total Settled').textContent
     expect(settled).toContain('1,100,000')
+  })
+
+  it('has a Not Paid Out Yet card with one line per currency that has something waiting', async () => {
+    await open()
+    const label = screen.getByText('Not Paid Out Yet', { selector: 'p' })
+    const card = label.closest('div')
+    if (!card) throw new Error('no card')
+    expect(card.textContent).toContain('4,017,776')
+    // USD has nothing waiting, so it is not listed
+    expect(card.textContent).not.toContain('USD')
   })
 
   it('count the open advances and the distinct employees holding one', async () => {
@@ -365,6 +447,21 @@ describe('the Companies table (system administrators)', () => {
     // the other company, in each of its currencies
     expect(screen.getByTestId('company-row-co-a-IQD')).toBeInTheDocument()
     expect(screen.getByTestId('company-row-co-a-USD')).toBeInTheDocument()
+  })
+
+  it('shows what is waiting for the cash per company, even in a currency with nothing issued', async () => {
+    await open()
+    const a = within(screen.getByTestId('company-row-co-a-IQD')).getAllByRole('cell')
+    expect(a[2].textContent).toContain('4,017,776')
+    expect(a[2].textContent).toContain('3 waiting')
+    const eur = within(screen.getByTestId('company-row-co-b-EUR')).getAllByRole('cell')
+    expect(eur[1].textContent).toBe('0· 0 open')
+    expect(eur[2].textContent).toContain('40')
+    expect(eur[2].textContent).toContain('1 waiting')
+    // a company with nothing waiting gets a dash
+    expect(
+      within(screen.getByTestId('company-row-co-b-IQD')).getAllByRole('cell')[2].textContent,
+    ).toBe('—')
   })
 
   it('marks the company being shown, starting with the session company', async () => {
@@ -504,6 +601,8 @@ describe('Arabic', () => {
     await open()
     expect(screen.getByText('الشركات')).toBeInTheDocument()
     expect(screen.getByText('إجمالي المصروف')).toBeInTheDocument()
+    expect(screen.getAllByText('لم تُصرف بعد').length).toBeGreaterThan(0)
+    expect(screen.getByTestId('employee-row-emp-eve-IQD').textContent).toContain('1 بانتظار الصرف')
     expect(document.body.textContent).not.toMatch(/fin\.advDash\./)
     expect(screen.getByTestId('employee-row-emp-bob-IQD').textContent).toContain('0 مفتوحة')
   })
