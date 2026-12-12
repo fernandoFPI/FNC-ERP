@@ -1414,52 +1414,182 @@ employeeAdvancesRouter.put(
 
 // ─── Company-wide outstanding dashboard ─────────────────────────────────────
 
+// "Issued" = the cash was paid out to the employee: still open for settlement, or fully settled. (Rejected, pending,
+// awaiting-issue and cancelled advances never reached the employee, so they count nowhere here.) The employee table counts
+// every issued advance, so an employee whose advances are all settled still shows what they were given and settled.
+const ISSUED_ADVANCE_STATUSES_SQL = `('approved','partially_settled','settled')`
+const OPEN_ADVANCE_STATUSES_SQL = `('approved','partially_settled')`
+
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+// Which company the dashboard reads. Always the session's company, except that a system administrator may name another
+// company they hold the system_admin role in (read only, so they need not switch company to look). Every other caller, and
+// a company the caller has no system_admin role in, gets nothing: a foreign id is refused, never silently replaced by the
+// session's own company.
+async function resolveDashboardCompany(
+  auth: { userId: string; companyId: string; role: string },
+  requested: unknown,
+): Promise<{ ok: true; companyId: string } | { ok: false; status: 403 | 404; message: string }> {
+  if (typeof requested !== 'string' || requested === '' || requested === auth.companyId) {
+    return { ok: true, companyId: auth.companyId }
+  }
+  if (auth.role !== 'system_admin') {
+    return {
+      ok: false,
+      status: 403,
+      message: 'Only a system administrator can see another company',
+    }
+  }
+  if (!UUID_SHAPE.test(requested))
+    return { ok: false, status: 404, message: 'Company not found or not accessible to you' }
+  const r = await query(
+    `SELECT 1 FROM user_company_roles WHERE user_id=$1 AND company_id=$2 AND role='system_admin' AND is_active=true LIMIT 1`,
+    [auth.userId, requested],
+  )
+  if (!r.rows[0])
+    return { ok: false, status: 404, message: 'Company not found or not accessible to you' }
+  return { ok: true, companyId: requested }
+}
+
 employeeAdvancesRouter.get(
   '/dashboard',
   requirePermission('finance.advances.view', 'view'),
   asyncHandler(async (req, res) => {
     try {
-      const companyId = getAuth(req).companyId
-      const { currencyCode, availableCurrencies } = await resolveAdvancesCurrency(
-        companyId,
-        req.query['currency_code'] as string | undefined,
-      )
-      const [advances, byEmployee] = await Promise.all([
+      const auth = getAuth(req)
+      const target = await resolveDashboardCompany(auth, req.query['company_id'])
+      if (!target.ok) {
+        sendError(
+          res,
+          target.status,
+          target.status === 403 ? 'FORBIDDEN' : 'NOT_FOUND',
+          target.message,
+        )
+        return
+      }
+      const companyId = target.companyId
+      // All currencies at once, each in its own row (nothing is converted or added across currencies). A caller that still
+      // sends currency_code (an older browser tab) gets that one currency, as before.
+      const requestedCurrency =
+        typeof req.query['currency_code'] === 'string' && req.query['currency_code'] !== ''
+          ? req.query['currency_code']
+          : null
+      const [company, availableRes, advances, byEmployee, totals] = await Promise.all([
+        query<{ id: string; name: string }>(`SELECT id, name FROM companies WHERE id=$1`, [
+          companyId,
+        ]),
+        query<{ currency_code: string }>(
+          `SELECT DISTINCT currency_code FROM employee_advances WHERE company_id=$1 ORDER BY 1`,
+          [companyId],
+        ),
         query(
           `SELECT id, advance_number, employee_id, employee_name, amount, settled_amount,
                   returned_amount, outstanding_amount, currency_code, status, approved_at
            FROM employee_advances
-           WHERE company_id=$1 AND status IN ('approved','partially_settled') AND currency_code=$2
-           ORDER BY outstanding_amount DESC`,
-          [companyId, currencyCode],
+           WHERE company_id=$1 AND status IN ${OPEN_ADVANCE_STATUSES_SQL}
+             AND ($2::text IS NULL OR currency_code=$2)
+           ORDER BY currency_code, outstanding_amount DESC`,
+          [companyId, requestedCurrency],
         ),
-        // Grouped by currency_code too, not just employee -- same reasoning
-        // as expense-claims.ts's /dashboard: summing an employee's advances
-        // regardless of currency would silently blend them. Filtered to one
-        // currency here rather than returning every currency per employee,
-        // to match this page's single-currency-view KPIs above it.
+        // Grouped by currency_code too, not just employee -- same reasoning as expense-claims.ts's /dashboard: summing an
+        // employee's advances regardless of currency would silently blend them.
         query(
           `SELECT employee_id, employee_name, currency_code,
                   COUNT(*)::INT AS advance_count,
+                  (COUNT(*) FILTER (WHERE status IN ${OPEN_ADVANCE_STATUSES_SQL}))::INT AS open_count,
                   COALESCE(SUM(amount),0) AS total_issued,
                   COALESCE(SUM(settled_amount),0) AS total_settled,
                   COALESCE(SUM(returned_amount),0) AS total_returned,
                   COALESCE(SUM(outstanding_amount),0) AS total_outstanding
            FROM employee_advances
-           WHERE company_id=$1 AND status IN ('approved','partially_settled') AND currency_code=$2
+           WHERE company_id=$1 AND status IN ${ISSUED_ADVANCE_STATUSES_SQL}
+             AND ($2::text IS NULL OR currency_code=$2)
            GROUP BY employee_id, employee_name, currency_code
-           ORDER BY total_outstanding DESC`,
-          [companyId, currencyCode],
+           ORDER BY currency_code, total_outstanding DESC, total_issued DESC, employee_name`,
+          [companyId, requestedCurrency],
+        ),
+        query(
+          `SELECT currency_code,
+                  COUNT(*)::INT AS advance_count,
+                  (COUNT(*) FILTER (WHERE status IN ${OPEN_ADVANCE_STATUSES_SQL}))::INT AS open_count,
+                  (COUNT(DISTINCT employee_id) FILTER (WHERE status IN ${OPEN_ADVANCE_STATUSES_SQL}))::INT AS employee_count,
+                  COALESCE(SUM(amount),0) AS total_issued,
+                  COALESCE(SUM(settled_amount),0) AS total_settled,
+                  COALESCE(SUM(returned_amount),0) AS total_returned,
+                  COALESCE(SUM(outstanding_amount),0) AS total_outstanding
+           FROM employee_advances
+           WHERE company_id=$1 AND status IN ${ISSUED_ADVANCE_STATUSES_SQL}
+             AND ($2::text IS NULL OR currency_code=$2)
+           GROUP BY currency_code
+           ORDER BY currency_code`,
+          [companyId, requestedCurrency],
         ),
       ])
       sendOk(res, {
+        company: company.rows[0] ?? { id: companyId, name: '' },
         advances: advances.rows,
         by_employee: byEmployee.rows,
-        currencyCode,
-        availableCurrencies,
+        totals: totals.rows,
+        currencyCode: requestedCurrency,
+        availableCurrencies: availableRes.rows.map((r) => r.currency_code),
       })
     } catch (err) {
       sendError(res, 500, 'INTERNAL_ERROR', 'Failed to load dashboard', err)
+    }
+  }),
+)
+
+// ─── Dashboard across companies (system administrators only) ─────────────────
+//
+// One row per company and currency, so a system administrator sees every company's advances without switching company.
+// Read only. Limited to the companies the caller holds the system_admin role in, and refused to everyone else: this is
+// the one place the finance service reads past the session's own company.
+employeeAdvancesRouter.get(
+  '/dashboard/companies',
+  requirePermission('finance.advances.view', 'view'),
+  asyncHandler(async (req, res) => {
+    try {
+      const auth = getAuth(req)
+      if (auth.role !== 'system_admin') {
+        sendError(
+          res,
+          403,
+          'FORBIDDEN',
+          'Only a system administrator can see advances across companies',
+        )
+        return
+      }
+      const [accessible, rows] = await Promise.all([
+        query<{ id: string; name: string }>(
+          `SELECT DISTINCT c.id, c.name
+             FROM user_company_roles ucr JOIN companies c ON c.id = ucr.company_id
+            WHERE ucr.user_id=$1 AND ucr.role='system_admin' AND ucr.is_active=true
+            ORDER BY c.name`,
+          [auth.userId],
+        ),
+        query(
+          `SELECT c.id AS company_id, c.name AS company_name, a.currency_code,
+                  COUNT(*)::INT AS advance_count,
+                  (COUNT(*) FILTER (WHERE a.status IN ${OPEN_ADVANCE_STATUSES_SQL}))::INT AS open_count,
+                  (COUNT(DISTINCT a.employee_id) FILTER (WHERE a.status IN ${OPEN_ADVANCE_STATUSES_SQL}))::INT AS employee_count,
+                  COALESCE(SUM(a.amount),0) AS total_issued,
+                  COALESCE(SUM(a.settled_amount),0) AS total_settled,
+                  COALESCE(SUM(a.returned_amount),0) AS total_returned,
+                  COALESCE(SUM(a.outstanding_amount),0) AS total_outstanding
+             FROM employee_advances a
+             JOIN companies c ON c.id = a.company_id
+            WHERE a.status IN ${ISSUED_ADVANCE_STATUSES_SQL}
+              AND a.company_id IN (
+                SELECT company_id FROM user_company_roles
+                 WHERE user_id=$1 AND role='system_admin' AND is_active=true)
+            GROUP BY c.id, c.name, a.currency_code
+            ORDER BY c.name, a.currency_code`,
+          [auth.userId],
+        ),
+      ])
+      sendOk(res, { companies: rows.rows, accessibleCompanies: accessible.rows })
+    } catch (err) {
+      sendError(res, 500, 'INTERNAL_ERROR', 'Failed to load the advances of your companies', err)
     }
   }),
 )
