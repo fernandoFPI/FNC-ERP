@@ -14,6 +14,8 @@ import { useToastStore } from '../../../store/toastStore'
 
 interface DashboardAdvance {
   id: string
+  company_id: string
+  company_name: string
   advance_number: string
   employee_id: string
   employee_name: string
@@ -27,6 +29,8 @@ interface DashboardAdvance {
 }
 
 interface EmployeeRollup {
+  company_id: string
+  company_name: string
   employee_id: string
   employee_name: string
   currency_code: string
@@ -54,19 +58,13 @@ interface CurrencyTotals {
 }
 
 interface Dashboard {
-  company: { id: string; name: string }
+  companies: { id: string; name: string }[]
   advances: DashboardAdvance[]
   by_employee: EmployeeRollup[]
   totals: CurrencyTotals[]
 }
 
-interface CompanyRollup extends CurrencyTotals {
-  company_id: string
-  company_name: string
-}
-
 interface CompaniesDashboard {
-  companies: CompanyRollup[]
   accessibleCompanies: { id: string; name: string }[]
 }
 
@@ -91,17 +89,19 @@ export default function EmployeeAdvanceDashboard() {
 
   const [data, setData] = useState<Dashboard | null>(null)
   const [loading, setLoading] = useState(true)
-  const [companies, setCompanies] = useState<CompaniesDashboard | null>(null)
-  // null = the company the session is in. A system administrator can pick another from the Companies table.
-  const [selectedCompanyId, setSelectedCompanyId] = useState<string | null>(null)
+  const [accessible, setAccessible] = useState<{ id: string; name: string }[]>([])
+  // null = only the company the session is in. A system administrator ticks the companies to add together.
+  const [selected, setSelected] = useState<string[] | null>(null)
 
-  const viewingOther = selectedCompanyId !== null && selectedCompanyId !== sessionCompanyId
+  const selectedIds = useMemo(() => selected ?? [sessionCompanyId], [selected, sessionCompanyId])
+  const selectedKey = selectedIds.join(',')
+  const onlySession = selectedIds.length === 1 && selectedIds[0] === sessionCompanyId
 
   const load = useCallback(async () => {
     setLoading(true)
     try {
       const res = await api.get<Dashboard>('/finance/advances/dashboard', {
-        params: viewingOther ? { company_id: selectedCompanyId } : {},
+        params: onlySession ? {} : { company_ids: selectedKey },
       })
       setData(res.data)
     } catch (err) {
@@ -110,13 +110,13 @@ export default function EmployeeAdvanceDashboard() {
     } finally {
       setLoading(false)
     }
-  }, [viewingOther, selectedCompanyId, addToast, t])
+  }, [onlySession, selectedKey, addToast, t])
 
   const loadCompanies = useCallback(async () => {
     if (!isSystemAdmin) return
     try {
       const res = await api.get<CompaniesDashboard>('/finance/advances/dashboard/companies')
-      setCompanies(res.data)
+      setAccessible(res.data.accessibleCompanies)
     } catch (err) {
       addToast({ type: 'error', message: serverMessage(err, t('fin.advDash.loadFailed')) })
     }
@@ -130,17 +130,20 @@ export default function EmployeeAdvanceDashboard() {
     void loadCompanies()
   }, [loadCompanies])
 
+  const toggleCompany = (id: string) => {
+    const next = selectedIds.includes(id)
+      ? selectedIds.filter((x) => x !== id)
+      : [...selectedIds, id]
+    // at least one company always stays ticked
+    if (next.length === 0) return
+    setSelected(next)
+  }
+
+  const companyCount = data?.companies.length ?? 1
+  const manyCompanies = companyCount > 1
+  const showChips = isSystemAdmin && accessible.length > 1
   const totals = data?.totals ?? []
-  const openAdvanceCount = totals.reduce((s, c) => s + c.open_count, 0)
-  // an employee who holds open advances in two currencies is still one employee
-  const employeeCount = useMemo(
-    () =>
-      new Set((data?.by_employee ?? []).filter((e) => e.open_count > 0).map((e) => e.employee_id))
-        .size,
-    [data],
-  )
-  const showCompanies = isSystemAdmin && companies !== null && companies.companies.length > 0
-  const viewingName = data?.company.name ?? ''
+  const hasOtherCompanyRows = (data?.advances ?? []).some((a) => a.company_id !== sessionCompanyId)
 
   const th = (align: 'start' | 'end'): React.CSSProperties => ({
     padding: '9px 12px',
@@ -154,13 +157,8 @@ export default function EmployeeAdvanceDashboard() {
     color: theme.textSecondary,
     textTransform: 'uppercase',
     letterSpacing: '0.05em',
-    marginBottom: '4px',
   }
-  const hint: React.CSSProperties = {
-    fontSize: '12px',
-    color: theme.textSecondary,
-    marginBottom: '8px',
-  }
+  const note: React.CSSProperties = { fontSize: '12px', color: theme.textSecondary }
   const empty = (cols: number, text: string) => (
     <tr>
       <td
@@ -171,26 +169,8 @@ export default function EmployeeAdvanceDashboard() {
       </td>
     </tr>
   )
-
-  // one line per currency, never added across currencies
-  const perCurrency = (pick: (c: CurrencyTotals) => number, colored = false, skipZero = false) => {
-    const list = skipZero ? totals.filter((c) => Number(pick(c)) !== 0) : totals
-    return list.length === 0 ? (
-      <span style={{ color: theme.textSecondary }}>—</span>
-    ) : (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-        {list.map((c) => (
-          <AmountDisplay
-            key={c.currency_code}
-            amount={Number(pick(c))}
-            currency={c.currency_code}
-            size="md"
-            colored={colored}
-          />
-        ))}
-      </div>
-    )
-  }
+  const cellEnd: React.CSSProperties = { padding: '9px 12px', textAlign: 'end' }
+  const statLabel: React.CSSProperties = { fontSize: '11px', color: theme.textSecondary }
 
   // Requested or approved, but the cash has not been handed over yet: its own figure, never part of issued, settled or
   // outstanding.
@@ -205,17 +185,6 @@ export default function EmployeeAdvanceDashboard() {
         </div>
       </>
     )
-
-  const kpiLabel: React.CSSProperties = {
-    fontSize: '11px',
-    color: theme.textSecondary,
-    marginBottom: '4px',
-  }
-  const kpiNumber: React.CSSProperties = {
-    fontSize: '22px',
-    fontWeight: 700,
-    color: theme.textPrimary,
-  }
 
   return (
     <div style={{ padding: '24px' }}>
@@ -247,172 +216,186 @@ export default function EmployeeAdvanceDashboard() {
         }
       />
 
-      {showCompanies && (
-        <div style={{ marginBottom: '20px' }}>
-          <p style={sectionTitle}>{t('fin.advDash.companies')}</p>
-          <p style={hint}>{t('fin.advDash.companiesHint')}</p>
-          <Card padding="none" style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
-              <thead>
-                <tr
-                  style={{ background: theme.bgSurface, borderBottom: `1px solid ${theme.border}` }}
+      {showChips && (
+        <Card style={{ marginBottom: '20px' }}>
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'baseline',
+              justifyContent: 'space-between',
+              gap: '8px',
+              marginBottom: '12px',
+            }}
+          >
+            <div>
+              <span style={sectionTitle}>{t('fin.advDash.companies')}</span>
+              <span style={{ ...note, marginInlineStart: '10px' }}>
+                {t('fin.advDash.companiesHint')}
+              </span>
+            </div>
+            <div style={{ display: 'flex', gap: '4px' }}>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setSelected(accessible.map((c) => c.id))
+                }}
+              >
+                {t('fin.advDash.selectAll')}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setSelected(null)
+                }}
+              >
+                {t('fin.advDash.onlyMine')}
+              </Button>
+            </div>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
+            {accessible.map((c) => {
+              const on = selectedIds.includes(c.id)
+              return (
+                <label
+                  key={c.id}
+                  data-testid={`company-chip-${c.id}`}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    padding: '8px 14px',
+                    border: `1px solid ${on ? theme.accentSolid : theme.borderField}`,
+                    borderRadius: '999px',
+                    background: on ? theme.accentBg : theme.bgSurface,
+                    color: on ? theme.accentSolid : theme.textPrimary,
+                    fontSize: '13px',
+                    fontWeight: 500,
+                    cursor: 'pointer',
+                  }}
                 >
-                  <th style={th('start')}>{t('fin.advDash.company')}</th>
-                  <th style={th('end')}>{t('fin.advDash.advances')}</th>
-                  <th style={th('end')} title={t('fin.advDash.notPaidYetHint')}>
-                    {t('fin.advDash.notPaidYet')}
-                  </th>
-                  <th style={th('end')}>{t('fin.advDash.issued')}</th>
-                  <th style={th('end')}>{t('fin.advDash.settled')}</th>
-                  <th style={th('end')}>{t('fin.advDash.returned')}</th>
-                  <th style={th('end')}>{t('fin.advDash.outstanding')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {companies.companies.map((c) => {
-                  const selected = (selectedCompanyId ?? sessionCompanyId) === c.company_id
-                  return (
-                    <tr
-                      key={`${c.company_id}-${c.currency_code}`}
-                      data-testid={`company-row-${c.company_id}-${c.currency_code}`}
-                      style={{
-                        borderBottom: `1px solid ${theme.border}`,
-                        background: selected ? theme.accentBg : 'transparent',
-                      }}
-                    >
-                      <td style={{ padding: '9px 12px' }}>
-                        <button
-                          type="button"
-                          aria-pressed={selected}
-                          onClick={() => {
-                            setSelectedCompanyId(
-                              c.company_id === sessionCompanyId ? null : c.company_id,
-                            )
-                          }}
-                          style={{
-                            background: 'none',
-                            border: 'none',
-                            padding: 0,
-                            cursor: 'pointer',
-                            fontWeight: 600,
-                            fontSize: '12px',
-                            color: selected ? theme.accentSolid : theme.textPrimary,
-                            textAlign: 'start',
-                          }}
-                        >
-                          {c.company_name}
-                        </button>
-                        {selected && (
-                          <span style={{ marginInlineStart: '8px' }}>
-                            <Badge variant="info">{t('fin.advDash.viewingTag')}</Badge>
-                          </span>
-                        )}
-                      </td>
-                      <td
-                        style={{
-                          padding: '9px 12px',
-                          textAlign: 'end',
-                          color: theme.textSecondary,
-                        }}
-                      >
-                        {c.advance_count}
-                        <span style={{ marginInlineStart: '6px' }}>
-                          · {t('fin.advDash.nOpen', { n: c.open_count })}
-                        </span>
-                      </td>
-                      <td style={{ padding: '9px 12px', textAlign: 'end' }}>
-                        {waitingCell(c.waiting_count, c.total_waiting, c.currency_code)}
-                      </td>
-                      <td style={{ padding: '9px 12px', textAlign: 'end' }}>
-                        <AmountDisplay
-                          amount={Number(c.total_issued)}
-                          currency={c.currency_code}
-                          size="sm"
-                        />
-                      </td>
-                      <td style={{ padding: '9px 12px', textAlign: 'end' }}>
-                        <AmountDisplay
-                          amount={Number(c.total_settled)}
-                          currency={c.currency_code}
-                          size="sm"
-                        />
-                      </td>
-                      <td style={{ padding: '9px 12px', textAlign: 'end' }}>
-                        <AmountDisplay
-                          amount={Number(c.total_returned)}
-                          currency={c.currency_code}
-                          size="sm"
-                        />
-                      </td>
-                      <td style={{ padding: '9px 12px', textAlign: 'end' }}>
-                        <AmountDisplay
-                          amount={Number(c.total_outstanding)}
-                          currency={c.currency_code}
-                          size="sm"
-                          colored
-                        />
-                      </td>
-                    </tr>
-                  )
+                  <input
+                    type="checkbox"
+                    checked={on}
+                    onChange={() => {
+                      toggleCompany(c.id)
+                    }}
+                    style={{
+                      width: '16px',
+                      height: '16px',
+                      margin: 0,
+                      accentColor: theme.accentSolid,
+                    }}
+                  />
+                  {c.name}
+                </label>
+              )
+            })}
+          </div>
+        </Card>
+      )}
+
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px', marginBottom: '20px' }}>
+        {totals.map((c) => (
+          <div
+            key={c.currency_code}
+            data-testid={`currency-card-${c.currency_code}`}
+            style={{ flex: '1 1 360px', minWidth: 0, display: 'flex' }}
+          >
+            <Card style={{ flex: 1, minWidth: 0 }}>
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'baseline',
+                  justifyContent: 'space-between',
+                  gap: '12px',
+                  marginBottom: '12px',
+                }}
+              >
+                <span
+                  style={{
+                    fontSize: '13px',
+                    fontWeight: 700,
+                    letterSpacing: '0.06em',
+                    color: theme.accentSolid,
+                  }}
+                >
+                  {c.currency_code}
+                </span>
+                <span style={note}>
+                  {manyCompanies
+                    ? t('fin.advDash.companiesAddedTogether', { n: companyCount })
+                    : (data?.companies[0]?.name ?? '')}
+                </span>
+              </div>
+              <div style={statLabel}>{t('fin.advDash.outstanding')}</div>
+              <div style={{ marginBottom: '4px' }} data-testid={`outstanding-${c.currency_code}`}>
+                <AmountDisplay
+                  amount={Number(c.total_outstanding)}
+                  currency={c.currency_code}
+                  size="lg"
+                  colored
+                />
+              </div>
+              <div style={{ ...note, marginBottom: '14px' }}>
+                {t('fin.advDash.openAndEmployees', {
+                  open: c.open_count,
+                  employees: c.employee_count,
                 })}
-              </tbody>
-            </table>
-          </Card>
-        </div>
-      )}
-
-      {isSystemAdmin && viewingName && (
-        <p
-          data-testid="viewing-company"
-          style={{ ...hint, fontWeight: 600, color: theme.textPrimary }}
-        >
-          {viewingName}
-        </p>
-      )}
-
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit,minmax(170px,1fr))',
-          gap: '12px',
-          marginBottom: '20px',
-        }}
-      >
-        <Card padding="sm">
-          <p style={kpiLabel}>{t('fin.advDash.totalOutstanding')}</p>
-          {perCurrency((c) => c.total_outstanding, true)}
-        </Card>
-        <Card padding="sm">
-          <p style={kpiLabel}>{t('fin.advDash.totalIssued')}</p>
-          {perCurrency((c) => c.total_issued)}
-        </Card>
-        <Card padding="sm">
-          <p style={kpiLabel}>{t('fin.advDash.totalSettled')}</p>
-          {perCurrency((c) => c.total_settled)}
-        </Card>
-        <Card padding="sm">
-          <p style={kpiLabel} title={t('fin.advDash.notPaidYetHint')}>
-            {t('fin.advDash.notPaidYet')}
-          </p>
-          {perCurrency((c) => c.total_waiting, false, true)}
-        </Card>
-        <Card padding="sm">
-          <p style={kpiLabel}>{t('fin.advDash.employeesHoldingAdvances')}</p>
-          <p style={kpiNumber} data-testid="kpi-employees">
-            {employeeCount}
-          </p>
-        </Card>
-        <Card padding="sm">
-          <p style={kpiLabel}>{t('fin.advDash.openAdvances')}</p>
-          <p style={kpiNumber} data-testid="kpi-open">
-            {openAdvanceCount}
-          </p>
-        </Card>
+              </div>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                  gap: '12px',
+                  borderTop: `1px solid ${theme.border}`,
+                  paddingTop: '14px',
+                }}
+              >
+                <div>
+                  <div style={statLabel}>{t('fin.advDash.issued')}</div>
+                  <AmountDisplay
+                    amount={Number(c.total_issued)}
+                    currency={c.currency_code}
+                    size="sm"
+                  />
+                </div>
+                <div>
+                  <div style={statLabel}>{t('fin.advDash.settled')}</div>
+                  <AmountDisplay
+                    amount={Number(c.total_settled)}
+                    currency={c.currency_code}
+                    size="sm"
+                  />
+                </div>
+                <div>
+                  <div style={statLabel}>{t('fin.advDash.returned')}</div>
+                  <AmountDisplay
+                    amount={Number(c.total_returned)}
+                    currency={c.currency_code}
+                    size="sm"
+                  />
+                </div>
+                <div title={t('fin.advDash.notPaidYetHint')}>
+                  <div style={statLabel}>{t('fin.advDash.notPaidYet')}</div>
+                  {waitingCell(c.waiting_count, c.total_waiting, c.currency_code)}
+                </div>
+              </div>
+            </Card>
+          </div>
+        ))}
       </div>
 
       <div style={{ marginBottom: '20px' }}>
-        <p style={sectionTitle}>{t('fin.advDash.byEmployee')}</p>
-        <p style={hint}>{t('fin.advDash.byEmployeeHint')}</p>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: '10px', marginBottom: '4px' }}>
+          <span style={sectionTitle}>{t('fin.advDash.byEmployee')}</span>
+          {manyCompanies && (
+            <span style={note}>{t('fin.advDash.acrossCompanies', { n: companyCount })}</span>
+          )}
+        </div>
+        <p style={{ ...note, margin: '0 0 8px' }}>{t('fin.advDash.byEmployeeHint')}</p>
         <Card padding="none" style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
             <thead>
@@ -420,6 +403,7 @@ export default function EmployeeAdvanceDashboard() {
                 style={{ background: theme.bgSurface, borderBottom: `1px solid ${theme.border}` }}
               >
                 <th style={th('start')}>{t('fin.advDash.employee')}</th>
+                {manyCompanies && <th style={th('start')}>{t('fin.advDash.company')}</th>}
                 <th style={th('end')}>{t('fin.advDash.advances')}</th>
                 <th style={th('end')} title={t('fin.advDash.notPaidYetHint')}>
                   {t('fin.advDash.notPaidYet')}
@@ -431,48 +415,55 @@ export default function EmployeeAdvanceDashboard() {
               </tr>
             </thead>
             <tbody>
-              {loading && empty(7, t('fin.advDash.loading'))}
-              {!loading && !data?.by_employee.length && empty(7, t('fin.advDash.noIssuedAdvances'))}
+              {loading && empty(manyCompanies ? 8 : 7, t('fin.advDash.loading'))}
+              {!loading &&
+                !data?.by_employee.length &&
+                empty(manyCompanies ? 8 : 7, t('fin.advDash.noIssuedAdvances'))}
               {data?.by_employee.map((e) => (
                 <tr
-                  key={`${e.employee_id}-${e.currency_code}`}
-                  data-testid={`employee-row-${e.employee_id}-${e.currency_code}`}
+                  key={`${e.company_id}-${e.employee_id}-${e.currency_code}`}
+                  data-testid={`employee-row-${e.company_id}-${e.employee_id}-${e.currency_code}`}
                   style={{ borderBottom: `1px solid ${theme.border}` }}
                 >
                   <td style={{ padding: '9px 12px', fontWeight: 500, color: theme.textPrimary }}>
                     {e.employee_name}
                   </td>
-                  <td style={{ padding: '9px 12px', textAlign: 'end', color: theme.textSecondary }}>
+                  {manyCompanies && (
+                    <td style={{ padding: '9px 12px', color: theme.textSecondary }}>
+                      {e.company_name}
+                    </td>
+                  )}
+                  <td style={{ ...cellEnd, color: theme.textSecondary }}>
                     {e.advance_count}
                     <span style={{ marginInlineStart: '6px' }}>
                       · {t('fin.advDash.nOpen', { n: e.open_count })}
                     </span>
                   </td>
-                  <td style={{ padding: '9px 12px', textAlign: 'end' }}>
+                  <td style={cellEnd}>
                     {waitingCell(e.waiting_count, e.total_waiting, e.currency_code)}
                   </td>
-                  <td style={{ padding: '9px 12px', textAlign: 'end' }}>
+                  <td style={cellEnd}>
                     <AmountDisplay
                       amount={Number(e.total_issued)}
                       currency={e.currency_code}
                       size="sm"
                     />
                   </td>
-                  <td style={{ padding: '9px 12px', textAlign: 'end' }}>
+                  <td style={cellEnd}>
                     <AmountDisplay
                       amount={Number(e.total_settled)}
                       currency={e.currency_code}
                       size="sm"
                     />
                   </td>
-                  <td style={{ padding: '9px 12px', textAlign: 'end' }}>
+                  <td style={cellEnd}>
                     <AmountDisplay
                       amount={Number(e.total_returned)}
                       currency={e.currency_code}
                       size="sm"
                     />
                   </td>
-                  <td style={{ padding: '9px 12px', textAlign: 'end' }}>
+                  <td style={cellEnd}>
                     <AmountDisplay
                       amount={Number(e.total_outstanding)}
                       currency={e.currency_code}
@@ -488,8 +479,10 @@ export default function EmployeeAdvanceDashboard() {
       </div>
 
       <div>
-        <p style={sectionTitle}>{t('fin.advDash.openAdvances')}</p>
-        {viewingOther && <p style={hint}>{t('fin.advDash.switchToOpen')}</p>}
+        <p style={{ ...sectionTitle, marginBottom: '4px' }}>{t('fin.advDash.openAdvances')}</p>
+        {hasOtherCompanyRows && (
+          <p style={{ ...note, margin: '0 0 8px' }}>{t('fin.advDash.switchToOpen')}</p>
+        )}
         <Card padding="none" style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
             <thead>
@@ -498,6 +491,7 @@ export default function EmployeeAdvanceDashboard() {
               >
                 <th style={th('start')}>{t('fin.advDash.ref')}</th>
                 <th style={th('start')}>{t('fin.advDash.employee')}</th>
+                {manyCompanies && <th style={th('start')}>{t('fin.advDash.company')}</th>}
                 <th style={th('end')}>{t('fin.advDash.amount')}</th>
                 <th style={th('end')}>{t('fin.advDash.settled')}</th>
                 <th style={th('end')}>{t('fin.advDash.returned')}</th>
@@ -506,70 +500,84 @@ export default function EmployeeAdvanceDashboard() {
               </tr>
             </thead>
             <tbody>
-              {loading && empty(7, t('fin.advDash.loading'))}
-              {!loading && !data?.advances.length && empty(7, t('fin.advDash.noOpenAdvances'))}
-              {data?.advances.map((a) => (
-                <tr
-                  key={a.id}
-                  style={{
-                    borderBottom: `1px solid ${theme.border}`,
-                    cursor: viewingOther ? 'default' : 'pointer',
-                  }}
-                  // An advance opens in the session's own company only (the advance page reads that company), so another
-                  // company's rows are not links.
-                  onClick={
-                    viewingOther
-                      ? undefined
-                      : () => {
-                          navigate(`/finance/advances/${a.id}`)
-                        }
-                  }
-                >
-                  <td
+              {loading && empty(manyCompanies ? 8 : 7, t('fin.advDash.loading'))}
+              {!loading &&
+                !data?.advances.length &&
+                empty(manyCompanies ? 8 : 7, t('fin.advDash.noOpenAdvances'))}
+              {data?.advances.map((a) => {
+                // An advance opens in the session's own company only (the advance page reads that company), so another
+                // company's rows are not links.
+                const openable = a.company_id === sessionCompanyId
+                return (
+                  <tr
+                    key={a.id}
                     style={{
-                      padding: '9px 12px',
-                      color: theme.accentSolid,
-                      fontFamily: 'monospace',
-                      fontSize: '11px',
+                      borderBottom: `1px solid ${theme.border}`,
+                      cursor: openable ? 'pointer' : 'default',
                     }}
+                    onClick={
+                      openable
+                        ? () => {
+                            navigate(`/finance/advances/${a.id}`)
+                          }
+                        : undefined
+                    }
                   >
-                    {a.advance_number}
-                  </td>
-                  <td style={{ padding: '9px 12px', fontWeight: 500, color: theme.textPrimary }}>
-                    {a.employee_name}
-                  </td>
-                  <td style={{ padding: '9px 12px', textAlign: 'end' }}>
-                    <AmountDisplay amount={Number(a.amount)} currency={a.currency_code} size="sm" />
-                  </td>
-                  <td style={{ padding: '9px 12px', textAlign: 'end' }}>
-                    <AmountDisplay
-                      amount={Number(a.settled_amount)}
-                      currency={a.currency_code}
-                      size="sm"
-                    />
-                  </td>
-                  <td style={{ padding: '9px 12px', textAlign: 'end' }}>
-                    <AmountDisplay
-                      amount={Number(a.returned_amount)}
-                      currency={a.currency_code}
-                      size="sm"
-                    />
-                  </td>
-                  <td style={{ padding: '9px 12px', textAlign: 'end' }}>
-                    <AmountDisplay
-                      amount={Number(a.outstanding_amount)}
-                      currency={a.currency_code}
-                      size="sm"
-                      colored
-                    />
-                  </td>
-                  <td style={{ padding: '9px 12px' }}>
-                    <Badge variant={STATUS_BADGE[a.status] ?? 'neutral'}>
-                      {advanceStatusLabel(a.status)}
-                    </Badge>
-                  </td>
-                </tr>
-              ))}
+                    <td
+                      style={{
+                        padding: '9px 12px',
+                        color: theme.accentSolid,
+                        fontFamily: 'monospace',
+                        fontSize: '11px',
+                      }}
+                    >
+                      {a.advance_number}
+                    </td>
+                    <td style={{ padding: '9px 12px', fontWeight: 500, color: theme.textPrimary }}>
+                      {a.employee_name}
+                    </td>
+                    {manyCompanies && (
+                      <td style={{ padding: '9px 12px', color: theme.textSecondary }}>
+                        {a.company_name}
+                      </td>
+                    )}
+                    <td style={cellEnd}>
+                      <AmountDisplay
+                        amount={Number(a.amount)}
+                        currency={a.currency_code}
+                        size="sm"
+                      />
+                    </td>
+                    <td style={cellEnd}>
+                      <AmountDisplay
+                        amount={Number(a.settled_amount)}
+                        currency={a.currency_code}
+                        size="sm"
+                      />
+                    </td>
+                    <td style={cellEnd}>
+                      <AmountDisplay
+                        amount={Number(a.returned_amount)}
+                        currency={a.currency_code}
+                        size="sm"
+                      />
+                    </td>
+                    <td style={cellEnd}>
+                      <AmountDisplay
+                        amount={Number(a.outstanding_amount)}
+                        currency={a.currency_code}
+                        size="sm"
+                        colored
+                      />
+                    </td>
+                    <td style={{ padding: '9px 12px' }}>
+                      <Badge variant={STATUS_BADGE[a.status] ?? 'neutral'}>
+                        {advanceStatusLabel(a.status)}
+                      </Badge>
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </Card>

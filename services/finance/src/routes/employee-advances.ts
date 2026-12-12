@@ -1425,18 +1425,23 @@ const WAITING_ADVANCE_STATUSES_SQL = `('pending_approval','pending_issue')`
 const COUNTED_ADVANCE_STATUSES_SQL = `('pending_approval','pending_issue','approved','partially_settled','settled')`
 
 const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const MAX_DASHBOARD_COMPANIES = 20
 
-// Which company the dashboard reads. Always the session's company, except that a system administrator may name another
-// company they hold the system_admin role in (read only, so they need not switch company to look). Every other caller, and
-// a company the caller has no system_admin role in, gets nothing: a foreign id is refused, never silently replaced by the
-// session's own company.
-async function resolveDashboardCompany(
+// Which companies the dashboard reads. Always the session's company, except that a system administrator may name other
+// companies they hold the system_admin role in (read only, so they need not switch company). ONE company the caller may not
+// see refuses the WHOLE request: nothing is returned for the others, and a foreign id is never silently replaced by the
+// session's own company. The session's own company never needs the role (it is theirs already).
+async function resolveDashboardCompanies(
   auth: { userId: string; companyId: string; role: string },
-  requested: unknown,
-): Promise<{ ok: true; companyId: string } | { ok: false; status: 403 | 404; message: string }> {
-  if (typeof requested !== 'string' || requested === '' || requested === auth.companyId) {
-    return { ok: true, companyId: auth.companyId }
-  }
+  requested: string[],
+): Promise<
+  { ok: true; companyIds: string[] } | { ok: false; status: 400 | 403 | 404; message: string }
+> {
+  const sessionId = auth.companyId.toLowerCase()
+  const ids = [...new Set(requested.map((r) => r.trim().toLowerCase()).filter((r) => r !== ''))]
+  if (ids.length === 0) return { ok: true, companyIds: [auth.companyId] }
+  const others = ids.filter((id) => id !== sessionId)
+  if (others.length === 0) return { ok: true, companyIds: [auth.companyId] }
   if (auth.role !== 'system_admin') {
     return {
       ok: false,
@@ -1444,15 +1449,28 @@ async function resolveDashboardCompany(
       message: 'Only a system administrator can see another company',
     }
   }
-  if (!UUID_SHAPE.test(requested))
-    return { ok: false, status: 404, message: 'Company not found or not accessible to you' }
-  const r = await query(
-    `SELECT 1 FROM user_company_roles WHERE user_id=$1 AND company_id=$2 AND role='system_admin' AND is_active=true LIMIT 1`,
-    [auth.userId, requested],
+  if (ids.length > MAX_DASHBOARD_COMPANIES) {
+    return {
+      ok: false,
+      status: 400,
+      message: `Choose at most ${MAX_DASHBOARD_COMPANIES} companies`,
+    }
+  }
+  const notFound = {
+    ok: false,
+    status: 404,
+    message: 'Company not found or not accessible to you',
+  } as const
+  // a malformed id is judged here, so the database never sees it
+  if (others.some((id) => !UUID_SHAPE.test(id))) return notFound
+  const r = await query<{ company_id: string }>(
+    `SELECT company_id FROM user_company_roles
+      WHERE user_id=$1 AND company_id = ANY($2::uuid[]) AND role='system_admin' AND is_active=true`,
+    [auth.userId, others],
   )
-  if (!r.rows[0])
-    return { ok: false, status: 404, message: 'Company not found or not accessible to you' }
-  return { ok: true, companyId: requested }
+  const allowed = new Set(r.rows.map((x) => x.company_id.toLowerCase()))
+  if (others.some((id) => !allowed.has(id))) return notFound
+  return { ok: true, companyIds: ids }
 }
 
 employeeAdvancesRouter.get(
@@ -1461,59 +1479,71 @@ employeeAdvancesRouter.get(
   asyncHandler(async (req, res) => {
     try {
       const auth = getAuth(req)
-      const target = await resolveDashboardCompany(auth, req.query['company_id'])
+      // company_ids is a comma-separated list; company_id (one company) is what an older browser tab sends
+      const requestedIds = [req.query['company_ids'], req.query['company_id']]
+        .filter((v): v is string => typeof v === 'string')
+        .flatMap((v) => v.split(','))
+      const target = await resolveDashboardCompanies(auth, requestedIds)
       if (!target.ok) {
         sendError(
           res,
           target.status,
-          target.status === 403 ? 'FORBIDDEN' : 'NOT_FOUND',
+          target.status === 403
+            ? 'FORBIDDEN'
+            : target.status === 400
+              ? 'VALIDATION_ERROR'
+              : 'NOT_FOUND',
           target.message,
         )
         return
       }
-      const companyId = target.companyId
+      const companyIds = target.companyIds
       // All currencies at once, each in its own row (nothing is converted or added across currencies). A caller that still
       // sends currency_code (an older browser tab) gets that one currency, as before.
       const requestedCurrency =
         typeof req.query['currency_code'] === 'string' && req.query['currency_code'] !== ''
           ? req.query['currency_code']
           : null
-      const [company, availableRes, advances, byEmployee, totals] = await Promise.all([
-        query<{ id: string; name: string }>(`SELECT id, name FROM companies WHERE id=$1`, [
-          companyId,
-        ]),
+      const [companies, availableRes, advances, byEmployee, totals] = await Promise.all([
+        query<{ id: string; name: string }>(
+          `SELECT id, name FROM companies WHERE id = ANY($1::uuid[]) ORDER BY name`,
+          [companyIds],
+        ),
         query<{ currency_code: string }>(
-          `SELECT DISTINCT currency_code FROM employee_advances WHERE company_id=$1 ORDER BY 1`,
-          [companyId],
+          `SELECT DISTINCT currency_code FROM employee_advances WHERE company_id = ANY($1::uuid[]) ORDER BY 1`,
+          [companyIds],
         ),
         query(
-          `SELECT id, advance_number, employee_id, employee_name, amount, settled_amount,
-                  returned_amount, outstanding_amount, currency_code, status, approved_at
-           FROM employee_advances
-           WHERE company_id=$1 AND status IN ${OPEN_ADVANCE_STATUSES_SQL}
-             AND ($2::text IS NULL OR currency_code=$2)
-           ORDER BY currency_code, outstanding_amount DESC`,
-          [companyId, requestedCurrency],
+          `SELECT a.id, a.company_id, c.name AS company_name, a.advance_number, a.employee_id, a.employee_name, a.amount,
+                  a.settled_amount, a.returned_amount, a.outstanding_amount, a.currency_code, a.status, a.approved_at
+           FROM employee_advances a JOIN companies c ON c.id = a.company_id
+           WHERE a.company_id = ANY($1::uuid[]) AND a.status IN ${OPEN_ADVANCE_STATUSES_SQL}
+             AND ($2::text IS NULL OR a.currency_code=$2)
+           ORDER BY a.currency_code, a.outstanding_amount DESC, c.name`,
+          [companyIds, requestedCurrency],
         ),
         // Grouped by currency_code too, not just employee -- same reasoning as expense-claims.ts's /dashboard: summing an
-        // employee's advances regardless of currency would silently blend them.
+        // employee's advances regardless of currency would silently blend them. And by company: an employee id belongs to
+        // one company, so two companies never merge into one row.
         query(
-          `SELECT employee_id, employee_name, currency_code,
-                  (COUNT(*) FILTER (WHERE status IN ${ISSUED_ADVANCE_STATUSES_SQL}))::INT AS advance_count,
-                  (COUNT(*) FILTER (WHERE status IN ${OPEN_ADVANCE_STATUSES_SQL}))::INT AS open_count,
-                  (COUNT(*) FILTER (WHERE status IN ${WAITING_ADVANCE_STATUSES_SQL}))::INT AS waiting_count,
-                  COALESCE(SUM(amount) FILTER (WHERE status IN ${WAITING_ADVANCE_STATUSES_SQL}),0) AS total_waiting,
-                  COALESCE(SUM(amount) FILTER (WHERE status IN ${ISSUED_ADVANCE_STATUSES_SQL}),0) AS total_issued,
-                  COALESCE(SUM(settled_amount) FILTER (WHERE status IN ${ISSUED_ADVANCE_STATUSES_SQL}),0) AS total_settled,
-                  COALESCE(SUM(returned_amount) FILTER (WHERE status IN ${ISSUED_ADVANCE_STATUSES_SQL}),0) AS total_returned,
-                  COALESCE(SUM(outstanding_amount) FILTER (WHERE status IN ${ISSUED_ADVANCE_STATUSES_SQL}),0) AS total_outstanding
-           FROM employee_advances
-           WHERE company_id=$1 AND status IN ${COUNTED_ADVANCE_STATUSES_SQL}
-             AND ($2::text IS NULL OR currency_code=$2)
-           GROUP BY employee_id, employee_name, currency_code
-           ORDER BY currency_code, total_outstanding DESC, total_issued DESC, total_waiting DESC, employee_name`,
-          [companyId, requestedCurrency],
+          `SELECT a.company_id, c.name AS company_name, a.employee_id, a.employee_name, a.currency_code,
+                  (COUNT(*) FILTER (WHERE a.status IN ${ISSUED_ADVANCE_STATUSES_SQL}))::INT AS advance_count,
+                  (COUNT(*) FILTER (WHERE a.status IN ${OPEN_ADVANCE_STATUSES_SQL}))::INT AS open_count,
+                  (COUNT(*) FILTER (WHERE a.status IN ${WAITING_ADVANCE_STATUSES_SQL}))::INT AS waiting_count,
+                  COALESCE(SUM(a.amount) FILTER (WHERE a.status IN ${WAITING_ADVANCE_STATUSES_SQL}),0) AS total_waiting,
+                  COALESCE(SUM(a.amount) FILTER (WHERE a.status IN ${ISSUED_ADVANCE_STATUSES_SQL}),0) AS total_issued,
+                  COALESCE(SUM(a.settled_amount) FILTER (WHERE a.status IN ${ISSUED_ADVANCE_STATUSES_SQL}),0) AS total_settled,
+                  COALESCE(SUM(a.returned_amount) FILTER (WHERE a.status IN ${ISSUED_ADVANCE_STATUSES_SQL}),0) AS total_returned,
+                  COALESCE(SUM(a.outstanding_amount) FILTER (WHERE a.status IN ${ISSUED_ADVANCE_STATUSES_SQL}),0) AS total_outstanding
+           FROM employee_advances a JOIN companies c ON c.id = a.company_id
+           WHERE a.company_id = ANY($1::uuid[]) AND a.status IN ${COUNTED_ADVANCE_STATUSES_SQL}
+             AND ($2::text IS NULL OR a.currency_code=$2)
+           GROUP BY a.company_id, c.name, a.employee_id, a.employee_name, a.currency_code
+           ORDER BY a.currency_code, total_outstanding DESC, total_issued DESC, total_waiting DESC, c.name, a.employee_name`,
+          [companyIds, requestedCurrency],
         ),
+        // one line per currency over ALL the companies asked for: the same currency adds up across companies, two
+        // currencies never do
         query(
           `SELECT currency_code,
                   (COUNT(*) FILTER (WHERE status IN ${ISSUED_ADVANCE_STATUSES_SQL}))::INT AS advance_count,
@@ -1526,15 +1556,17 @@ employeeAdvancesRouter.get(
                   COALESCE(SUM(returned_amount) FILTER (WHERE status IN ${ISSUED_ADVANCE_STATUSES_SQL}),0) AS total_returned,
                   COALESCE(SUM(outstanding_amount) FILTER (WHERE status IN ${ISSUED_ADVANCE_STATUSES_SQL}),0) AS total_outstanding
            FROM employee_advances
-           WHERE company_id=$1 AND status IN ${COUNTED_ADVANCE_STATUSES_SQL}
+           WHERE company_id = ANY($1::uuid[]) AND status IN ${COUNTED_ADVANCE_STATUSES_SQL}
              AND ($2::text IS NULL OR currency_code=$2)
            GROUP BY currency_code
            ORDER BY currency_code`,
-          [companyId, requestedCurrency],
+          [companyIds, requestedCurrency],
         ),
       ])
       sendOk(res, {
-        company: company.rows[0] ?? { id: companyId, name: '' },
+        // the first company, for a browser tab that still reads one
+        company: companies.rows[0] ?? { id: companyIds[0], name: '' },
+        companies: companies.rows,
         advances: advances.rows,
         by_employee: byEmployee.rows,
         totals: totals.rows,

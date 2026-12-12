@@ -1,9 +1,9 @@
-// The Employee Advances dashboard: every issued advance (open and settled) per employee, every currency in its own row, and for a
-// system administrator a Companies table to read the other companies without switching company.
+// The Employee Advances dashboard: company chips, one card per currency with the ticked companies added together, and one
+// employee table across them (a Company column when more than one is ticked).
 //
-// Before: only open advances counted (an employee whose advances were all settled vanished), one currency was shown at a time
-// behind a tab, and only the session's own company could be read. The server is the authority on who may see another company;
-// these tests cover what the page asks for, what it draws and what it does with a refusal.
+// Before: a Companies table showed one company at a time. A system administrator can now tick several companies and the page
+// asks the server for them in one request. The server is the authority on who may see which company and refuses the whole
+// request when one is not allowed; these tests cover what the page asks for, what it draws and what it does with a refusal.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react'
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
@@ -18,194 +18,249 @@ vi.mock('../../../../lib/axios', () => ({
   api: { get: (url: string, config?: GetConfig): Promise<unknown> => apiGet(url, config) },
 }))
 
-const COMPANY_A = 'co-a'
-const COMPANY_B = 'co-b'
+const NY = 'co-ny' // the session's company: Nishtimani Yakam
+const AW = 'co-aw'
+const NF = 'co-nf'
 
-const totalsA = [
-  {
-    currency_code: 'IQD',
-    advance_count: 3,
-    open_count: 1,
-    waiting_count: 3,
-    employee_count: 1,
-    total_waiting: 4_017_776,
-    total_issued: 1_700_000,
-    total_settled: 1_100_000,
-    total_returned: 0,
-    total_outstanding: 600_000,
-  },
-  {
-    currency_code: 'USD',
-    advance_count: 1,
-    open_count: 1,
-    waiting_count: 0,
-    employee_count: 1,
-    total_waiting: 0,
-    total_issued: 1_000,
-    total_settled: 0,
-    total_returned: 0,
-    total_outstanding: 1_000,
-  },
-]
-const dashboardA = {
-  company: { id: COMPANY_A, name: 'Company A' },
+const totals = (
+  currency_code: string,
+  o: Partial<{
+    advance_count: number
+    open_count: number
+    employee_count: number
+    waiting_count: number
+    total_waiting: number
+    total_issued: number
+    total_settled: number
+    total_returned: number
+    total_outstanding: number
+  }>,
+) => ({
+  currency_code,
+  advance_count: 0,
+  open_count: 0,
+  employee_count: 0,
+  waiting_count: 0,
+  total_waiting: 0,
+  total_issued: 0,
+  total_settled: 0,
+  total_returned: 0,
+  total_outstanding: 0,
+  ...o,
+})
+const emp = (
+  company_id: string,
+  company_name: string,
+  employee_id: string,
+  employee_name: string,
+  currency_code: string,
+  o: Partial<{
+    advance_count: number
+    open_count: number
+    waiting_count: number
+    total_waiting: number
+    total_issued: number
+    total_settled: number
+    total_returned: number
+    total_outstanding: number
+  }>,
+) => ({
+  company_id,
+  company_name,
+  employee_id,
+  employee_name,
+  currency_code,
+  advance_count: 0,
+  open_count: 0,
+  waiting_count: 0,
+  total_waiting: 0,
+  total_issued: 0,
+  total_settled: 0,
+  total_returned: 0,
+  total_outstanding: 0,
+  ...o,
+})
+const adv = (
+  id: string,
+  company_id: string,
+  company_name: string,
+  advance_number: string,
+  employee_name: string,
+  currency_code: string,
+  status: string,
+  amount: number,
+  settled: number,
+) => ({
+  id,
+  company_id,
+  company_name,
+  advance_number,
+  employee_id: `e-${id}`,
+  employee_name,
+  amount,
+  settled_amount: settled,
+  returned_amount: 0,
+  outstanding_amount: amount - settled,
+  currency_code,
+  status,
+  approved_at: null,
+})
+
+const NY_NAME = 'Nishtimani Yakam'
+const AW_NAME = 'Al Watanyia'
+const NF_NAME = 'Nishtimani Factory'
+
+const R_NY = {
+  companies: [{ id: NY, name: NY_NAME }],
   advances: [
-    {
-      id: 'adv-1',
-      advance_number: 'A-0001',
-      employee_id: 'emp-ann',
-      employee_name: 'Ann Dash',
-      amount: 1_000_000,
-      settled_amount: 400_000,
-      returned_amount: 0,
-      outstanding_amount: 600_000,
-      currency_code: 'IQD',
-      status: 'partially_settled',
-      approved_at: null,
-    },
-    {
-      id: 'adv-2',
-      advance_number: 'A-0002',
-      employee_id: 'emp-ann',
-      employee_name: 'Ann Dash',
-      amount: 1_000,
-      settled_amount: 0,
-      returned_amount: 0,
-      outstanding_amount: 1_000,
-      currency_code: 'USD',
-      status: 'approved',
-      approved_at: null,
-    },
+    adv('a1', NY, NY_NAME, 'NY-ADV-0001', 'bashar kairo', 'IQD', 'approved', 100_000_000, 0),
+    adv(
+      'a2',
+      NY,
+      NY_NAME,
+      'NY-ADV-0002',
+      'Fernando Kakony',
+      'IQD',
+      'partially_settled',
+      10_000_000,
+      8_916_887.3,
+    ),
   ],
   by_employee: [
-    {
-      employee_id: 'emp-ann',
-      employee_name: 'Ann Dash',
-      currency_code: 'IQD',
-      advance_count: 2,
-      open_count: 1,
-      waiting_count: 2,
-      total_waiting: 17_776,
-      total_issued: 1_500_000,
-      total_settled: 900_000,
-      total_returned: 0,
-      total_outstanding: 600_000,
-    },
-    {
-      employee_id: 'emp-bob',
-      employee_name: 'Bob Dash',
-      currency_code: 'IQD',
-      advance_count: 1,
-      open_count: 0,
-      waiting_count: 0,
-      total_waiting: 0,
-      total_issued: 200_000,
-      total_settled: 200_000,
-      total_returned: 0,
-      total_outstanding: 0,
-    },
-    {
-      employee_id: 'emp-eve',
-      employee_name: 'Eve Dash',
-      currency_code: 'IQD',
-      advance_count: 0,
-      open_count: 0,
-      waiting_count: 1,
-      total_waiting: 4_000_000,
-      total_issued: 0,
-      total_settled: 0,
-      total_returned: 0,
-      total_outstanding: 0,
-    },
-    {
-      employee_id: 'emp-ann',
-      employee_name: 'Ann Dash',
-      currency_code: 'USD',
+    emp(NY, NY_NAME, 'emp-bashar', 'bashar kairo', 'IQD', {
       advance_count: 1,
       open_count: 1,
-      waiting_count: 0,
-      total_waiting: 0,
-      total_issued: 1_000,
-      total_settled: 0,
-      total_returned: 0,
-      total_outstanding: 1_000,
-    },
-  ],
-  totals: totalsA,
-}
-const dashboardB = {
-  company: { id: COMPANY_B, name: 'Company B' },
-  advances: [
-    {
-      id: 'adv-b1',
-      advance_number: 'B-0001',
-      employee_id: 'emp-carl',
-      employee_name: 'Carl Dash',
-      amount: 3_000_000,
-      settled_amount: 1_000_000,
-      returned_amount: 0,
-      outstanding_amount: 2_000_000,
-      currency_code: 'IQD',
-      status: 'approved',
-      approved_at: null,
-    },
-  ],
-  by_employee: [
-    {
-      employee_id: 'emp-carl',
-      employee_name: 'Carl Dash',
-      currency_code: 'IQD',
-      advance_count: 1,
-      open_count: 1,
-      waiting_count: 0,
-      total_waiting: 0,
-      total_issued: 3_000_000,
-      total_settled: 1_000_000,
-      total_returned: 0,
-      total_outstanding: 2_000_000,
-    },
+      total_issued: 100_000_000,
+      total_outstanding: 100_000_000,
+    }),
+    emp(NY, NY_NAME, 'emp-fernando', 'Fernando Kakony', 'IQD', {
+      // three advances were issued to him, two are still open
+      advance_count: 3,
+      open_count: 2,
+      total_issued: 10_000_000,
+      total_settled: 8_916_887.3,
+      total_outstanding: 1_083_112.7,
+    }),
+    emp(NY, NY_NAME, 'emp-zain', 'zain ali', 'IQD', {
+      waiting_count: 5,
+      total_waiting: 11_099_000,
+    }),
+    emp(NY, NY_NAME, 'emp-fadi', 'Fadi William', 'USD', { waiting_count: 1, total_waiting: 440 }),
   ],
   totals: [
-    {
-      currency_code: 'IQD',
+    totals('IQD', {
+      advance_count: 4,
+      open_count: 3,
+      employee_count: 2,
+      waiting_count: 12,
+      total_waiting: 35_024_250,
+      total_issued: 110_000_000,
+      total_settled: 8_916_887.3,
+      total_outstanding: 101_083_112.7,
+    }),
+    totals('USD', {
       advance_count: 1,
       open_count: 1,
-      waiting_count: 0,
       employee_count: 1,
-      total_waiting: 0,
-      total_issued: 3_000_000,
-      total_settled: 1_000_000,
-      total_returned: 0,
-      total_outstanding: 2_000_000,
-    },
-  ],
-}
-const companiesData = {
-  companies: [
-    { company_id: COMPANY_A, company_name: 'Company A', ...totalsA[0] },
-    { company_id: COMPANY_A, company_name: 'Company A', ...totalsA[1] },
-    { company_id: COMPANY_B, company_name: 'Company B', ...dashboardB.totals[0] },
-    // a currency in which the company only has a request waiting for approval
-    {
-      company_id: COMPANY_B,
-      company_name: 'Company B',
-      currency_code: 'EUR',
-      advance_count: 0,
-      open_count: 0,
       waiting_count: 1,
-      employee_count: 0,
-      total_waiting: 40,
-      total_issued: 0,
-      total_settled: 0,
-      total_returned: 0,
-      total_outstanding: 0,
-    },
-  ],
-  accessibleCompanies: [
-    { id: COMPANY_A, name: 'Company A' },
-    { id: COMPANY_B, name: 'Company B' },
+      total_waiting: 440,
+      total_issued: 100_000,
+      total_settled: 10_269.69,
+      total_outstanding: 89_730.31,
+    }),
   ],
 }
+const R_AW = {
+  companies: [{ id: AW, name: AW_NAME }],
+  advances: [adv('b1', AW, AW_NAME, 'AW-ADV-0001', 'Employee A', 'IQD', 'approved', 1_000_000, 0)],
+  by_employee: [
+    emp(AW, AW_NAME, 'emp-a', 'Employee A', 'IQD', {
+      advance_count: 1,
+      open_count: 1,
+      total_issued: 1_000_000,
+      total_outstanding: 1_000_000,
+    }),
+    emp(AW, AW_NAME, 'emp-b', 'Employee B', 'IQD', { waiting_count: 5, total_waiting: 8_760_000 }),
+  ],
+  totals: [
+    totals('IQD', {
+      advance_count: 1,
+      open_count: 1,
+      employee_count: 1,
+      waiting_count: 5,
+      total_waiting: 8_760_000,
+      total_issued: 1_000_000,
+      total_outstanding: 1_000_000,
+    }),
+    totals('USD', { waiting_count: 1, total_waiting: 2_000 }),
+  ],
+}
+const R_NY_AW = {
+  companies: [
+    { id: AW, name: AW_NAME },
+    { id: NY, name: NY_NAME },
+  ],
+  advances: [...R_NY.advances, ...R_AW.advances],
+  by_employee: [...R_NY.by_employee.slice(0, 2), ...R_AW.by_employee, ...R_NY.by_employee.slice(2)],
+  totals: [
+    totals('IQD', {
+      advance_count: 5,
+      open_count: 4,
+      employee_count: 3,
+      waiting_count: 17,
+      total_waiting: 43_784_250,
+      total_issued: 111_000_000,
+      total_settled: 8_916_887.3,
+      total_outstanding: 102_083_112.7,
+    }),
+    totals('USD', {
+      advance_count: 1,
+      open_count: 1,
+      employee_count: 1,
+      waiting_count: 2,
+      total_waiting: 2_440,
+      total_issued: 100_000,
+      total_settled: 10_269.69,
+      total_outstanding: 89_730.31,
+    }),
+  ],
+}
+const R_ALL = {
+  companies: [
+    { id: AW, name: AW_NAME },
+    { id: NF, name: NF_NAME },
+    { id: NY, name: NY_NAME },
+  ],
+  advances: R_NY_AW.advances,
+  by_employee: R_NY_AW.by_employee,
+  totals: [
+    totals('IQD', {
+      advance_count: 5,
+      open_count: 4,
+      employee_count: 3,
+      waiting_count: 21,
+      total_waiting: 55_741_500,
+      total_issued: 111_000_000,
+      total_settled: 8_916_887.3,
+      total_outstanding: 102_083_112.7,
+    }),
+    totals('USD', {
+      advance_count: 1,
+      open_count: 1,
+      employee_count: 1,
+      waiting_count: 6,
+      total_waiting: 9_560,
+      total_issued: 100_000,
+      total_settled: 10_269.69,
+      total_outstanding: 89_730.31,
+    }),
+  ],
+}
+const ACCESSIBLE = [
+  { id: AW, name: AW_NAME },
+  { id: NF, name: NF_NAME },
+  { id: NY, name: NY_NAME },
+]
 
 function ok(data: unknown) {
   return Promise.resolve({ data })
@@ -219,12 +274,19 @@ function refuse(status: number, message: string) {
   )
 }
 
-let companiesResponse: () => Promise<unknown> = () => ok(companiesData)
+let accessible = ACCESSIBLE
+let companiesResponse: () => Promise<unknown> = () =>
+  ok({ companies: [], accessibleCompanies: accessible })
 function wireApi() {
-  apiGet.mockImplementation((url: string, config?: { params?: Record<string, string> }) => {
+  apiGet.mockImplementation((url: string, config?: GetConfig) => {
     if (url === '/finance/advances/dashboard/companies') return companiesResponse()
     if (url === '/finance/advances/dashboard') {
-      return config?.params?.company_id === COMPANY_B ? ok(dashboardB) : ok(dashboardA)
+      const key = (config?.params?.company_ids ?? '').split(',').filter(Boolean).sort().join(',')
+      if (key === '') return ok(R_NY)
+      if (key === AW) return ok(R_AW)
+      if (key === [AW, NY].sort().join(',')) return ok(R_NY_AW)
+      if (key === [AW, NF, NY].sort().join(',')) return ok(R_ALL)
+      return refuse(404, `unexpected companies ${key}`)
     }
     return Promise.reject(new Error(`unexpected GET ${url}`))
   })
@@ -238,7 +300,7 @@ function setUser(role: string) {
       firstName: 'A',
       lastName: 'B',
       role,
-      companyId: COMPANY_A,
+      companyId: NY,
       permissions: {},
     } as never,
   })
@@ -264,6 +326,10 @@ async function open() {
   await waitFor(() => {
     expect(screen.queryByText('Loading...')).toBeNull()
   })
+  // the chips arrive with their own request
+  await waitFor(() => {
+    expect(apiGet).toHaveBeenCalled()
+  })
   return view
 }
 
@@ -276,10 +342,29 @@ const sentConfig = (url: string, which: 'first' | 'last' = 'last'): GetConfig =>
   if (!call) throw new Error(`no GET ${url}`)
   return call[1]
 }
+const sentIds = () =>
+  (sentConfig('/finance/advances/dashboard')?.params?.company_ids ?? '')
+    .split(',')
+    .filter(Boolean)
+    .sort()
+const chip = (id: string) => screen.getByTestId(`company-chip-${id}`)
+const box = (id: string) => within(chip(id)).getByRole('checkbox')
+const card = (cur: string) => screen.getByTestId(`currency-card-${cur}`)
+const tick = async (id: string) => {
+  const before = calls('/finance/advances/dashboard').length
+  fireEvent.click(box(id))
+  await waitFor(() => {
+    expect(calls('/finance/advances/dashboard').length).toBeGreaterThan(before)
+  })
+  await waitFor(() => {
+    expect(screen.queryByText('Loading...')).toBeNull()
+  })
+}
 
 beforeEach(async () => {
   vi.clearAllMocks()
-  companiesResponse = () => ok(companiesData)
+  accessible = ACCESSIBLE
+  companiesResponse = () => ok({ companies: [], accessibleCompanies: accessible })
   wireApi()
   useToastStore.setState({ toasts: [] })
   setUser('system_admin')
@@ -289,128 +374,21 @@ beforeEach(async () => {
     })
 })
 
-describe('what the employee table shows', () => {
-  it('has a row for each employee and currency with advances, open ones, issued, settled and outstanding', async () => {
+describe('the company chips (system administrators)', () => {
+  it('shows one chip per company the administrator can see, with only the session company ticked', async () => {
     await open()
-    const annIqd = screen.getByTestId('employee-row-emp-ann-IQD')
-    expect(within(annIqd).getByText('Ann Dash')).toBeInTheDocument()
-    expect(annIqd.textContent).toContain('2· 1 open')
-    expect(annIqd.textContent).toContain('1,500,000')
-    expect(annIqd.textContent).toContain('900,000')
-    expect(annIqd.textContent).toContain('600,000')
-    const annUsd = screen.getByTestId('employee-row-emp-ann-USD')
-    expect(annUsd.textContent).toContain('1,000')
-    expect(annUsd.textContent).toContain('USD')
+    await waitFor(() => {
+      expect(chip(NY)).toBeInTheDocument()
+    })
+    expect(box(NY)).toBeChecked()
+    expect(box(AW)).not.toBeChecked()
+    expect(box(NF)).not.toBeChecked()
+    expect(within(chip(AW)).getByText(AW_NAME)).toBeInTheDocument()
   })
 
-  it('shows an employee whose advances are all WAITING for the cash, with the amount and nothing issued', async () => {
-    await open()
-    const eve = screen.getByTestId('employee-row-emp-eve-IQD')
-    expect(within(eve).getByText('Eve Dash')).toBeInTheDocument()
-    const cells = within(eve).getAllByRole('cell')
-    // Employee, Advances, Not paid out yet, Issued, Settled, Returned, Outstanding
-    expect(cells[1].textContent).toBe('0· 0 open')
-    expect(cells[2].textContent).toContain('4,000,000')
-    expect(cells[2].textContent).toContain('1 waiting')
-    for (const i of [3, 4, 5, 6]) expect(cells[i].textContent).toContain('0 IQD')
-  })
-
-  it('shows a dash in the not-paid-out column for an employee with nothing waiting', async () => {
-    await open()
-    const bob = within(screen.getByTestId('employee-row-emp-bob-IQD')).getAllByRole('cell')
-    expect(bob[2].textContent).toBe('—')
-    const ann = within(screen.getByTestId('employee-row-emp-ann-IQD')).getAllByRole('cell')
-    expect(ann[2].textContent).toContain('17,776')
-    expect(ann[2].textContent).toContain('2 waiting')
-  })
-
-  it('explains the column: not part of Issued, Settled or Outstanding', async () => {
-    await open()
-    const heads = screen.getAllByText('Not Paid Out Yet', { selector: 'th' })
-    // the Companies table and the employee table
-    expect(heads).toHaveLength(2)
-    for (const h of heads)
-      expect(h.getAttribute('title')).toMatch(/not part of Issued, Settled or Outstanding/)
-  })
-
-  it('keeps an employee whose advances are all settled, with 0 open', async () => {
-    await open()
-    const bob = screen.getByTestId('employee-row-emp-bob-IQD')
-    expect(bob.textContent).toContain('1· 0 open')
-    expect(bob.textContent).toContain('200,000')
-  })
-
-  it('asks for every currency at once: no currency tab, no currency_code in the request', async () => {
+  it('asks for the plain dashboard first (no company list in the request)', async () => {
     await open()
     expect(sentConfig('/finance/advances/dashboard', 'first')).toEqual({ params: {} })
-    // the old currency tab bar is gone
-    expect(screen.queryByRole('button', { name: 'USD' })).toBeNull()
-  })
-
-  it('says each currency has its own row and nothing is converted', async () => {
-    await open()
-    expect(
-      screen.getByText(/Each currency has its own row; nothing is converted/),
-    ).toBeInTheDocument()
-  })
-
-  it('says so when there are no issued advances', async () => {
-    apiGet.mockImplementation((url: string) =>
-      url === '/finance/advances/dashboard'
-        ? ok({
-            company: { id: COMPANY_A, name: 'Company A' },
-            advances: [],
-            by_employee: [],
-            totals: [],
-          })
-        : ok(companiesData),
-    )
-    await open()
-    expect(screen.getByText('No advances.')).toBeInTheDocument()
-    expect(screen.getByText('No open advances.')).toBeInTheDocument()
-  })
-})
-
-describe('the cards', () => {
-  it('give outstanding, issued and settled with one line per currency, never added together', async () => {
-    await open()
-    const card = (label: string) => {
-      const el = screen.getByText(label).closest('div')
-      if (!el) throw new Error(`no card ${label}`)
-      return el
-    }
-    const out = card('Total Outstanding').textContent
-    expect(out).toContain('600,000')
-    expect(out).toContain('1,000')
-    expect(out).not.toContain('601,000')
-    const issued = card('Total Issued').textContent
-    expect(issued).toContain('1,700,000')
-    expect(issued).toContain('USD')
-    const settled = card('Total Settled').textContent
-    expect(settled).toContain('1,100,000')
-  })
-
-  it('has a Not Paid Out Yet card with one line per currency that has something waiting', async () => {
-    await open()
-    const label = screen.getByText('Not Paid Out Yet', { selector: 'p' })
-    const card = label.closest('div')
-    if (!card) throw new Error('no card')
-    expect(card.textContent).toContain('4,017,776')
-    // USD has nothing waiting, so it is not listed
-    expect(card.textContent).not.toContain('USD')
-  })
-
-  it('count the open advances and the distinct employees holding one', async () => {
-    await open()
-    // Ann holds an open advance in two currencies: still one employee. Bob has none open.
-    expect(screen.getByTestId('kpi-employees').textContent).toBe('1')
-    expect(screen.getByTestId('kpi-open').textContent).toBe('2')
-  })
-})
-
-describe('the Companies table (system administrators)', () => {
-  it('asks the server for the companies only when the user is a system administrator', async () => {
-    await open()
     expect(calls('/finance/advances/dashboard/companies')).toHaveLength(1)
   })
 
@@ -419,112 +397,21 @@ describe('the Companies table (system administrators)', () => {
     await open()
     expect(calls('/finance/advances/dashboard/companies')).toHaveLength(0)
     expect(screen.queryByText('Companies')).toBeNull()
-    expect(screen.queryByTestId('company-row-co-b-IQD')).toBeNull()
-    // their own company is the only one there is, and the page header already says which
-    expect(screen.queryByTestId('viewing-company')).toBeNull()
-    expect(screen.getByTestId('employee-row-emp-ann-IQD')).toBeInTheDocument()
+    expect(screen.queryByTestId(`company-chip-${AW}`)).toBeNull()
+    // their own company still reads, and says whose it is
+    expect(within(card('IQD')).getByText(NY_NAME)).toBeInTheDocument()
   })
 
-  it('Refresh reloads the employees and the companies together', async () => {
+  it('is left out when the administrator has only one company', async () => {
+    accessible = [{ id: NY, name: NY_NAME }]
     await open()
-    expect(calls('/finance/advances/dashboard')).toHaveLength(1)
-    expect(calls('/finance/advances/dashboard/companies')).toHaveLength(1)
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
     await waitFor(() => {
-      expect(calls('/finance/advances/dashboard')).toHaveLength(2)
+      expect(calls('/finance/advances/dashboard/companies')).toHaveLength(1)
     })
-    expect(calls('/finance/advances/dashboard/companies')).toHaveLength(2)
+    expect(screen.queryByText('Companies')).toBeNull()
   })
 
-  it('has a row per company and currency with advances, issued, settled and outstanding', async () => {
-    await open()
-    const b = screen.getByTestId('company-row-co-b-IQD')
-    expect(b.textContent).toContain('Company B')
-    expect(b.textContent).toContain('1· 1 open')
-    expect(b.textContent).toContain('3,000,000')
-    expect(b.textContent).toContain('1,000,000')
-    expect(b.textContent).toContain('2,000,000')
-    // the other company, in each of its currencies
-    expect(screen.getByTestId('company-row-co-a-IQD')).toBeInTheDocument()
-    expect(screen.getByTestId('company-row-co-a-USD')).toBeInTheDocument()
-  })
-
-  it('shows what is waiting for the cash per company, even in a currency with nothing issued', async () => {
-    await open()
-    const a = within(screen.getByTestId('company-row-co-a-IQD')).getAllByRole('cell')
-    expect(a[2].textContent).toContain('4,017,776')
-    expect(a[2].textContent).toContain('3 waiting')
-    const eur = within(screen.getByTestId('company-row-co-b-EUR')).getAllByRole('cell')
-    expect(eur[1].textContent).toBe('0· 0 open')
-    expect(eur[2].textContent).toContain('40')
-    expect(eur[2].textContent).toContain('1 waiting')
-    // a company with nothing waiting gets a dash
-    expect(
-      within(screen.getByTestId('company-row-co-b-IQD')).getAllByRole('cell')[2].textContent,
-    ).toBe('—')
-  })
-
-  it('marks the company being shown, starting with the session company', async () => {
-    await open()
-    expect(
-      within(screen.getByTestId('company-row-co-a-IQD')).getByText('Showing'),
-    ).toBeInTheDocument()
-    expect(within(screen.getByTestId('company-row-co-b-IQD')).queryByText('Showing')).toBeNull()
-    expect(screen.getByTestId('viewing-company').textContent).toBe('Company A')
-  })
-
-  it("shows another company's employees when its row is chosen, asking the server for exactly that company", async () => {
-    await open()
-    fireEvent.click(
-      within(screen.getByTestId('company-row-co-b-IQD')).getByRole('button', { name: 'Company B' }),
-    )
-    await waitFor(() => {
-      expect(screen.getByTestId('employee-row-emp-carl-IQD')).toBeInTheDocument()
-    })
-    expect(sentConfig('/finance/advances/dashboard')).toEqual({
-      params: { company_id: COMPANY_B },
-    })
-    expect(screen.queryByTestId('employee-row-emp-ann-IQD')).toBeNull()
-    expect(screen.getByTestId('viewing-company').textContent).toBe('Company B')
-    expect(
-      within(screen.getByTestId('company-row-co-b-IQD')).getByText('Showing'),
-    ).toBeInTheDocument()
-    expect(within(screen.getByTestId('company-row-co-a-IQD')).queryByText('Showing')).toBeNull()
-  })
-
-  it("goes back to the session company without sending a company id (the server's default)", async () => {
-    await open()
-    fireEvent.click(
-      within(screen.getByTestId('company-row-co-b-IQD')).getByRole('button', { name: 'Company B' }),
-    )
-    await waitFor(() => {
-      expect(screen.getByTestId('employee-row-emp-carl-IQD')).toBeInTheDocument()
-    })
-    fireEvent.click(
-      within(screen.getByTestId('company-row-co-a-IQD')).getByRole('button', { name: 'Company A' }),
-    )
-    await waitFor(() => {
-      expect(screen.getByTestId('employee-row-emp-ann-IQD')).toBeInTheDocument()
-    })
-    expect(sentConfig('/finance/advances/dashboard')).toEqual({ params: {} })
-  })
-
-  it('shows a refused company as a message, not an empty page', async () => {
-    await open()
-    apiGet.mockImplementation((url: string, config?: { params?: Record<string, string> }) => {
-      if (url === '/finance/advances/dashboard' && config?.params?.company_id === COMPANY_B)
-        return refuse(404, 'Company not found or not accessible to you')
-      return url === '/finance/advances/dashboard' ? ok(dashboardA) : ok(companiesData)
-    })
-    fireEvent.click(
-      within(screen.getByTestId('company-row-co-b-IQD')).getByRole('button', { name: 'Company B' }),
-    )
-    await waitFor(() => {
-      expect(toasts()).toContain('Company not found or not accessible to you')
-    })
-  })
-
-  it('shows why the Companies table could not load', async () => {
+  it('shows why the company list could not load', async () => {
     companiesResponse = () =>
       refuse(403, 'Only a system administrator can see advances across companies')
     await open()
@@ -533,34 +420,261 @@ describe('the Companies table (system administrators)', () => {
     })
     expect(screen.queryByText('Companies')).toBeNull()
   })
+})
 
-  it('is left out when the administrator has no issued advances anywhere', async () => {
-    companiesResponse = () => ok({ companies: [], accessibleCompanies: [] })
+describe('adding companies together', () => {
+  it('asks the server for the ticked companies in ONE request', async () => {
     await open()
-    expect(screen.queryByText('Companies')).toBeNull()
+    await waitFor(() => {
+      expect(chip(AW)).toBeInTheDocument()
+    })
+    await tick(AW)
+    expect(sentIds()).toEqual([AW, NY].sort())
+    expect(box(AW)).toBeChecked()
+    expect(box(NY)).toBeChecked()
+  })
+
+  it('adds the companies together per currency in the cards, and says so', async () => {
+    await open()
+    await waitFor(() => {
+      expect(chip(AW)).toBeInTheDocument()
+    })
+    await tick(AW)
+    const iqd = card('IQD')
+    expect(within(iqd).getByText('2 companies added together')).toBeInTheDocument()
+    expect(within(iqd).getByTestId('outstanding-IQD').textContent).toContain('102,083,112.7')
+    expect(iqd.textContent).toContain('111,000,000') // issued
+    expect(iqd.textContent).toContain('43,784,250') // not paid out yet
+    expect(iqd.textContent).toContain('17 waiting')
+    // open advances and the employees holding them are counted over both companies
+    expect(iqd.textContent).toContain('Open advances: 4 · Employees: 3')
+    // a currency's card never mentions the other currency
+    expect(iqd.textContent).not.toContain('USD')
+    const usd = card('USD')
+    expect(within(usd).getByTestId('outstanding-USD').textContent).toContain('89,730.31')
+    expect(usd.textContent).toContain('2,440')
+    expect(usd.textContent).not.toContain('IQD')
+  })
+
+  it('shows the company on every row once more than one is ticked', async () => {
+    await open()
+    await waitFor(() => {
+      expect(chip(AW)).toBeInTheDocument()
+    })
+    // one company: no Company column
+    expect(screen.queryByRole('columnheader', { name: 'Company' })).toBeNull()
+    await tick(AW)
+    expect(screen.getAllByRole('columnheader', { name: 'Company' }).length).toBeGreaterThanOrEqual(
+      1,
+    )
+    const a = screen.getByTestId(`employee-row-${AW}-emp-a-IQD`)
+    expect(within(a).getByText(AW_NAME)).toBeInTheDocument()
+    const bashar = screen.getByTestId(`employee-row-${NY}-emp-bashar-IQD`)
+    expect(within(bashar).getByText(NY_NAME)).toBeInTheDocument()
+    expect(screen.getByText('Across 2 companies')).toBeInTheDocument()
+  })
+
+  it('lists the open advances of every ticked company, each with its company', async () => {
+    await open()
+    await waitFor(() => {
+      expect(chip(AW)).toBeInTheDocument()
+    })
+    await tick(AW)
+    expect(screen.getByText('AW-ADV-0001')).toBeInTheDocument()
+    expect(screen.getByText('NY-ADV-0001')).toBeInTheDocument()
+  })
+
+  it('adds all three with Select all', async () => {
+    await open()
+    await waitFor(() => {
+      expect(chip(AW)).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Select all' }))
+    await waitFor(() => {
+      expect(card('IQD')).toBeInTheDocument()
+      expect(within(card('IQD')).getByText('3 companies added together')).toBeInTheDocument()
+    })
+    expect(sentIds()).toEqual([AW, NF, NY].sort())
+    for (const id of [AW, NF, NY]) expect(box(id)).toBeChecked()
+    expect(card('IQD').textContent).toContain('55,741,500')
+  })
+
+  it('goes back to the session company alone with "Only my company"', async () => {
+    await open()
+    await waitFor(() => {
+      expect(chip(AW)).toBeInTheDocument()
+    })
+    await tick(AW)
+    fireEvent.click(screen.getByRole('button', { name: 'Only my company' }))
+    await waitFor(() => {
+      expect(within(card('IQD')).getByText(NY_NAME)).toBeInTheDocument()
+    })
+    expect(sentConfig('/finance/advances/dashboard')).toEqual({ params: {} })
+    expect(box(NY)).toBeChecked()
+    expect(box(AW)).not.toBeChecked()
+  })
+
+  it('can drop the session company and look at another one alone', async () => {
+    await open()
+    await waitFor(() => {
+      expect(chip(AW)).toBeInTheDocument()
+    })
+    await tick(AW)
+    await tick(NY)
+    expect(sentIds()).toEqual([AW])
+    expect(within(card('IQD')).getByText(AW_NAME)).toBeInTheDocument()
+    expect(box(NY)).not.toBeChecked()
+  })
+
+  it('keeps at least one company ticked: unticking the last one does nothing', async () => {
+    await open()
+    await waitFor(() => {
+      expect(chip(AW)).toBeInTheDocument()
+    })
+    const before = calls('/finance/advances/dashboard').length
+    fireEvent.click(box(NY))
+    expect(box(NY)).toBeChecked()
+    expect(calls('/finance/advances/dashboard')).toHaveLength(before)
+  })
+
+  it("shows the server's reason when a company is refused, and keeps what it had", async () => {
+    await open()
+    await waitFor(() => {
+      expect(chip(AW)).toBeInTheDocument()
+    })
+    apiGet.mockImplementation((url: string, config?: GetConfig) => {
+      if (url === '/finance/advances/dashboard' && config?.params?.company_ids)
+        return refuse(404, 'Company not found or not accessible to you')
+      return url === '/finance/advances/dashboard'
+        ? ok(R_NY)
+        : ok({ companies: [], accessibleCompanies: accessible })
+    })
+    fireEvent.click(box(AW))
+    await waitFor(() => {
+      expect(toasts()).toContain('Company not found or not accessible to you')
+    })
+    // the figures of the last good answer are still on screen
+    expect(card('IQD').textContent).toContain('101,083,112.7')
+  })
+})
+
+describe('what the cards show', () => {
+  it('has one card per currency with outstanding, open advances, employees, issued, settled, returned and not paid out yet', async () => {
+    await open()
+    const iqd = card('IQD')
+    expect(within(iqd).getByTestId('outstanding-IQD').textContent).toContain('101,083,112.7')
+    expect(iqd.textContent).toContain('Open advances: 3 · Employees: 2')
+    for (const label of ['Issued', 'Settled', 'Returned', 'Not Paid Out Yet'])
+      expect(within(iqd).getByText(label)).toBeInTheDocument()
+    expect(iqd.textContent).toContain('110,000,000')
+    expect(iqd.textContent).toContain('8,916,887.3')
+    expect(iqd.textContent).toContain('35,024,250')
+    expect(iqd.textContent).toContain('12 waiting')
+  })
+
+  it('names the company on a single-company card, and has no "added together"', async () => {
+    await open()
+    expect(within(card('IQD')).getByText(NY_NAME)).toBeInTheDocument()
+    expect(screen.queryByText(/added together/)).toBeNull()
+  })
+
+  it('shows a dash for not paid out yet when nothing is waiting in that currency', async () => {
+    apiGet.mockImplementation((url: string) =>
+      url === '/finance/advances/dashboard'
+        ? ok({
+            ...R_NY,
+            totals: [
+              totals('IQD', {
+                advance_count: 1,
+                open_count: 1,
+                employee_count: 1,
+                total_issued: 5,
+                total_outstanding: 5,
+              }),
+            ],
+          })
+        : ok({ companies: [], accessibleCompanies: accessible }),
+    )
+    await open()
+    const stat = within(card('IQD')).getByText('Not Paid Out Yet').parentElement
+    if (!stat) throw new Error('no stat')
+    expect(stat.textContent).toContain('—')
+  })
+
+  it('has no cards and says so when there are no advances', async () => {
+    apiGet.mockImplementation((url: string) =>
+      url === '/finance/advances/dashboard'
+        ? ok({ companies: [{ id: NY, name: NY_NAME }], advances: [], by_employee: [], totals: [] })
+        : ok({ companies: [], accessibleCompanies: accessible }),
+    )
+    await open()
+    expect(screen.getByText('No advances.')).toBeInTheDocument()
+    expect(screen.getByText('No open advances.')).toBeInTheDocument()
+    expect(screen.queryByTestId('currency-card-IQD')).toBeNull()
+  })
+})
+
+describe('the employee table', () => {
+  it('shows advances and how many are open, not paid out yet, issued, settled, returned and outstanding', async () => {
+    await open()
+    const row = within(screen.getByTestId(`employee-row-${NY}-emp-fernando-IQD`)).getAllByRole(
+      'cell',
+    )
+    // Employee, Advances, Not paid out yet, Issued, Settled, Returned, Outstanding
+    expect(row[0].textContent).toBe('Fernando Kakony')
+    expect(row[1].textContent).toBe('3· 2 open')
+    expect(row[2].textContent).toBe('—')
+    expect(row[3].textContent).toContain('10,000,000')
+    expect(row[4].textContent).toContain('8,916,887.3')
+    expect(row[6].textContent).toContain('1,083,112.7')
+  })
+
+  it('shows an employee whose advances are all waiting for the cash, with nothing issued', async () => {
+    await open()
+    const zain = within(screen.getByTestId(`employee-row-${NY}-emp-zain-IQD`)).getAllByRole('cell')
+    expect(zain[1].textContent).toBe('0· 0 open')
+    expect(zain[2].textContent).toContain('11,099,000')
+    expect(zain[2].textContent).toContain('5 waiting')
+    for (const i of [3, 4, 5, 6]) expect(zain[i].textContent).toContain('0 IQD')
+  })
+
+  it('keeps each currency in its own row', async () => {
+    await open()
+    const fadi = screen.getByTestId(`employee-row-${NY}-emp-fadi-USD`)
+    expect(fadi.textContent).toContain('440')
+    expect(fadi.textContent).not.toContain('IQD')
+  })
+
+  it('explains the not-paid-out column on its header and its card', async () => {
+    await open()
+    const heads = screen.getAllByText('Not Paid Out Yet', { selector: 'th' })
+    expect(heads).toHaveLength(1)
+    expect(heads[0].getAttribute('title')).toMatch(/not part of Issued, Settled or Outstanding/)
   })
 })
 
 describe("another company's open advances", () => {
-  it("are not links (the advance page reads the session's own company) and the page says why", async () => {
+  it('are not links, and the page says why', async () => {
     await open()
-    fireEvent.click(
-      within(screen.getByTestId('company-row-co-b-IQD')).getByRole('button', { name: 'Company B' }),
-    )
     await waitFor(() => {
-      expect(screen.getByText('B-0001')).toBeInTheDocument()
+      expect(chip(AW)).toBeInTheDocument()
     })
+    expect(screen.queryByText('Switch to this company to open an advance.')).toBeNull()
+    await tick(AW)
     expect(screen.getByText('Switch to this company to open an advance.')).toBeInTheDocument()
-    fireEvent.click(screen.getByText('B-0001'))
+    fireEvent.click(screen.getByText('AW-ADV-0001'))
     expect(screen.queryByTestId('path')).toBeNull()
   })
 
-  it("the session company's open advances still open the advance", async () => {
+  it("the session company's open advances still open the advance, even next to another company's", async () => {
     await open()
-    expect(screen.queryByText('Switch to this company to open an advance.')).toBeNull()
-    fireEvent.click(screen.getByText('A-0001'))
     await waitFor(() => {
-      expect(screen.getByTestId('path').textContent).toBe('/finance/advances/adv-1')
+      expect(chip(AW)).toBeInTheDocument()
+    })
+    await tick(AW)
+    fireEvent.click(screen.getByText('NY-ADV-0001'))
+    await waitFor(() => {
+      expect(screen.getByTestId('path').textContent).toBe('/finance/advances/a1')
     })
   })
 
@@ -571,12 +685,23 @@ describe("another company's open advances", () => {
   })
 })
 
-describe('a failed load', () => {
-  it("shows the server's reason instead of an empty page", async () => {
+describe('refresh and failures', () => {
+  it('Refresh reloads the figures and the company list together', async () => {
+    await open()
+    expect(calls('/finance/advances/dashboard')).toHaveLength(1)
+    expect(calls('/finance/advances/dashboard/companies')).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => {
+      expect(calls('/finance/advances/dashboard')).toHaveLength(2)
+    })
+    expect(calls('/finance/advances/dashboard/companies')).toHaveLength(2)
+  })
+
+  it("shows the server's reason when the dashboard cannot load", async () => {
     apiGet.mockImplementation((url: string) =>
       url === '/finance/advances/dashboard'
         ? refuse(500, 'Failed to load dashboard')
-        : ok(companiesData),
+        : ok({ companies: [], accessibleCompanies: accessible }),
     )
     await open()
     expect(toasts()).toContain('Failed to load dashboard')
@@ -586,7 +711,7 @@ describe('a failed load', () => {
     apiGet.mockImplementation((url: string) =>
       url === '/finance/advances/dashboard'
         ? Promise.reject(new Error('network'))
-        : ok(companiesData),
+        : ok({ companies: [], accessibleCompanies: accessible }),
     )
     await open()
     expect(toasts()).toContain('Could not load the advances.')
@@ -599,12 +724,18 @@ describe('Arabic', () => {
       await i18n.changeLanguage('ar')
     })
     await open()
+    await waitFor(() => {
+      expect(chip(AW)).toBeInTheDocument()
+    })
+    await tick(AW)
     expect(screen.getByText('الشركات')).toBeInTheDocument()
-    expect(screen.getByText('إجمالي المصروف')).toBeInTheDocument()
-    expect(screen.getAllByText('لم تُصرف بعد').length).toBeGreaterThan(0)
-    expect(screen.getByTestId('employee-row-emp-eve-IQD').textContent).toContain('1 بانتظار الصرف')
+    expect(screen.getByText('تحديد الكل')).toBeInTheDocument()
+    expect(within(card('IQD')).getByText('مجموع 2 شركات')).toBeInTheDocument()
+    expect(card('IQD').textContent).toContain('السلف المفتوحة: 4')
     expect(document.body.textContent).not.toMatch(/fin\.advDash\./)
-    expect(screen.getByTestId('employee-row-emp-bob-IQD').textContent).toContain('0 مفتوحة')
+    expect(screen.getByTestId(`employee-row-${NY}-emp-zain-IQD`).textContent).toContain(
+      '5 بانتظار الصرف',
+    )
   })
 
   it('has the same keys in both languages for this page', async () => {
