@@ -1282,6 +1282,13 @@ export default function RequisitionDetail() {
     marginBottom: '14px',
   }
 
+  // Once the purchase orders exist (Sourcing) and after, procurement can come back and look at the receipts and photos of what
+  // was bought, in the same window Finance uses. Only when something was actually bought: a requisition covered entirely from
+  // stock has no receipts. During the organizer review the button lives in the review's own strip.
+  const showReceiptsWindow =
+    ['sourcing', 'completed'].includes(req.status) &&
+    req.lines.some((l) => (l.purchases ?? []).length > 0)
+
   // Opens the line's note thread (the same modal the PO page's "+ Note"
   // opens) — used by the Lines table's Notes column.
   const openLineNote = (l: ReqLine) => {
@@ -2499,7 +2506,7 @@ export default function RequisitionDetail() {
 
       {/* The organizer review (migration 329): between Items Bought and Sourcing the organizer double-checks what was bought. */}
       {reviewCtl.active && <OrganizerReviewPanel ctl={reviewCtl} barSlot={reviewBarSlot} />}
-      {photoPip.win && reviewCtl.active && (
+      {photoPip.win && (reviewCtl.active || showReceiptsWindow) && (
         <PhotoPipPortal win={photoPip.win} requisitionId={req.id} />
       )}
 
@@ -2566,7 +2573,8 @@ export default function RequisitionDetail() {
               <div
                 style={{
                   display: 'flex',
-                  justifyContent: reviewCtl.active ? 'space-between' : 'flex-end',
+                  justifyContent:
+                    reviewCtl.active || showReceiptsWindow ? 'space-between' : 'flex-end',
                   alignItems: 'flex-start',
                   gap: '12px',
                   marginBottom: isPhone ? '8px' : '12px',
@@ -2589,6 +2597,9 @@ export default function RequisitionDetail() {
                       <OpenPhotosButton requisitionId={req.id} onOpenFloating={photoPip.open} />
                     )}
                   </div>
+                )}
+                {showReceiptsWindow && (
+                  <OpenPhotosButton requisitionId={req.id} onOpenFloating={photoPip.open} />
                 )}
                 {!(isPhone && reviewCtl.active) && (
                   <ColumnsMenu

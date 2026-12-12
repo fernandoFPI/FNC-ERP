@@ -548,9 +548,93 @@ describe('the requisition page in the organizer review', () => {
       expect(screen.queryByRole('button', { name: 'Receipts & photos ↗' })).toBeNull()
     })
 
-    it('is not offered once the review is over', async () => {
+    it('is not offered at the stages where nothing was bought yet or Items Bought has its own', async () => {
+      for (const status of ['pending_approval', 'approved', 'items_bought']) {
+        const view = await open(status, null)
+        expect(screen.queryByRole('button', { name: 'Receipts & photos ↗' }), status).toBeNull()
+        view.unmount()
+      }
+    })
+  })
+
+  // Procurement comes back to the receipts after the purchase orders exist (Sourcing) and when the requisition is completed.
+  describe('the receipts window after the review', () => {
+    const setWidth = (w: number) => {
+      Object.defineProperty(window, 'innerWidth', { value: w, configurable: true, writable: true })
+    }
+    afterEach(() => {
+      setWidth(1024)
+    })
+
+    it.each(['sourcing', 'completed'])(
+      'is offered in %s and opens the requisition viewer',
+      async (status) => {
+        const popup = vi
+          .spyOn(window, 'open')
+          .mockReturnValue({ closed: true, focus: vi.fn() } as unknown as Window)
+        await open(status, null)
+        const button = screen.getByRole('button', { name: 'Receipts & photos ↗' })
+        // it is above the Lines table beside the Columns menu, not in the review's strip (there is no review any more)
+        expect(screen.queryByTestId('review-summary')).toBeNull()
+        expect(screen.getAllByRole('button', { name: 'Receipts & photos ↗' })).toHaveLength(1)
+        fireEvent.click(button)
+        await waitFor(() => {
+          expect(popup).toHaveBeenCalledTimes(1)
+        })
+        expect(popup.mock.calls[0][0]).toBe('/viewer/requisitions/req-1/photos')
+        popup.mockRestore()
+      },
+    )
+
+    it('is offered on a phone too, where it opens as a tab', async () => {
+      setWidth(390)
+      const popup = vi
+        .spyOn(window, 'open')
+        .mockReturnValue({ closed: true, focus: vi.fn() } as unknown as Window)
       await open('sourcing', null)
-      expect(screen.queryByRole('button', { name: 'Receipts & photos ↗' })).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Receipts & photos ↗' }))
+      await waitFor(() => {
+        expect(popup).toHaveBeenCalledTimes(1)
+      })
+      expect(popup.mock.calls[0][0]).toBe('/viewer/requisitions/req-1/photos')
+      popup.mockRestore()
+    })
+
+    it.each(['sourcing', 'completed'])(
+      'is not offered in %s when nothing was bought (all covered from stock)',
+      async (status) => {
+        lineOver = { purchases: [] }
+        await open(status, null)
+        expect(screen.queryByRole('button', { name: 'Receipts & photos ↗' })).toBeNull()
+      },
+    )
+
+    it('is offered when only one of several lines was bought', async () => {
+      mockReq('sourcing', null)
+      // two lines: the first has nothing bought, the second does
+      const base = mockUseQuery.getMockImplementation()
+      if (!base) throw new Error('no mock')
+      const withBought = lineBase()
+      mockUseQuery.mockImplementation(
+        (doc: unknown, opts?: { variables?: Record<string, unknown> }) => {
+          const res = base(doc, opts) as { data?: { requisition?: { lines: unknown[] } } }
+          if (res.data?.requisition)
+            res.data.requisition.lines = [
+              { ...lineBase(), id: 'line-0', purchases: [] },
+              withBought,
+            ]
+          return res
+        },
+      )
+      const RequisitionDetail = (await import('../RequisitionDetail')).default
+      render(
+        <MemoryRouter initialEntries={['/procurement/requisitions/req-1']}>
+          <ThemeProvider>
+            <RequisitionDetail />
+          </ThemeProvider>
+        </MemoryRouter>,
+      )
+      expect(screen.getByRole('button', { name: 'Receipts & photos ↗' })).toBeInTheDocument()
     })
   })
 
