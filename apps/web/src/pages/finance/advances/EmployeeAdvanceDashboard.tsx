@@ -32,6 +32,8 @@ interface EmployeeRollup {
   currency_code: string
   advance_count: number
   open_count: number
+  waiting_count: number
+  total_waiting: number
   total_issued: number
   total_settled: number
   total_returned: number
@@ -43,6 +45,8 @@ interface CurrencyTotals {
   advance_count: number
   open_count: number
   employee_count: number
+  waiting_count: number
+  total_waiting: number
   total_issued: number
   total_settled: number
   total_returned: number
@@ -169,12 +173,13 @@ export default function EmployeeAdvanceDashboard() {
   )
 
   // one line per currency, never added across currencies
-  const perCurrency = (pick: (c: CurrencyTotals) => number, colored = false) =>
-    totals.length === 0 ? (
+  const perCurrency = (pick: (c: CurrencyTotals) => number, colored = false, skipZero = false) => {
+    const list = skipZero ? totals.filter((c) => Number(pick(c)) !== 0) : totals
+    return list.length === 0 ? (
       <span style={{ color: theme.textSecondary }}>—</span>
     ) : (
       <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-        {totals.map((c) => (
+        {list.map((c) => (
           <AmountDisplay
             key={c.currency_code}
             amount={Number(pick(c))}
@@ -184,6 +189,21 @@ export default function EmployeeAdvanceDashboard() {
           />
         ))}
       </div>
+    )
+  }
+
+  // Requested or approved, but the cash has not been handed over yet: its own figure, never part of issued, settled or
+  // outstanding.
+  const waitingCell = (count: number, amount: number, currency: string) =>
+    count === 0 ? (
+      <span style={{ color: theme.textSecondary }}>—</span>
+    ) : (
+      <>
+        <AmountDisplay amount={Number(amount)} currency={currency} size="sm" />
+        <div style={{ fontSize: '11px', color: theme.textSecondary }}>
+          {t('fin.advDash.nWaiting', { n: count })}
+        </div>
+      </>
     )
 
   const kpiLabel: React.CSSProperties = {
@@ -239,6 +259,9 @@ export default function EmployeeAdvanceDashboard() {
                 >
                   <th style={th('start')}>{t('fin.advDash.company')}</th>
                   <th style={th('end')}>{t('fin.advDash.advances')}</th>
+                  <th style={th('end')} title={t('fin.advDash.notPaidYetHint')}>
+                    {t('fin.advDash.notPaidYet')}
+                  </th>
                   <th style={th('end')}>{t('fin.advDash.issued')}</th>
                   <th style={th('end')}>{t('fin.advDash.settled')}</th>
                   <th style={th('end')}>{t('fin.advDash.returned')}</th>
@@ -296,6 +319,9 @@ export default function EmployeeAdvanceDashboard() {
                         <span style={{ marginInlineStart: '6px' }}>
                           · {t('fin.advDash.nOpen', { n: c.open_count })}
                         </span>
+                      </td>
+                      <td style={{ padding: '9px 12px', textAlign: 'end' }}>
+                        {waitingCell(c.waiting_count, c.total_waiting, c.currency_code)}
                       </td>
                       <td style={{ padding: '9px 12px', textAlign: 'end' }}>
                         <AmountDisplay
@@ -365,6 +391,12 @@ export default function EmployeeAdvanceDashboard() {
           {perCurrency((c) => c.total_settled)}
         </Card>
         <Card padding="sm">
+          <p style={kpiLabel} title={t('fin.advDash.notPaidYetHint')}>
+            {t('fin.advDash.notPaidYet')}
+          </p>
+          {perCurrency((c) => c.total_waiting, false, true)}
+        </Card>
+        <Card padding="sm">
           <p style={kpiLabel}>{t('fin.advDash.employeesHoldingAdvances')}</p>
           <p style={kpiNumber} data-testid="kpi-employees">
             {employeeCount}
@@ -389,6 +421,9 @@ export default function EmployeeAdvanceDashboard() {
               >
                 <th style={th('start')}>{t('fin.advDash.employee')}</th>
                 <th style={th('end')}>{t('fin.advDash.advances')}</th>
+                <th style={th('end')} title={t('fin.advDash.notPaidYetHint')}>
+                  {t('fin.advDash.notPaidYet')}
+                </th>
                 <th style={th('end')}>{t('fin.advDash.issued')}</th>
                 <th style={th('end')}>{t('fin.advDash.settled')}</th>
                 <th style={th('end')}>{t('fin.advDash.returned')}</th>
@@ -396,8 +431,8 @@ export default function EmployeeAdvanceDashboard() {
               </tr>
             </thead>
             <tbody>
-              {loading && empty(6, t('fin.advDash.loading'))}
-              {!loading && !data?.by_employee.length && empty(6, t('fin.advDash.noIssuedAdvances'))}
+              {loading && empty(7, t('fin.advDash.loading'))}
+              {!loading && !data?.by_employee.length && empty(7, t('fin.advDash.noIssuedAdvances'))}
               {data?.by_employee.map((e) => (
                 <tr
                   key={`${e.employee_id}-${e.currency_code}`}
@@ -412,6 +447,9 @@ export default function EmployeeAdvanceDashboard() {
                     <span style={{ marginInlineStart: '6px' }}>
                       · {t('fin.advDash.nOpen', { n: e.open_count })}
                     </span>
+                  </td>
+                  <td style={{ padding: '9px 12px', textAlign: 'end' }}>
+                    {waitingCell(e.waiting_count, e.total_waiting, e.currency_code)}
                   </td>
                   <td style={{ padding: '9px 12px', textAlign: 'end' }}>
                     <AmountDisplay

@@ -1414,11 +1414,15 @@ employeeAdvancesRouter.put(
 
 // ─── Company-wide outstanding dashboard ─────────────────────────────────────
 
-// "Issued" = the cash was paid out to the employee: still open for settlement, or fully settled. (Rejected, pending,
-// awaiting-issue and cancelled advances never reached the employee, so they count nowhere here.) The employee table counts
+// "Issued" = the cash was paid out to the employee: still open for settlement, or fully settled. The employee table counts
 // every issued advance, so an employee whose advances are all settled still shows what they were given and settled.
+// "Waiting" = requested or approved but the cash has not been handed over yet (pending approval, awaiting cash issue). It is
+// shown as its own figure and is NEVER part of issued, settled or outstanding: no cash has left yet. Without it an employee
+// whose advances are all waiting vanished from the dashboard. Rejected, cancelled and draft advances count nowhere here.
 const ISSUED_ADVANCE_STATUSES_SQL = `('approved','partially_settled','settled')`
 const OPEN_ADVANCE_STATUSES_SQL = `('approved','partially_settled')`
+const WAITING_ADVANCE_STATUSES_SQL = `('pending_approval','pending_issue')`
+const COUNTED_ADVANCE_STATUSES_SQL = `('pending_approval','pending_issue','approved','partially_settled','settled')`
 
 const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -1495,30 +1499,34 @@ employeeAdvancesRouter.get(
         // employee's advances regardless of currency would silently blend them.
         query(
           `SELECT employee_id, employee_name, currency_code,
-                  COUNT(*)::INT AS advance_count,
+                  (COUNT(*) FILTER (WHERE status IN ${ISSUED_ADVANCE_STATUSES_SQL}))::INT AS advance_count,
                   (COUNT(*) FILTER (WHERE status IN ${OPEN_ADVANCE_STATUSES_SQL}))::INT AS open_count,
-                  COALESCE(SUM(amount),0) AS total_issued,
-                  COALESCE(SUM(settled_amount),0) AS total_settled,
-                  COALESCE(SUM(returned_amount),0) AS total_returned,
-                  COALESCE(SUM(outstanding_amount),0) AS total_outstanding
+                  (COUNT(*) FILTER (WHERE status IN ${WAITING_ADVANCE_STATUSES_SQL}))::INT AS waiting_count,
+                  COALESCE(SUM(amount) FILTER (WHERE status IN ${WAITING_ADVANCE_STATUSES_SQL}),0) AS total_waiting,
+                  COALESCE(SUM(amount) FILTER (WHERE status IN ${ISSUED_ADVANCE_STATUSES_SQL}),0) AS total_issued,
+                  COALESCE(SUM(settled_amount) FILTER (WHERE status IN ${ISSUED_ADVANCE_STATUSES_SQL}),0) AS total_settled,
+                  COALESCE(SUM(returned_amount) FILTER (WHERE status IN ${ISSUED_ADVANCE_STATUSES_SQL}),0) AS total_returned,
+                  COALESCE(SUM(outstanding_amount) FILTER (WHERE status IN ${ISSUED_ADVANCE_STATUSES_SQL}),0) AS total_outstanding
            FROM employee_advances
-           WHERE company_id=$1 AND status IN ${ISSUED_ADVANCE_STATUSES_SQL}
+           WHERE company_id=$1 AND status IN ${COUNTED_ADVANCE_STATUSES_SQL}
              AND ($2::text IS NULL OR currency_code=$2)
            GROUP BY employee_id, employee_name, currency_code
-           ORDER BY currency_code, total_outstanding DESC, total_issued DESC, employee_name`,
+           ORDER BY currency_code, total_outstanding DESC, total_issued DESC, total_waiting DESC, employee_name`,
           [companyId, requestedCurrency],
         ),
         query(
           `SELECT currency_code,
-                  COUNT(*)::INT AS advance_count,
+                  (COUNT(*) FILTER (WHERE status IN ${ISSUED_ADVANCE_STATUSES_SQL}))::INT AS advance_count,
                   (COUNT(*) FILTER (WHERE status IN ${OPEN_ADVANCE_STATUSES_SQL}))::INT AS open_count,
+                  (COUNT(*) FILTER (WHERE status IN ${WAITING_ADVANCE_STATUSES_SQL}))::INT AS waiting_count,
                   (COUNT(DISTINCT employee_id) FILTER (WHERE status IN ${OPEN_ADVANCE_STATUSES_SQL}))::INT AS employee_count,
-                  COALESCE(SUM(amount),0) AS total_issued,
-                  COALESCE(SUM(settled_amount),0) AS total_settled,
-                  COALESCE(SUM(returned_amount),0) AS total_returned,
-                  COALESCE(SUM(outstanding_amount),0) AS total_outstanding
+                  COALESCE(SUM(amount) FILTER (WHERE status IN ${WAITING_ADVANCE_STATUSES_SQL}),0) AS total_waiting,
+                  COALESCE(SUM(amount) FILTER (WHERE status IN ${ISSUED_ADVANCE_STATUSES_SQL}),0) AS total_issued,
+                  COALESCE(SUM(settled_amount) FILTER (WHERE status IN ${ISSUED_ADVANCE_STATUSES_SQL}),0) AS total_settled,
+                  COALESCE(SUM(returned_amount) FILTER (WHERE status IN ${ISSUED_ADVANCE_STATUSES_SQL}),0) AS total_returned,
+                  COALESCE(SUM(outstanding_amount) FILTER (WHERE status IN ${ISSUED_ADVANCE_STATUSES_SQL}),0) AS total_outstanding
            FROM employee_advances
-           WHERE company_id=$1 AND status IN ${ISSUED_ADVANCE_STATUSES_SQL}
+           WHERE company_id=$1 AND status IN ${COUNTED_ADVANCE_STATUSES_SQL}
              AND ($2::text IS NULL OR currency_code=$2)
            GROUP BY currency_code
            ORDER BY currency_code`,
@@ -1569,16 +1577,18 @@ employeeAdvancesRouter.get(
         ),
         query(
           `SELECT c.id AS company_id, c.name AS company_name, a.currency_code,
-                  COUNT(*)::INT AS advance_count,
+                  (COUNT(*) FILTER (WHERE a.status IN ${ISSUED_ADVANCE_STATUSES_SQL}))::INT AS advance_count,
                   (COUNT(*) FILTER (WHERE a.status IN ${OPEN_ADVANCE_STATUSES_SQL}))::INT AS open_count,
+                  (COUNT(*) FILTER (WHERE a.status IN ${WAITING_ADVANCE_STATUSES_SQL}))::INT AS waiting_count,
                   (COUNT(DISTINCT a.employee_id) FILTER (WHERE a.status IN ${OPEN_ADVANCE_STATUSES_SQL}))::INT AS employee_count,
-                  COALESCE(SUM(a.amount),0) AS total_issued,
-                  COALESCE(SUM(a.settled_amount),0) AS total_settled,
-                  COALESCE(SUM(a.returned_amount),0) AS total_returned,
-                  COALESCE(SUM(a.outstanding_amount),0) AS total_outstanding
+                  COALESCE(SUM(a.amount) FILTER (WHERE a.status IN ${WAITING_ADVANCE_STATUSES_SQL}),0) AS total_waiting,
+                  COALESCE(SUM(a.amount) FILTER (WHERE a.status IN ${ISSUED_ADVANCE_STATUSES_SQL}),0) AS total_issued,
+                  COALESCE(SUM(a.settled_amount) FILTER (WHERE a.status IN ${ISSUED_ADVANCE_STATUSES_SQL}),0) AS total_settled,
+                  COALESCE(SUM(a.returned_amount) FILTER (WHERE a.status IN ${ISSUED_ADVANCE_STATUSES_SQL}),0) AS total_returned,
+                  COALESCE(SUM(a.outstanding_amount) FILTER (WHERE a.status IN ${ISSUED_ADVANCE_STATUSES_SQL}),0) AS total_outstanding
              FROM employee_advances a
              JOIN companies c ON c.id = a.company_id
-            WHERE a.status IN ${ISSUED_ADVANCE_STATUSES_SQL}
+            WHERE a.status IN ${COUNTED_ADVANCE_STATUSES_SQL}
               AND a.company_id IN (
                 SELECT company_id FROM user_company_roles
                  WHERE user_id=$1 AND role='system_admin' AND is_active=true)
