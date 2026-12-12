@@ -371,6 +371,136 @@ describe('reading another company', () => {
   })
 })
 
+describe('several companies at once (company_ids)', () => {
+  interface MultiData {
+    company: { id: string; name: string }
+    companies: { id: string; name: string }[]
+    by_employee: (EmployeeRow & { company_id: string; company_name: string; employee_id: string })[]
+    advances: { company_id: string; company_name: string; currency_code: string; status: string }[]
+    totals: (Totals & { returned?: never; total_returned: string })[]
+  }
+  const both = () => `${companyA},${companyB}`
+  const names = (d: MultiData) => d.companies.map((c) => c.name.slice(PREFIX.length))
+  const body = (res: { body: { data: MultiData } }) => res.body.data
+
+  it('adds the ticked companies together per currency, and never across currencies', async () => {
+    const res = await dashboard(sysAdminToken, { company_ids: both() })
+    expect(res.status).toBe(200)
+    const d = body(res)
+    expect(names(d)).toEqual(['Company A', 'Company B'])
+    expect(d.totals.map((t) => t.currency_code)).toEqual(['EUR', 'IQD', 'USD'])
+    const iqd = d.totals.find((t) => t.currency_code === 'IQD')!
+    // A: 3 issued, 1 open, Ann holds one; B: 1 issued, 1 open, Carl holds one
+    expect(iqd).toMatchObject({ advance_count: 4, open_count: 2, waiting_count: 3, employee_count: 2 })
+    expect(num(iqd.total_issued)).toBe(4_700_000)
+    expect(num(iqd.total_settled)).toBe(2_100_000)
+    expect(num(iqd.total_outstanding)).toBe(2_600_000)
+    expect(num(iqd.total_waiting)).toBe(4_017_776)
+    const usd = d.totals.find((t) => t.currency_code === 'USD')!
+    expect(usd).toMatchObject({ advance_count: 2, open_count: 2, waiting_count: 0, employee_count: 2 })
+    expect(num(usd.total_issued)).toBe(1_500)
+    expect(num(usd.total_settled)).toBe(100)
+    expect(num(usd.total_returned)).toBe(50)
+    expect(num(usd.total_outstanding)).toBe(1_350)
+    // a currency only one company has stays its own line
+    const eur = d.totals.find((t) => t.currency_code === 'EUR')!
+    expect(eur).toMatchObject({ advance_count: 0, waiting_count: 1 })
+    expect(num(eur.total_waiting)).toBe(40)
+  })
+
+  it('names the company on every employee row, and never merges two companies into one row', async () => {
+    const d = body(await dashboard(sysAdminToken, { company_ids: both() }))
+    const ann = d.by_employee.find((r) => r.employee_name === 'Ann Dash' && r.currency_code === 'IQD')!
+    const carl = d.by_employee.find((r) => r.employee_name === 'Carl Dash' && r.currency_code === 'IQD')!
+    expect(ann).toMatchObject({ company_id: companyA, company_name: `${PREFIX}Company A` })
+    expect(carl).toMatchObject({ company_id: companyB, company_name: `${PREFIX}Company B` })
+    expect(num(carl.total_outstanding)).toBe(2_000_000)
+    // every row belongs to exactly one of the two companies
+    expect(d.by_employee.every((r) => r.company_id === companyA || r.company_id === companyB)).toBe(true)
+    // sorted by currency, then by what is still outstanding, biggest first
+    const iqd = d.by_employee.filter((r) => r.currency_code === 'IQD').map((r) => r.employee_name)
+    expect(iqd).toEqual(['Carl Dash', 'Ann Dash', 'Bob Dash', 'Eve Dash'])
+  })
+
+  it('lists the open advances of every ticked company, each with its company name', async () => {
+    const d = body(await dashboard(sysAdminToken, { company_ids: both() }))
+    expect(d.advances.map((a) => `${a.currency_code}:${a.company_name.slice(PREFIX.length)}:${a.status}`)).toEqual([
+      'IQD:Company B:approved',
+      'IQD:Company A:partially_settled',
+      'USD:Company A:approved',
+      'USD:Company B:partially_settled',
+    ])
+    expect(d.advances.every((a) => a.company_id === companyA || a.company_id === companyB)).toBe(true)
+  })
+
+  it("does not include the session's company unless it is asked for", async () => {
+    const d = body(await dashboard(sysAdminToken, { company_ids: companyB }))
+    expect(names(d)).toEqual(['Company B'])
+    expect(d.by_employee.some((r) => r.company_id === companyA)).toBe(false)
+    expect(num(d.totals.find((t) => t.currency_code === 'IQD')!.total_issued)).toBe(3_000_000)
+  })
+
+  it('treats the session company on its own, an empty list and a repeated id as the plain dashboard', async () => {
+    const plain = body(await dashboard(sysAdminToken))
+    for (const q of [{ company_ids: companyA }, { company_ids: '' }, { company_ids: `${companyA},${companyA}` }]) {
+      const d = body(await dashboard(sysAdminToken, q))
+      expect(names(d)).toEqual(['Company A'])
+      expect(d.totals).toEqual(plain.totals)
+    }
+  })
+
+  it('counts a company once however many times it is named, and accepts capital letters in the id', async () => {
+    const d = body(await dashboard(sysAdminToken, { company_ids: `${companyA},${companyB},${companyB.toUpperCase()},${companyA}` }))
+    expect(names(d)).toEqual(['Company A', 'Company B'])
+    expect(num(d.totals.find((t) => t.currency_code === 'IQD')!.total_issued)).toBe(4_700_000)
+  })
+
+  it('reports the currencies of the companies asked for', async () => {
+    const one = (await dashboard(sysAdminToken, { company_ids: companyA })).body.data as { availableCurrencies: string[] }
+    expect(one.availableCurrencies).toEqual(['IQD', 'USD'])
+    const two = (await dashboard(sysAdminToken, { company_ids: both() })).body.data as { availableCurrencies: string[] }
+    expect(two.availableCurrencies).toEqual(['EUR', 'IQD', 'USD'])
+  })
+
+  it('also reads the company_id an older browser tab sends, together with company_ids', async () => {
+    const d = body(await dashboard(sysAdminToken, { company_ids: companyA, company_id: companyB }))
+    expect(names(d)).toEqual(['Company A', 'Company B'])
+  })
+
+  it('refuses the WHOLE request when one company is one the administrator has no role in, and returns nothing', async () => {
+    const res = await dashboard(sysAdminToken, { company_ids: `${companyA},${companyB},${companyC}` })
+    expect(res.status).toBe(404)
+    expect(res.body.error.code).toBe('NOT_FOUND')
+    const text = JSON.stringify(res.body)
+    for (const who of ['Ann', 'Carl', 'Dina', PREFIX]) expect(text).not.toContain(who)
+  })
+
+  it('refuses the whole request when the administrator\'s role in one company is switched off', async () => {
+    expect((await dashboard(sysAdminInactiveBToken, { company_ids: both() })).status).toBe(404)
+    // their own company alone is still fine
+    expect((await dashboard(sysAdminInactiveBToken, { company_ids: companyA })).status).toBe(200)
+  })
+
+  it('refuses a malformed id in the list without asking the database', async () => {
+    expect((await dashboard(sysAdminToken, { company_ids: `${companyB},not-a-uuid` })).status).toBe(404)
+  })
+
+  it('refuses a list of more than 20 companies', async () => {
+    const many = Array.from({ length: 21 }, (_, i) => `f0000000-0000-0000-0000-${String(i).padStart(12, '0')}`).join(',')
+    const res = await dashboard(sysAdminToken, { company_ids: many })
+    expect(res.status).toBe(400)
+    expect(res.body.error.code).toBe('VALIDATION_ERROR')
+  })
+
+  it('refuses anyone who is not a system administrator more than their own company', async () => {
+    const res = await dashboard(companyAdminToken, { company_ids: both() })
+    expect(res.status).toBe(403)
+    expect(res.body.error.code).toBe('FORBIDDEN')
+    expect(JSON.stringify(res.body)).not.toContain('Carl')
+    expect((await dashboard(companyAdminToken, { company_ids: companyA })).status).toBe(200)
+  })
+})
+
 describe('GET /finance/advances/dashboard/companies', () => {
   interface CompanyRow {
     company_id: string
