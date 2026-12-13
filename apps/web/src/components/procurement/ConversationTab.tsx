@@ -48,6 +48,7 @@ const PERSON_DETAIL_KEYS: Record<string, string> = {
   'PO Admin': 'convo.personPoAdmin',
   Administrator: 'convo.personAdmin',
   'Took part': 'convo.personTookPart',
+  Factory: 'convo.personFactory',
 }
 
 /** A file sent with a message: a button that asks for a short-lived download link and opens it. */

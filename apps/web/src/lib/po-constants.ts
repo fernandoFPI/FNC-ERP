@@ -155,6 +155,12 @@ export const PO_POSITIONS = [
     description:
       'Manages PO Position assignments company-wide. Project/department scope has no effect on this position — it always acts company-wide.',
   },
+  {
+    key: 'factory_job_manager',
+    label: 'Factory Job Manager',
+    description:
+      'In the factory company only, held company-wide: accepts or returns the jobs other companies ask the factory to make, and marks them done.',
+  },
 ] as const
 
 export type POPosition = (typeof PO_POSITIONS)[number]['key']

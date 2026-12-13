@@ -227,7 +227,6 @@ import {
 } from '../../../graphql/projects'
 import { PROJECT_RESOURCE_LOADING_QUERY } from '../../../graphql/_known-broken'
 import { PURCHASE_ORDERS_QUERY } from '../../../graphql/procurement'
-import { MANUFACTURING_REQUESTS_QUERY } from '../../../graphql/manufacturing-requests'
 import { useTheme } from '../../../theme/ThemeContext'
 import { usePermission } from '../../../hooks/usePermission'
 import { resolveProjectCapability } from '../../../hooks/useProjectCapability'
@@ -240,7 +239,6 @@ import { TabBar } from '../../../components/ui/TabBar'
 import { RevisionHistory } from '../../../components/ui/RevisionHistory'
 import { ProjectStatusBar } from '../../../components/projects/ProjectStatusBar'
 import { StageEditDrawer } from '../../../components/projects/StageEditDrawer'
-import { ManufacturingRequestForm } from '../components/ManufacturingRequestForm'
 import { formatCurrency } from '../../../lib/format'
 import { api } from '../../../lib/axios'
 import {
@@ -321,7 +319,7 @@ import { SearchableSelect } from '../../../components/ui/SearchableSelect'
 import { Modal } from '../../../components/ui/Modal'
 import { Table, type Column } from '../../../components/ui/Table'
 import JSZip from 'jszip'
-import type { AcceptHandoverCertificateMutation, AcceptHandoverCertificateMutationVariables, AddDailyReportMachineryMutation, AddDailyReportMachineryMutationVariables, AddDocCommentMutation, AddDocCommentMutationVariables, AddEngClientCommentMutation, AddEngClientCommentMutationVariables, AddProjectBudgetMutation, AddProjectBudgetMutationVariables, AddPunchPhotoMutation, AddPunchPhotoMutationVariables, AddRiskReviewMutation, AddRiskReviewMutationVariables, AddVoDrawingMutation, AddVoDrawingMutationVariables, AdminSetPhaseMutation, AdminSetPhaseMutationVariables, AdminSetProjectStatusMutation, AdminSetProjectStatusMutationVariables, ApplyBaselineMutation, ApplyBaselineMutationVariables, ApproveBidMutation, ApproveBidMutationVariables, ApproveVariationOrderMutation, ApproveVariationOrderMutationVariables, AssignResourceMutation, AssignResourceMutationVariables, AttachDailyReportMachineryPhotoMutation, AttachDailyReportMachineryPhotoMutationVariables, BidCommercialSummaryQuery, BidCommercialSummaryQueryVariables, BidCostItemsQuery, BidCostItemsQueryVariables, BidDeliverablesQuery, BidDeliverablesQueryVariables, BidPackageFilesQuery, BidPackageFilesQueryVariables, BidSupplierQuotationsQuery, BidSupplierQuotationsQueryVariables, BulkImportActivitiesMutation, BulkImportActivitiesMutationVariables, ClientDocumentsQuery, ClientDocumentsQueryVariables, CloseEngClientCommentMutation, CloseEngClientCommentMutationVariables, CloseMeetingMutation, CloseMeetingMutationVariables, CreateActivityMutation, CreateActivityMutationVariables, CreateBaselineMutation, CreateBaselineMutationVariables, CreateBidDeliverableMutation, CreateBidDeliverableMutationVariables, CreateBidSupplierQuotationMutation, CreateBidSupplierQuotationMutationVariables, CreateClientBillingMutation, CreateClientBillingMutationVariables, CreateCommittedCostMutation, CreateCommittedCostMutationVariables, CreateContractMilestoneMutation, CreateContractMilestoneMutationVariables, CreateCostCodeMutation, CreateCostCodeMutationVariables, CreateDailyReportMutation, CreateDailyReportMutationVariables, CreateDependencyMutation, CreateDependencyMutationVariables, CreateEngineeringDocMutation, CreateEngineeringDocMutationVariables, CreateEquipmentLogMutation, CreateEquipmentLogMutationVariables, CreateHandoverCertificateMutation, CreateHandoverCertificateMutationVariables, CreateHandoverItemMutation, CreateHandoverItemMutationVariables, CreateHseRecordMutation, CreateHseRecordMutationVariables, CreateInspectionRequestMutation, CreateInspectionRequestMutationVariables, CreateLaborEntryMutation, CreateLaborEntryMutationVariables, CreateMeetingActionMutation, CreateMeetingActionMutationVariables, CreateMeetingMutation, CreateMeetingMutationVariables, CreateProjectContractMutation, CreateProjectContractMutationVariables, CreateProjectItpMutation, CreateProjectItpMutationVariables, CreateProjectNcrMutation, CreateProjectNcrMutationVariables, CreateProjectRfiMutation, CreateProjectRfiMutationVariables, CreatePunchItemMutation, CreatePunchItemMutationVariables, CreateResourceMutation, CreateResourceMutationVariables, CreateRiskMutation, CreateRiskMutationVariables, CreateSiteInstructionMutation, CreateSiteInstructionMutationVariables, CreateSubcontractMutation, CreateSubcontractMutationVariables, CreateVariationOrderMutation, CreateVariationOrderMutationVariables, CreateVoCorrespondenceMutation, CreateVoCorrespondenceMutationVariables, CreateVoCostItemMutation, CreateVoCostItemMutationVariables, CreateWbsNodeMutation, CreateWbsNodeMutationVariables, DeleteActivityMutation, DeleteActivityMutationVariables, DeleteBaselineMutation, DeleteBaselineMutationVariables, DeleteBidDeliverableFileMutation, DeleteBidDeliverableFileMutationVariables, DeleteBidDeliverableMutation, DeleteBidDeliverableMutationVariables, DeleteBidPackageFileMutation, DeleteBidPackageFileMutationVariables, DeleteBidSupplierQuotationMutation, DeleteBidSupplierQuotationMutationVariables, DeleteCalendarDayMutation, DeleteCalendarDayMutationVariables, DeleteClientBillingMutation, DeleteClientBillingMutationVariables, DeleteClientDocumentMutation, DeleteClientDocumentMutationVariables, DeleteCommittedCostMutation, DeleteCommittedCostMutationVariables, DeleteContractMilestoneMutation, DeleteContractMilestoneMutationVariables, DeleteCostCodeMutation, DeleteCostCodeMutationVariables, DeleteDailyReportFileMutation, DeleteDailyReportFileMutationVariables, DeleteDailyReportMachineryMutation, DeleteDailyReportMachineryMutationVariables, DeleteDailyReportMutation, DeleteDailyReportMutationVariables, DeleteDependencyMutation, DeleteDependencyMutationVariables, DeleteDocCommentMutation, DeleteDocCommentMutationVariables, DeleteEngineeringDocMutation, DeleteEngineeringDocMutationVariables, DeleteEquipmentLogMutation, DeleteEquipmentLogMutationVariables, DeleteHandoverCertFileMutation, DeleteHandoverCertFileMutationVariables, DeleteHandoverCertificateMutation, DeleteHandoverCertificateMutationVariables, DeleteHandoverItemMutation, DeleteHandoverItemMutationVariables, DeleteHseFileMutation, DeleteHseFileMutationVariables, DeleteHseRecordMutation, DeleteHseRecordMutationVariables, DeleteInspectionRequestMutation, DeleteInspectionRequestMutationVariables, DeleteIrFileMutation, DeleteIrFileMutationVariables, DeleteLaborEntryMutation, DeleteLaborEntryMutationVariables, DeleteMeetingActionMutation, DeleteMeetingActionMutationVariables, DeleteMeetingMutation, DeleteMeetingMutationVariables, DeleteNcrFileMutation, DeleteNcrFileMutationVariables, DeleteProjectItpMutation, DeleteProjectItpMutationVariables, DeleteProjectNcrMutation, DeleteProjectNcrMutationVariables, DeleteProjectRfiMutation, DeleteProjectRfiMutationVariables, DeletePunchItemMutation, DeletePunchItemMutationVariables, DeletePunchPhotoMutation, DeletePunchPhotoMutationVariables, DeleteResourceMutation, DeleteResourceMutationVariables, DeleteRfiFileMutation, DeleteRfiFileMutationVariables, DeleteRiskMutation, DeleteRiskMutationVariables, DeleteSiFileMutation, DeleteSiFileMutationVariables, DeleteSiteInstructionMutation, DeleteSiteInstructionMutationVariables, DeleteSubcontractMutation, DeleteSubcontractMutationVariables, DeleteVariationOrderMutation, DeleteVariationOrderMutationVariables, DeleteVoCorrespondenceMutation, DeleteVoCorrespondenceMutationVariables, DeleteVoCostItemMutation, DeleteVoCostItemMutationVariables, DeleteWbsNodeMutation, DeleteWbsNodeMutationVariables, DocCommentsQuery, DocCommentsQueryVariables, EngClientCommentsQuery, EngClientCommentsQueryVariables, EngineeringDocumentsQuery, EngineeringDocumentsQueryVariables, IfcDocumentsQuery, IfcDocumentsQueryVariables, IssueHandoverCertificateMutation, IssueHandoverCertificateMutationVariables, IssueMeetingMutation, IssueMeetingMutationVariables, LevelResourcesMutation, LevelResourcesMutationVariables, LifecycleConfigQuery, LifecycleConfigQueryVariables, ManufacturingRequestsQuery, ManufacturingRequestsQueryVariables, MaterialIssuesQuery, MaterialIssuesQueryVariables, PerformDocWorkflowActionMutation, PerformDocWorkflowActionMutationVariables, PmSignPunchMutation, PmSignPunchMutationVariables, ProjectActivitiesQuery, ProjectActivitiesQueryVariables, ProjectBaselinesQuery, ProjectBaselinesQueryVariables, ProjectCashFlowQuery, ProjectCashFlowQueryVariables, ProjectClientBillingsQuery, ProjectClientBillingsQueryVariables, ProjectCommittedCostsQuery, ProjectCommittedCostsQueryVariables, ProjectContractsQuery, ProjectContractsQueryVariables, ProjectCostCodesQuery, ProjectCostCodesQueryVariables, ProjectCostForecastQuery, ProjectCostForecastQueryVariables, ProjectCostSummaryQuery, ProjectCostSummaryQueryVariables, ProjectDailyReportsQuery, ProjectDailyReportsQueryVariables, ProjectDrawingsQuery, ProjectDrawingsQueryVariables, ProjectEquipmentLogQuery, ProjectEquipmentLogQueryVariables, ProjectEvmQuery, ProjectEvmQueryVariables, ProjectHandoverQuery, ProjectHandoverQueryVariables, ProjectHseRecordsQuery, ProjectHseRecordsQueryVariables, ProjectInspectionRequestsQuery, ProjectInspectionRequestsQueryVariables, ProjectInvoicesQuery, ProjectInvoicesQueryVariables, ProjectItPsQuery, ProjectItPsQueryVariables, ProjectLaborEntriesQuery, ProjectLaborEntriesQueryVariables, ProjectMeetingsQuery, ProjectMeetingsQueryVariables, ProjectNcRsQuery, ProjectNcRsQueryVariables, ProjectPunchItemsQuery, ProjectPunchItemsQueryVariables, ProjectQuery, ProjectQueryVariables, ProjectResourcesQuery, ProjectResourcesQueryVariables, ProjectRfIsQuery, ProjectRfIsQueryVariables, ProjectRisksQuery, ProjectRisksQueryVariables, ProjectSiteInstructionsQuery, ProjectSiteInstructionsQueryVariables, ProjectSubcontractsQuery, ProjectSubcontractsQueryVariables, ProjectVariationOrdersQuery, ProjectVariationOrdersQueryVariables, ProjectWbsQuery, ProjectWbsQueryVariables, PurchaseOrdersQuery, PurchaseOrdersQueryVariables, ReachMilestoneMutation, ReachMilestoneMutationVariables, RecalculateCpmMutation, RecalculateCpmMutationVariables, RecordItpItemResultMutation, RecordItpItemResultMutationVariables, RejectBidMutation, RejectBidMutationVariables, RejectHandoverCertificateMutation, RejectHandoverCertificateMutationVariables, RejectVariationOrderMutation, RejectVariationOrderMutationVariables, RemoveProjectBudgetMutation, RemoveProjectBudgetMutationVariables, RemoveResourceAssignmentMutation, RemoveResourceAssignmentMutationVariables, RemoveVoDrawingMutation, RemoveVoDrawingMutationVariables, ReopenEngClientCommentMutation, ReopenEngClientCommentMutationVariables, ReopenPunchMutation, ReopenPunchMutationVariables, RespondToCommentMutation, RespondToCommentMutationVariables, RespondToRfiMutation, RespondToRfiMutationVariables, ReviseBidMutation, ReviseBidMutationVariables, ReviseContractMutation, ReviseContractMutationVariables, ReviseEngineeringDocMutation, ReviseEngineeringDocMutationVariables, RfqLinesQuery, RfqLinesQueryVariables, SetActiveBaselineMutation, SetActiveBaselineMutationVariables, SetCalendarDayMutation, SetCalendarDayMutationVariables, SetVoStatusMutation, SetVoStatusMutationVariables, SubmitBidForApprovalMutation, SubmitBidForApprovalMutationVariables, SubmitVariationOrderMutation, SubmitVariationOrderMutationVariables, SupervisorSignPunchMutation, SupervisorSignPunchMutationVariables, SyncPoCommitmentsMutation, SyncPoCommitmentsMutationVariables, UpdateActivityMutation, UpdateActivityMutationVariables, UpdateActivityProgressMutation, UpdateActivityProgressMutationVariables, UpdateBidCommercialSummaryMutation, UpdateBidCommercialSummaryMutationVariables, UpdateBidDeliverableMutation, UpdateBidDeliverableMutationVariables, UpdateBidSupplierQuotationMutation, UpdateBidSupplierQuotationMutationVariables, UpdateClientBillingMutation, UpdateClientBillingMutationVariables, UpdateClientDocumentMutation, UpdateClientDocumentMutationVariables, UpdateClientDocumentStatusMutation, UpdateClientDocumentStatusMutationVariables, UpdateCommittedCostMutation, UpdateCommittedCostMutationVariables, UpdateContractMilestoneMutation, UpdateContractMilestoneMutationVariables, UpdateCostCodeMutation, UpdateCostCodeMutationVariables, UpdateDailyReportMutation, UpdateDailyReportMutationVariables, UpdateEngineeringDocStatusMutation, UpdateEngineeringDocStatusMutationVariables, UpdateEquipmentLogMutation, UpdateEquipmentLogMutationVariables, UpdateHandoverCertificateMutation, UpdateHandoverCertificateMutationVariables, UpdateHandoverItemMutation, UpdateHandoverItemMutationVariables, UpdateHseRecordMutation, UpdateHseRecordMutationVariables, UpdateInspectionRequestMutation, UpdateInspectionRequestMutationVariables, UpdateLaborEntryMutation, UpdateLaborEntryMutationVariables, UpdateMeetingActionMutation, UpdateMeetingActionMutationVariables, UpdateMeetingMutation, UpdateMeetingMutationVariables, UpdateProjectContractMutation, UpdateProjectContractMutationVariables, UpdateProjectItpMutation, UpdateProjectItpMutationVariables, UpdateProjectNcrMutation, UpdateProjectNcrMutationVariables, UpdateProjectRfiMutation, UpdateProjectRfiMutationVariables, UpdateProjectStageMutation, UpdateProjectStageMutationVariables, UpdatePunchItemMutation, UpdatePunchItemMutationVariables, UpdatePunchStatusMutation, UpdatePunchStatusMutationVariables, UpdateResourceAssignmentMutation, UpdateResourceAssignmentMutationVariables, UpdateResourceMutation, UpdateResourceMutationVariables, UpdateRiskMutation, UpdateRiskMutationVariables, UpdateRiskStatusMutation, UpdateRiskStatusMutationVariables, UpdateSiteInstructionMutation, UpdateSiteInstructionMutationVariables, UpdateSubcontractMutation, UpdateSubcontractMutationVariables, UpdateVariationOrderMutation, UpdateVariationOrderMutationVariables, UpdateVoCostItemMutation, UpdateVoCostItemMutationVariables, UpdateWbsNodeMutation, UpdateWbsNodeMutationVariables, UploadBidDeliverableFileMutation, UploadBidDeliverableFileMutationVariables, UploadBidPackageFileMutation, UploadBidPackageFileMutationVariables, UploadClientDocumentMutation, UploadClientDocumentMutationVariables, UploadClientDocumentRevisionMutation, UploadClientDocumentRevisionMutationVariables, UploadDailyReportFileMutation, UploadDailyReportFileMutationVariables, UploadHandoverCertFileMutation, UploadHandoverCertFileMutationVariables, UploadHseFileMutation, UploadHseFileMutationVariables, UploadIrFileMutation, UploadIrFileMutationVariables, UploadNcrFileMutation, UploadNcrFileMutationVariables, UploadRfiFileMutation, UploadRfiFileMutationVariables, UploadSiFileMutation, UploadSiFileMutationVariables, UpsertBidCostItemsMutation, UpsertBidCostItemsMutationVariables, UpsertCashFlowPeriodMutation, UpsertCashFlowPeriodMutationVariables, UpsertCostForecastMutation, UpsertCostForecastMutationVariables, UpsertItpItemsMutation, UpsertItpItemsMutationVariables, VerifyHandoverItemMutation, VerifyHandoverItemMutationVariables } from '../../../graphql/generated'
+import type { AcceptHandoverCertificateMutation, AcceptHandoverCertificateMutationVariables, AddDailyReportMachineryMutation, AddDailyReportMachineryMutationVariables, AddDocCommentMutation, AddDocCommentMutationVariables, AddEngClientCommentMutation, AddEngClientCommentMutationVariables, AddProjectBudgetMutation, AddProjectBudgetMutationVariables, AddPunchPhotoMutation, AddPunchPhotoMutationVariables, AddRiskReviewMutation, AddRiskReviewMutationVariables, AddVoDrawingMutation, AddVoDrawingMutationVariables, AdminSetPhaseMutation, AdminSetPhaseMutationVariables, AdminSetProjectStatusMutation, AdminSetProjectStatusMutationVariables, ApplyBaselineMutation, ApplyBaselineMutationVariables, ApproveBidMutation, ApproveBidMutationVariables, ApproveVariationOrderMutation, ApproveVariationOrderMutationVariables, AssignResourceMutation, AssignResourceMutationVariables, AttachDailyReportMachineryPhotoMutation, AttachDailyReportMachineryPhotoMutationVariables, BidCommercialSummaryQuery, BidCommercialSummaryQueryVariables, BidCostItemsQuery, BidCostItemsQueryVariables, BidDeliverablesQuery, BidDeliverablesQueryVariables, BidPackageFilesQuery, BidPackageFilesQueryVariables, BidSupplierQuotationsQuery, BidSupplierQuotationsQueryVariables, BulkImportActivitiesMutation, BulkImportActivitiesMutationVariables, ClientDocumentsQuery, ClientDocumentsQueryVariables, CloseEngClientCommentMutation, CloseEngClientCommentMutationVariables, CloseMeetingMutation, CloseMeetingMutationVariables, CreateActivityMutation, CreateActivityMutationVariables, CreateBaselineMutation, CreateBaselineMutationVariables, CreateBidDeliverableMutation, CreateBidDeliverableMutationVariables, CreateBidSupplierQuotationMutation, CreateBidSupplierQuotationMutationVariables, CreateClientBillingMutation, CreateClientBillingMutationVariables, CreateCommittedCostMutation, CreateCommittedCostMutationVariables, CreateContractMilestoneMutation, CreateContractMilestoneMutationVariables, CreateCostCodeMutation, CreateCostCodeMutationVariables, CreateDailyReportMutation, CreateDailyReportMutationVariables, CreateDependencyMutation, CreateDependencyMutationVariables, CreateEngineeringDocMutation, CreateEngineeringDocMutationVariables, CreateEquipmentLogMutation, CreateEquipmentLogMutationVariables, CreateHandoverCertificateMutation, CreateHandoverCertificateMutationVariables, CreateHandoverItemMutation, CreateHandoverItemMutationVariables, CreateHseRecordMutation, CreateHseRecordMutationVariables, CreateInspectionRequestMutation, CreateInspectionRequestMutationVariables, CreateLaborEntryMutation, CreateLaborEntryMutationVariables, CreateMeetingActionMutation, CreateMeetingActionMutationVariables, CreateMeetingMutation, CreateMeetingMutationVariables, CreateProjectContractMutation, CreateProjectContractMutationVariables, CreateProjectItpMutation, CreateProjectItpMutationVariables, CreateProjectNcrMutation, CreateProjectNcrMutationVariables, CreateProjectRfiMutation, CreateProjectRfiMutationVariables, CreatePunchItemMutation, CreatePunchItemMutationVariables, CreateResourceMutation, CreateResourceMutationVariables, CreateRiskMutation, CreateRiskMutationVariables, CreateSiteInstructionMutation, CreateSiteInstructionMutationVariables, CreateSubcontractMutation, CreateSubcontractMutationVariables, CreateVariationOrderMutation, CreateVariationOrderMutationVariables, CreateVoCorrespondenceMutation, CreateVoCorrespondenceMutationVariables, CreateVoCostItemMutation, CreateVoCostItemMutationVariables, CreateWbsNodeMutation, CreateWbsNodeMutationVariables, DeleteActivityMutation, DeleteActivityMutationVariables, DeleteBaselineMutation, DeleteBaselineMutationVariables, DeleteBidDeliverableFileMutation, DeleteBidDeliverableFileMutationVariables, DeleteBidDeliverableMutation, DeleteBidDeliverableMutationVariables, DeleteBidPackageFileMutation, DeleteBidPackageFileMutationVariables, DeleteBidSupplierQuotationMutation, DeleteBidSupplierQuotationMutationVariables, DeleteCalendarDayMutation, DeleteCalendarDayMutationVariables, DeleteClientBillingMutation, DeleteClientBillingMutationVariables, DeleteClientDocumentMutation, DeleteClientDocumentMutationVariables, DeleteCommittedCostMutation, DeleteCommittedCostMutationVariables, DeleteContractMilestoneMutation, DeleteContractMilestoneMutationVariables, DeleteCostCodeMutation, DeleteCostCodeMutationVariables, DeleteDailyReportFileMutation, DeleteDailyReportFileMutationVariables, DeleteDailyReportMachineryMutation, DeleteDailyReportMachineryMutationVariables, DeleteDailyReportMutation, DeleteDailyReportMutationVariables, DeleteDependencyMutation, DeleteDependencyMutationVariables, DeleteDocCommentMutation, DeleteDocCommentMutationVariables, DeleteEngineeringDocMutation, DeleteEngineeringDocMutationVariables, DeleteEquipmentLogMutation, DeleteEquipmentLogMutationVariables, DeleteHandoverCertFileMutation, DeleteHandoverCertFileMutationVariables, DeleteHandoverCertificateMutation, DeleteHandoverCertificateMutationVariables, DeleteHandoverItemMutation, DeleteHandoverItemMutationVariables, DeleteHseFileMutation, DeleteHseFileMutationVariables, DeleteHseRecordMutation, DeleteHseRecordMutationVariables, DeleteInspectionRequestMutation, DeleteInspectionRequestMutationVariables, DeleteIrFileMutation, DeleteIrFileMutationVariables, DeleteLaborEntryMutation, DeleteLaborEntryMutationVariables, DeleteMeetingActionMutation, DeleteMeetingActionMutationVariables, DeleteMeetingMutation, DeleteMeetingMutationVariables, DeleteNcrFileMutation, DeleteNcrFileMutationVariables, DeleteProjectItpMutation, DeleteProjectItpMutationVariables, DeleteProjectNcrMutation, DeleteProjectNcrMutationVariables, DeleteProjectRfiMutation, DeleteProjectRfiMutationVariables, DeletePunchItemMutation, DeletePunchItemMutationVariables, DeletePunchPhotoMutation, DeletePunchPhotoMutationVariables, DeleteResourceMutation, DeleteResourceMutationVariables, DeleteRfiFileMutation, DeleteRfiFileMutationVariables, DeleteRiskMutation, DeleteRiskMutationVariables, DeleteSiFileMutation, DeleteSiFileMutationVariables, DeleteSiteInstructionMutation, DeleteSiteInstructionMutationVariables, DeleteSubcontractMutation, DeleteSubcontractMutationVariables, DeleteVariationOrderMutation, DeleteVariationOrderMutationVariables, DeleteVoCorrespondenceMutation, DeleteVoCorrespondenceMutationVariables, DeleteVoCostItemMutation, DeleteVoCostItemMutationVariables, DeleteWbsNodeMutation, DeleteWbsNodeMutationVariables, DocCommentsQuery, DocCommentsQueryVariables, EngClientCommentsQuery, EngClientCommentsQueryVariables, EngineeringDocumentsQuery, EngineeringDocumentsQueryVariables, IfcDocumentsQuery, IfcDocumentsQueryVariables, IssueHandoverCertificateMutation, IssueHandoverCertificateMutationVariables, IssueMeetingMutation, IssueMeetingMutationVariables, LevelResourcesMutation, LevelResourcesMutationVariables, LifecycleConfigQuery, LifecycleConfigQueryVariables, MaterialIssuesQuery, MaterialIssuesQueryVariables, PerformDocWorkflowActionMutation, PerformDocWorkflowActionMutationVariables, PmSignPunchMutation, PmSignPunchMutationVariables, ProjectActivitiesQuery, ProjectActivitiesQueryVariables, ProjectBaselinesQuery, ProjectBaselinesQueryVariables, ProjectCashFlowQuery, ProjectCashFlowQueryVariables, ProjectClientBillingsQuery, ProjectClientBillingsQueryVariables, ProjectCommittedCostsQuery, ProjectCommittedCostsQueryVariables, ProjectContractsQuery, ProjectContractsQueryVariables, ProjectCostCodesQuery, ProjectCostCodesQueryVariables, ProjectCostForecastQuery, ProjectCostForecastQueryVariables, ProjectCostSummaryQuery, ProjectCostSummaryQueryVariables, ProjectDailyReportsQuery, ProjectDailyReportsQueryVariables, ProjectDrawingsQuery, ProjectDrawingsQueryVariables, ProjectEquipmentLogQuery, ProjectEquipmentLogQueryVariables, ProjectEvmQuery, ProjectEvmQueryVariables, ProjectHandoverQuery, ProjectHandoverQueryVariables, ProjectHseRecordsQuery, ProjectHseRecordsQueryVariables, ProjectInspectionRequestsQuery, ProjectInspectionRequestsQueryVariables, ProjectInvoicesQuery, ProjectInvoicesQueryVariables, ProjectItPsQuery, ProjectItPsQueryVariables, ProjectLaborEntriesQuery, ProjectLaborEntriesQueryVariables, ProjectMeetingsQuery, ProjectMeetingsQueryVariables, ProjectNcRsQuery, ProjectNcRsQueryVariables, ProjectPunchItemsQuery, ProjectPunchItemsQueryVariables, ProjectQuery, ProjectQueryVariables, ProjectResourcesQuery, ProjectResourcesQueryVariables, ProjectRfIsQuery, ProjectRfIsQueryVariables, ProjectRisksQuery, ProjectRisksQueryVariables, ProjectSiteInstructionsQuery, ProjectSiteInstructionsQueryVariables, ProjectSubcontractsQuery, ProjectSubcontractsQueryVariables, ProjectVariationOrdersQuery, ProjectVariationOrdersQueryVariables, ProjectWbsQuery, ProjectWbsQueryVariables, PurchaseOrdersQuery, PurchaseOrdersQueryVariables, ReachMilestoneMutation, ReachMilestoneMutationVariables, RecalculateCpmMutation, RecalculateCpmMutationVariables, RecordItpItemResultMutation, RecordItpItemResultMutationVariables, RejectBidMutation, RejectBidMutationVariables, RejectHandoverCertificateMutation, RejectHandoverCertificateMutationVariables, RejectVariationOrderMutation, RejectVariationOrderMutationVariables, RemoveProjectBudgetMutation, RemoveProjectBudgetMutationVariables, RemoveResourceAssignmentMutation, RemoveResourceAssignmentMutationVariables, RemoveVoDrawingMutation, RemoveVoDrawingMutationVariables, ReopenEngClientCommentMutation, ReopenEngClientCommentMutationVariables, ReopenPunchMutation, ReopenPunchMutationVariables, RespondToCommentMutation, RespondToCommentMutationVariables, RespondToRfiMutation, RespondToRfiMutationVariables, ReviseBidMutation, ReviseBidMutationVariables, ReviseContractMutation, ReviseContractMutationVariables, ReviseEngineeringDocMutation, ReviseEngineeringDocMutationVariables, RfqLinesQuery, RfqLinesQueryVariables, SetActiveBaselineMutation, SetActiveBaselineMutationVariables, SetCalendarDayMutation, SetCalendarDayMutationVariables, SetVoStatusMutation, SetVoStatusMutationVariables, SubmitBidForApprovalMutation, SubmitBidForApprovalMutationVariables, SubmitVariationOrderMutation, SubmitVariationOrderMutationVariables, SupervisorSignPunchMutation, SupervisorSignPunchMutationVariables, SyncPoCommitmentsMutation, SyncPoCommitmentsMutationVariables, UpdateActivityMutation, UpdateActivityMutationVariables, UpdateActivityProgressMutation, UpdateActivityProgressMutationVariables, UpdateBidCommercialSummaryMutation, UpdateBidCommercialSummaryMutationVariables, UpdateBidDeliverableMutation, UpdateBidDeliverableMutationVariables, UpdateBidSupplierQuotationMutation, UpdateBidSupplierQuotationMutationVariables, UpdateClientBillingMutation, UpdateClientBillingMutationVariables, UpdateClientDocumentMutation, UpdateClientDocumentMutationVariables, UpdateClientDocumentStatusMutation, UpdateClientDocumentStatusMutationVariables, UpdateCommittedCostMutation, UpdateCommittedCostMutationVariables, UpdateContractMilestoneMutation, UpdateContractMilestoneMutationVariables, UpdateCostCodeMutation, UpdateCostCodeMutationVariables, UpdateDailyReportMutation, UpdateDailyReportMutationVariables, UpdateEngineeringDocStatusMutation, UpdateEngineeringDocStatusMutationVariables, UpdateEquipmentLogMutation, UpdateEquipmentLogMutationVariables, UpdateHandoverCertificateMutation, UpdateHandoverCertificateMutationVariables, UpdateHandoverItemMutation, UpdateHandoverItemMutationVariables, UpdateHseRecordMutation, UpdateHseRecordMutationVariables, UpdateInspectionRequestMutation, UpdateInspectionRequestMutationVariables, UpdateLaborEntryMutation, UpdateLaborEntryMutationVariables, UpdateMeetingActionMutation, UpdateMeetingActionMutationVariables, UpdateMeetingMutation, UpdateMeetingMutationVariables, UpdateProjectContractMutation, UpdateProjectContractMutationVariables, UpdateProjectItpMutation, UpdateProjectItpMutationVariables, UpdateProjectNcrMutation, UpdateProjectNcrMutationVariables, UpdateProjectRfiMutation, UpdateProjectRfiMutationVariables, UpdateProjectStageMutation, UpdateProjectStageMutationVariables, UpdatePunchItemMutation, UpdatePunchItemMutationVariables, UpdatePunchStatusMutation, UpdatePunchStatusMutationVariables, UpdateResourceAssignmentMutation, UpdateResourceAssignmentMutationVariables, UpdateResourceMutation, UpdateResourceMutationVariables, UpdateRiskMutation, UpdateRiskMutationVariables, UpdateRiskStatusMutation, UpdateRiskStatusMutationVariables, UpdateSiteInstructionMutation, UpdateSiteInstructionMutationVariables, UpdateSubcontractMutation, UpdateSubcontractMutationVariables, UpdateVariationOrderMutation, UpdateVariationOrderMutationVariables, UpdateVoCostItemMutation, UpdateVoCostItemMutationVariables, UpdateWbsNodeMutation, UpdateWbsNodeMutationVariables, UploadBidDeliverableFileMutation, UploadBidDeliverableFileMutationVariables, UploadBidPackageFileMutation, UploadBidPackageFileMutationVariables, UploadClientDocumentMutation, UploadClientDocumentMutationVariables, UploadClientDocumentRevisionMutation, UploadClientDocumentRevisionMutationVariables, UploadDailyReportFileMutation, UploadDailyReportFileMutationVariables, UploadHandoverCertFileMutation, UploadHandoverCertFileMutationVariables, UploadHseFileMutation, UploadHseFileMutationVariables, UploadIrFileMutation, UploadIrFileMutationVariables, UploadNcrFileMutation, UploadNcrFileMutationVariables, UploadRfiFileMutation, UploadRfiFileMutationVariables, UploadSiFileMutation, UploadSiFileMutationVariables, UpsertBidCostItemsMutation, UpsertBidCostItemsMutationVariables, UpsertCashFlowPeriodMutation, UpsertCashFlowPeriodMutationVariables, UpsertCostForecastMutation, UpsertCostForecastMutationVariables, UpsertItpItemsMutation, UpsertItpItemsMutationVariables, VerifyHandoverItemMutation, VerifyHandoverItemMutationVariables } from '../../../graphql/generated'
 import type { MilestoneInput, ProjectContractInput } from '../../../graphql/schema-types'
 
 const ALL_TABS = [
@@ -478,7 +476,7 @@ export default function ProjectDetail() {
     setTab(key)
   }
   const [procSection, setProcSection] = useState<
-    'purchase_orders' | 'requisitions' | 'manufacturing' | 'store_out'
+    'purchase_orders' | 'requisitions' | 'store_out'
   >('purchase_orders')
   // The statuses ticked in the Purchase Orders and Requisitions filters of the Procurement tab, kept for the browser tab and per
   // project, so opening a purchase order from a filtered list and coming back keeps the filter (playbook #70, #126).
@@ -513,7 +511,6 @@ export default function ProjectDetail() {
     onError: (e) => { addToast({ type: 'error', message: e.message }); },
   })
   const [stageDrawer, setStageDrawer] = useState(false)
-  const [showMRForm, setShowMRForm] = useState(false)
 
   // Team tab state
   interface LiveMember {
@@ -637,11 +634,6 @@ export default function ProjectDetail() {
   const { data, loading, refetch } = useQuery<ProjectQuery, ProjectQueryVariables>(PROJECT_QUERY, {
     variables: { id: id ?? '' },
     skip: !id,
-    fetchPolicy: 'cache-and-network',
-  })
-  const { data: mrData, refetch: refetchMRs } = useQuery<ManufacturingRequestsQuery, ManufacturingRequestsQueryVariables>(MANUFACTURING_REQUESTS_QUERY, {
-    variables: { projectId: id },
-    skip: !id || !isTabOpen('procurement'),
     fetchPolicy: 'cache-and-network',
   })
   // The project's requisitions (Procurement > Requisitions). Asked for only while the Procurement tab is open and only by someone
@@ -4993,21 +4985,9 @@ export default function ProjectDetail() {
                   />
                 )}
 
-                {/* ── Procurement tab (Purchase Orders + Manufacturing Requests) ── */}
+                {/* ── Procurement tab (Purchase Orders + Requisitions + Store Out) ── */}
                 {key === 'procurement' &&
                   (() => {
-                    const mrs = (mrData?.manufacturingRequests ?? []) as Record<string, unknown>[]
-                    const mrStatusVariant: Record<
-                      string,
-                      'neutral' | 'warning' | 'info' | 'success' | 'danger'
-                    > = {
-                      draft: 'neutral',
-                      pending_approval: 'warning',
-                      approved: 'info',
-                      in_production: 'info',
-                      completed: 'success',
-                      cancelled: 'danger',
-                    }
                     const storeOuts = (miData?.materialIssues ?? []) as Record<string, unknown>[]
                     const projectRequisitions = reqListData?.requisitions ?? []
                     // The Purchase Orders status filter: one chip per status that occurs (rejected included), a remembered status that no
@@ -5041,7 +5021,6 @@ export default function ProjectDetail() {
                             },
                           ]
                         : []),
-                      { key: 'manufacturing', label: t('proj.detail.manufacturingRequests'), count: mrs.length },
                       { key: 'store_out', label: t('proj.detail.storeOut'), count: storeOuts.length },
                     ]
                     return (
@@ -5053,21 +5032,14 @@ export default function ProjectDetail() {
                           action={
                             !canEdit.procurement
                               ? null
-                              : procSection === 'manufacturing'
-                                ? {
-                                    label: t('proj.detail.newRequest'),
+                              : procSection === 'store_out'
+                                ? null
+                                : {
+                                    label: t('proj.detail.newRequisition'),
                                     onClick: () => {
-                                      setShowMRForm(true)
+                                      navigate(`/procurement/requisitions/new?projectId=${id}`)
                                     },
                                   }
-                                : procSection === 'store_out'
-                                  ? null
-                                  : {
-                                      label: t('proj.detail.newRequisition'),
-                                      onClick: () => {
-                                        navigate(`/procurement/requisitions/new?projectId=${id}`)
-                                      },
-                                    }
                           }
                           isPhone={isPhone}
                         />
@@ -5310,185 +5282,6 @@ export default function ProjectDetail() {
                             selectedStatuses={reqStatusFilter}
                             onSelectedStatusesChange={setReqStatusFilter}
                           />
-                        )}
-
-                        {/* Manufacturing Requests */}
-                        {procSection === 'manufacturing' && (
-                          <div>
-                            <div
-                              style={{
-                                display: 'flex',
-                                justifyContent: 'space-between',
-                                alignItems: 'center',
-                                marginBottom: '16px',
-                              }}
-                            >
-                              <span style={{ fontSize: '13px', color: theme.textMuted }}>{t('proj.detail.request', { count: mrs.length })}</span>
-                            </div>
-                            {mrs.length === 0 && (
-                              <div
-                                style={{
-                                  color: theme.textMuted,
-                                  fontSize: '13px',
-                                  textAlign: 'center',
-                                  padding: '24px 0',
-                                }}
-                              >
-                                {t('proj.detail.noManufacturingRequestsYet')}
-                              </div>
-                            )}
-                            {mrs.length > 0 &&
-                              (isPhone ? (
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                                  {mrs.map((mr) => (
-                                    <div
-                                      key={String(mr.id)}
-                                      onClick={() => { navigate(`/manufacturing/requests/${String(mr.id)}`); }}
-                                      style={{
-                                        display: 'flex',
-                                        justifyContent: 'space-between',
-                                        alignItems: 'center',
-                                        background: theme.bgSurface,
-                                        border: `1px solid ${theme.border}`,
-                                        borderRadius: '8px',
-                                        padding: '12px 14px',
-                                        cursor: 'pointer',
-                                      }}
-                                      onMouseEnter={(e) =>
-                                        (e.currentTarget.style.borderColor = theme.accent)
-                                      }
-                                      onMouseLeave={(e) =>
-                                        (e.currentTarget.style.borderColor = theme.border)
-                                      }
-                                    >
-                                      <div>
-                                        <div
-                                          style={{
-                                            fontWeight: 600,
-                                            color: theme.accent,
-                                            fontFamily: 'monospace',
-                                            fontSize: '13px',
-                                          }}
-                                        >
-                                          {String(mr.requestNumber ?? '—')}
-                                        </div>
-                                        <div style={{ fontSize: '11px', color: theme.textMuted }}>{t('proj.detail.qty2', { string: String(mr.productName ?? ''), string2: String(mr.qtyRequested ?? 0) })}</div>
-                                      </div>
-                                      <Badge
-                                        variant={mrStatusVariant[String(mr.status)] ?? 'neutral'}
-                                      >
-                                        {String(mr.status).replace(/_/g, ' ')}
-                                      </Badge>
-                                    </div>
-                                  ))}
-                                </div>
-                              ) : (
-                                <div
-                                  style={{
-                                    background: theme.bgSurface,
-                                    border: `1px solid ${theme.border}`,
-                                    borderRadius: '10px',
-                                    overflow: 'hidden',
-                                  }}
-                                >
-                                  <div
-                                    style={{
-                                      display: 'grid',
-                                      gridTemplateColumns: '160px 1fr 80px 130px 120px 32px',
-                                      padding: '8px 16px',
-                                      borderBottom: `1px solid ${theme.border}`,
-                                      background: theme.bgCanvas,
-                                    }}
-                                  >
-                                    {[t('proj.detail.request2'), t('proj.detail.product'), t('proj.detail.qty'), t('proj.detail.requiredDate'), t('proj.detail.status'), ''].map(
-                                      (h, i) => (
-                                        <div
-                                          key={i}
-                                          style={{
-                                            fontSize: '11px',
-                                            fontWeight: 600,
-                                            color: theme.textMuted,
-                                            textTransform: 'uppercase',
-                                            letterSpacing: '0.05em',
-                                          }}
-                                        >
-                                          {h}
-                                        </div>
-                                      ),
-                                    )}
-                                  </div>
-                                  {mrs.map((mr, i) => (
-                                    <div
-                                      key={String(mr.id)}
-                                      onClick={() => { navigate(`/manufacturing/requests/${String(mr.id)}`); }}
-                                      style={{
-                                        display: 'grid',
-                                        gridTemplateColumns: '160px 1fr 80px 130px 120px 32px',
-                                        alignItems: 'center',
-                                        padding: '10px 16px',
-                                        borderBottom:
-                                          i < mrs.length - 1 ? `1px solid ${theme.border}` : 'none',
-                                        cursor: 'pointer',
-                                      }}
-                                      onMouseEnter={(e) =>
-                                        (e.currentTarget.style.background = theme.bgCanvas)
-                                      }
-                                      onMouseLeave={(e) =>
-                                        (e.currentTarget.style.background = 'transparent')
-                                      }
-                                    >
-                                      <div
-                                        style={{
-                                          fontFamily: 'monospace',
-                                          fontSize: '13px',
-                                          fontWeight: 600,
-                                          color: theme.accent,
-                                        }}
-                                      >
-                                        {String(mr.requestNumber ?? '—')}
-                                      </div>
-                                      <div style={{ fontSize: '13px', color: theme.textPrimary }}>
-                                        {String(mr.productName ?? '—')}
-                                      </div>
-                                      <div style={{ fontSize: '13px', color: theme.textMuted }}>
-                                        {String(mr.qtyRequested ?? 0)}
-                                      </div>
-                                      <div style={{ fontSize: '13px', color: theme.textMuted }}>
-                                        {mr.requiredDate
-                                          ? String(mr.requiredDate).slice(0, 10)
-                                          : '—'}
-                                      </div>
-                                      <div>
-                                        <Badge
-                                          variant={mrStatusVariant[String(mr.status)] ?? 'neutral'}
-                                        >
-                                          {String(mr.status).replace(/_/g, ' ')}
-                                        </Badge>
-                                      </div>
-                                      <div
-                                        style={{
-                                          color: theme.textMuted,
-                                          display: 'flex',
-                                          alignItems: 'center',
-                                          justifyContent: 'center',
-                                        }}
-                                      >
-                                        <svg
-                                          width="14"
-                                          height="14"
-                                          viewBox="0 0 24 24"
-                                          fill="none"
-                                          stroke="currentColor"
-                                          strokeWidth="2"
-                                        >
-                                          <path d="M9 18l6-6-6-6" />
-                                        </svg>
-                                      </div>
-                                    </div>
-                                  ))}
-                                </div>
-                              ))}
-                          </div>
                         )}
 
                         {/* Store Out — read-only summary, managed via Inventory > Store Out */}
@@ -6133,13 +5926,6 @@ export default function ProjectDetail() {
         }))}
         isAdmin={isAdmin}
       />
-      {showMRForm && (
-        <ManufacturingRequestForm
-          projectId={id ?? ''}
-          onClose={() => { setShowMRForm(false); }}
-          onCreated={() => void refetchMRs()}
-        />
-      )}
     </div>
   )
 }

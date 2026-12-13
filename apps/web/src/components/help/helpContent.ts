@@ -676,36 +676,6 @@ const HR_LEAVE: HelpTopic = {
   tourKey: 'hr-leave',
 }
 
-const MANUFACTURING: HelpTopic = {
-  key: 'manufacturing',
-  title: 'Manufacturing',
-  emoji: '🏭',
-  summary: 'Manage production orders and bills of materials for manufactured items.',
-  steps: [
-    {
-      title: 'Bill of Materials',
-      body: 'Define what goes into a finished product: raw materials, quantities, and yield percentage. BOMs are linked to inventory items.',
-    },
-    {
-      title: 'Production order',
-      body: 'Create a production order specifying the finished product and quantity. The system lists required raw materials based on the BOM.',
-    },
-    {
-      title: 'Issue materials',
-      body: 'Click Issue Materials to deduct raw materials from stock. Stock movements are created automatically.',
-    },
-    {
-      title: 'Complete production',
-      body: 'Click Finish to add the finished goods to inventory. Production cost is calculated from materials used.',
-    },
-  ],
-  tips: [
-    'Check raw material availability before creating a production order.',
-    'Production costs flow into the finished goods cost for inventory valuation.',
-  ],
-  tourKey: 'manufacturing',
-}
-
 const RENTAL: HelpTopic = {
   key: 'rental',
   title: 'Equipment Rental',
@@ -896,7 +866,6 @@ const routeMap: { pattern: string; topic: HelpTopic }[] = [
   { pattern: '/hr/overtime', topic: HR_OVERTIME },
   { pattern: '/hr/leave', topic: HR_LEAVE },
   { pattern: '/hr', topic: HR_EMPLOYEES },
-  { pattern: '/manufacturing', topic: MANUFACTURING },
   { pattern: '/rental', topic: RENTAL },
   { pattern: '/finance/reports', topic: REPORTING },
   { pattern: '/reporting', topic: REPORTING },
@@ -939,7 +908,6 @@ export const allTopics: HelpTopic[] = [
   HR_ATTENDANCE,
   HR_OVERTIME,
   HR_LEAVE,
-  MANUFACTURING,
   RENTAL,
   REPORTING,
   INTEGRATIONS,
@@ -968,7 +936,6 @@ export const helpGroups: HelpGroup[] = [
   { label: 'Inventory', topics: [INVENTORY] },
   { label: 'Projects', topics: [PROJECTS, CONTRACTS] },
   { label: 'HR', topics: [HR_EMPLOYEES, HR_ATTENDANCE, HR_OVERTIME, HR_LEAVE] },
-  { label: 'Manufacturing', topics: [MANUFACTURING] },
   { label: 'Rental', topics: [RENTAL] },
   { label: 'Reporting', topics: [REPORTING] },
   { label: 'Admin', topics: [INTEGRATIONS, SETTINGS, ADMIN] },

@@ -236,19 +236,10 @@ export type AuditLogPage = {
 };
 
 export type AvailableCosts = {
-  manufacturing_orders: Array<AvailableMo>;
   milestones: Array<ProjectMilestone>;
   purchase_orders: Array<AvailablePo>;
   rental: Array<AvailableRental>;
   stock_issues: Array<AvailableStockIssue>;
-};
-
-export type AvailableMo = {
-  actual_cost: Scalars['Float']['output'];
-  id: Scalars['ID']['output'];
-  mo_number: Scalars['String']['output'];
-  product_name: Scalars['String']['output'];
-  qty_produced: Scalars['Float']['output'];
 };
 
 export type AvailablePo = {
@@ -270,45 +261,6 @@ export type AvailableStockIssue = {
   product_name: Scalars['String']['output'];
   qty_issued: Scalars['Float']['output'];
   unit_cost: Scalars['Float']['output'];
-};
-
-export type Bom = {
-  company_id: Scalars['ID']['output'];
-  finished_product_id: Scalars['ID']['output'];
-  id: Scalars['ID']['output'];
-  is_active: Scalars['Boolean']['output'];
-  lines?: Maybe<Array<BomLine>>;
-  notes?: Maybe<Scalars['String']['output']>;
-  product_name?: Maybe<Scalars['String']['output']>;
-  qty_produced: Scalars['String']['output'];
-  version: Scalars['String']['output'];
-};
-
-export type BomInput = {
-  finished_product_id: Scalars['ID']['input'];
-  lines: Array<BomLineInput>;
-  name?: InputMaybe<Scalars['String']['input']>;
-  notes?: InputMaybe<Scalars['String']['input']>;
-  qty_produced: Scalars['Float']['input'];
-  version: Scalars['String']['input'];
-};
-
-export type BomLine = {
-  component_name?: Maybe<Scalars['String']['output']>;
-  component_product_id: Scalars['ID']['output'];
-  id: Scalars['ID']['output'];
-  qty: Scalars['Float']['output'];
-  sequence: Scalars['Int']['output'];
-  unit_cost?: Maybe<Scalars['Float']['output']>;
-  uom: Scalars['String']['output'];
-};
-
-export type BomLineInput = {
-  component_product_id: Scalars['ID']['input'];
-  qty: Scalars['Float']['input'];
-  sequence?: InputMaybe<Scalars['Int']['input']>;
-  unit_cost?: InputMaybe<Scalars['Float']['input']>;
-  uom: Scalars['String']['input'];
 };
 
 export type BsLine = {
@@ -716,6 +668,7 @@ export type CompanyPostingAccount = {
 
 export type CompanyRef = {
   id: Scalars['ID']['output'];
+  is_central_warehouse?: Maybe<Scalars['Boolean']['output']>;
   name: Scalars['String']['output'];
   requires_jobsite_delivery?: Maybe<Scalars['Boolean']['output']>;
 };
@@ -1618,6 +1571,107 @@ export type FxSyncLog = {
   triggeredByEmail?: Maybe<Scalars['String']['output']>;
 };
 
+export type FactoryJob = {
+  caller_can_manage: Scalars['Boolean']['output'];
+  created_at: Scalars['String']['output'];
+  decided_at?: Maybe<Scalars['String']['output']>;
+  decided_by_name?: Maybe<Scalars['String']['output']>;
+  done_at?: Maybe<Scalars['String']['output']>;
+  done_by_name?: Maybe<Scalars['String']['output']>;
+  factory_company_id: Scalars['ID']['output'];
+  id: Scalars['ID']['output'];
+  invoice?: Maybe<FactoryJobInvoice>;
+  job_number: Scalars['String']['output'];
+  lines?: Maybe<Array<FactoryJobLine>>;
+  mirror_requisition_id?: Maybe<Scalars['ID']['output']>;
+  mirror_requisition_number?: Maybe<Scalars['String']['output']>;
+  mirror_requisition_status?: Maybe<Scalars['String']['output']>;
+  organizer_name?: Maybe<Scalars['String']['output']>;
+  project_code?: Maybe<Scalars['String']['output']>;
+  project_name?: Maybe<Scalars['String']['output']>;
+  reason?: Maybe<Scalars['String']['output']>;
+  requester_company_id: Scalars['ID']['output'];
+  requester_company_name?: Maybe<Scalars['String']['output']>;
+  requisition_id: Scalars['ID']['output'];
+  requisition_number?: Maybe<Scalars['String']['output']>;
+  returned_reason?: Maybe<Scalars['String']['output']>;
+  status: Scalars['String']['output'];
+  stock_use?: Maybe<Array<FactoryJobStockUse>>;
+};
+
+export type FactoryJobInvoice = {
+  accepted_at?: Maybe<Scalars['String']['output']>;
+  caller_can_decide: Scalars['Boolean']['output'];
+  caller_can_edit: Scalars['Boolean']['output'];
+  id: Scalars['ID']['output'];
+  invoice_number: Scalars['String']['output'];
+  issued_at?: Maybe<Scalars['String']['output']>;
+  job_id: Scalars['ID']['output'];
+  job_number?: Maybe<Scalars['String']['output']>;
+  lines: Array<FactoryJobInvoiceLine>;
+  markup_mode: Scalars['String']['output'];
+  markup_pct?: Maybe<Scalars['String']['output']>;
+  markup_set: Scalars['Boolean']['output'];
+  rejected_at?: Maybe<Scalars['String']['output']>;
+  rejected_reason?: Maybe<Scalars['String']['output']>;
+  status: Scalars['String']['output'];
+  totals: Array<FactoryJobInvoiceTotal>;
+  transactions: Array<FactoryJobInvoiceTransaction>;
+};
+
+export type FactoryJobInvoiceLine = {
+  cost_amount: Scalars['String']['output'];
+  currency_code: Scalars['String']['output'];
+  description?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  kind: Scalars['String']['output'];
+  qty: Scalars['String']['output'];
+  unit_cost?: Maybe<Scalars['String']['output']>;
+  uom?: Maybe<Scalars['String']['output']>;
+};
+
+export type FactoryJobInvoiceTotal = {
+  cost: Scalars['String']['output'];
+  currency_code: Scalars['String']['output'];
+  markup: Scalars['String']['output'];
+  markup_pct?: Maybe<Scalars['String']['output']>;
+  set_total?: Maybe<Scalars['String']['output']>;
+  total: Scalars['String']['output'];
+};
+
+export type FactoryJobInvoiceTotalInput = {
+  currencyCode: Scalars['String']['input'];
+  total: Scalars['String']['input'];
+};
+
+export type FactoryJobInvoiceTransaction = {
+  amount: Scalars['String']['output'];
+  currency_code: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  reference?: Maybe<Scalars['String']['output']>;
+  status: Scalars['String']['output'];
+};
+
+export type FactoryJobLine = {
+  description?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  line_number?: Maybe<Scalars['Int']['output']>;
+  product_name?: Maybe<Scalars['String']['output']>;
+  qty: Scalars['String']['output'];
+  sku?: Maybe<Scalars['String']['output']>;
+  uom?: Maybe<Scalars['String']['output']>;
+};
+
+export type FactoryJobStockUse = {
+  currency_code: Scalars['String']['output'];
+  description?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  qty: Scalars['String']['output'];
+  source_location_name?: Maybe<Scalars['String']['output']>;
+  unit_cost: Scalars['String']['output'];
+  uom?: Maybe<Scalars['String']['output']>;
+};
+
 export type GqlFile = {
   category: Scalars['String']['output'];
   id: Scalars['ID']['output'];
@@ -2133,67 +2187,6 @@ export type MfaSetup = {
   secret: Scalars['String']['output'];
 };
 
-export type MoCompletionInput = {
-  actual_cost?: InputMaybe<Scalars['Float']['input']>;
-  lines?: InputMaybe<Array<MoLineConsumedInput>>;
-  notes?: InputMaybe<Scalars['String']['input']>;
-  qty_produced: Scalars['Float']['input'];
-};
-
-export type MoComponent = {
-  productName: Scalars['String']['output'];
-  qty: Scalars['Float']['output'];
-  totalCost: Scalars['Float']['output'];
-  unitCost: Scalars['Float']['output'];
-};
-
-export type MoComponentStatus = {
-  bomLineId: Scalars['ID']['output'];
-  componentProductId: Scalars['ID']['output'];
-  hasSufficientStock: Scalars['Boolean']['output'];
-  productName?: Maybe<Scalars['String']['output']>;
-  qtyAvailable: Scalars['Float']['output'];
-  qtyOnHand: Scalars['Float']['output'];
-  qtyRequired: Scalars['Float']['output'];
-  qtyShortfall: Scalars['Float']['output'];
-  uom?: Maybe<Scalars['String']['output']>;
-};
-
-export type MoCostAnalysis = {
-  actualCost: Scalars['Float']['output'];
-  componentBreakdown: Array<CostSegment>;
-  plannedCost: Scalars['Float']['output'];
-  variance: Scalars['Float']['output'];
-  variancePct: Scalars['Float']['output'];
-};
-
-export type MoInput = {
-  bom_id: Scalars['ID']['input'];
-  notes?: InputMaybe<Scalars['String']['input']>;
-  project_id?: InputMaybe<Scalars['ID']['input']>;
-  qty_planned: Scalars['Float']['input'];
-  scheduled_end?: InputMaybe<Scalars['String']['input']>;
-  scheduled_start?: InputMaybe<Scalars['String']['input']>;
-  work_center_id?: InputMaybe<Scalars['ID']['input']>;
-};
-
-export type MoLine = {
-  component_name?: Maybe<Scalars['String']['output']>;
-  component_product_id: Scalars['ID']['output'];
-  id: Scalars['ID']['output'];
-  qty_consumed: Scalars['Float']['output'];
-  qty_planned: Scalars['Float']['output'];
-  total_cost: Scalars['Float']['output'];
-  unit_cost: Scalars['Float']['output'];
-};
-
-export type MoLineConsumedInput = {
-  component_product_id: Scalars['ID']['input'];
-  qty_consumed: Scalars['Float']['input'];
-  source_location_id?: InputMaybe<Scalars['ID']['input']>;
-  unit_cost?: InputMaybe<Scalars['Float']['input']>;
-};
-
 export type MaintenanceRecord = {
   asset_id: Scalars['ID']['output'];
   cost: Scalars['Float']['output'];
@@ -2236,70 +2229,6 @@ export type MaintenanceScheduleInput = {
   estimated_cost?: InputMaybe<Scalars['Float']['input']>;
   maintenance_type: Scalars['String']['input'];
   scheduled_date: Scalars['String']['input'];
-};
-
-export type ManufacturingOrder = {
-  actual_cost: Scalars['String']['output'];
-  actual_end?: Maybe<Scalars['String']['output']>;
-  actual_start?: Maybe<Scalars['String']['output']>;
-  bom_id?: Maybe<Scalars['ID']['output']>;
-  bom_version?: Maybe<Scalars['String']['output']>;
-  created_at: Scalars['String']['output'];
-  created_by_email?: Maybe<Scalars['String']['output']>;
-  dispatch_type: Scalars['String']['output'];
-  id: Scalars['ID']['output'];
-  lines?: Maybe<Array<MoLine>>;
-  mo_number: Scalars['String']['output'];
-  notes?: Maybe<Scalars['String']['output']>;
-  planned_cost: Scalars['String']['output'];
-  product_name?: Maybe<Scalars['String']['output']>;
-  project_analytic_account_id?: Maybe<Scalars['ID']['output']>;
-  project_id?: Maybe<Scalars['ID']['output']>;
-  project_name?: Maybe<Scalars['String']['output']>;
-  qty_planned: Scalars['String']['output'];
-  qty_produced: Scalars['String']['output'];
-  scheduled_end?: Maybe<Scalars['String']['output']>;
-  scheduled_start?: Maybe<Scalars['String']['output']>;
-  status: Scalars['String']['output'];
-  work_center_id?: Maybe<Scalars['ID']['output']>;
-  work_center_name?: Maybe<Scalars['String']['output']>;
-};
-
-export type ManufacturingRequest = {
-  actualCost?: Maybe<Scalars['Float']['output']>;
-  approvedAt?: Maybe<Scalars['String']['output']>;
-  approvedBy?: Maybe<Scalars['String']['output']>;
-  approvedByName?: Maybe<Scalars['String']['output']>;
-  createdAt: Scalars['String']['output'];
-  currencyCode: Scalars['String']['output'];
-  description?: Maybe<Scalars['String']['output']>;
-  id: Scalars['ID']['output'];
-  moId?: Maybe<Scalars['String']['output']>;
-  moNumber?: Maybe<Scalars['String']['output']>;
-  notes?: Maybe<Scalars['String']['output']>;
-  productId?: Maybe<Scalars['String']['output']>;
-  productName?: Maybe<Scalars['String']['output']>;
-  productSku?: Maybe<Scalars['String']['output']>;
-  projectId: Scalars['String']['output'];
-  projectName?: Maybe<Scalars['String']['output']>;
-  qtyRequested: Scalars['Float']['output'];
-  rejectionReason?: Maybe<Scalars['String']['output']>;
-  requestNumber: Scalars['String']['output'];
-  requestedBy: Scalars['String']['output'];
-  requestedByName?: Maybe<Scalars['String']['output']>;
-  requestingCompanyId: Scalars['String']['output'];
-  requestingCompanyName?: Maybe<Scalars['String']['output']>;
-  requiredDate?: Maybe<Scalars['String']['output']>;
-  status: Scalars['String']['output'];
-};
-
-export type ManufacturingRequestInput = {
-  description?: InputMaybe<Scalars['String']['input']>;
-  notes?: InputMaybe<Scalars['String']['input']>;
-  productId?: InputMaybe<Scalars['String']['input']>;
-  projectId: Scalars['String']['input'];
-  qtyRequested: Scalars['Float']['input'];
-  requiredDate?: InputMaybe<Scalars['String']['input']>;
 };
 
 export type MarketPriceInput = {
@@ -2458,6 +2387,8 @@ export type MonthlyEntityTrend = {
 };
 
 export type Mutation = {
+  /** The requester accepts an issued invoice: one inter-company transaction per currency, tagged to its project. */
+  acceptFactoryJobInvoice: FactoryJobInvoice;
   acceptHandoverCertificate: HandoverCertificate;
   /** Acquire the edit lock. Fails if someone else already holds a non-expired lock; succeeds (taking over) if the record is unlocked or the existing lock is stale. */
   acquireLock: RecordLock;
@@ -2485,9 +2416,10 @@ export type Mutation = {
   answerQuestion: DocumentConversationEntry;
   applyBaseline: Scalars['Boolean']['output'];
   approveBid: BidCommercialSummary;
+  /** The factory accepts a job. Whatever must be bought becomes the factory's own requisition. */
+  approveFactoryJob: FactoryJob;
   approveIntercoCompany: IntercoTransactionDetail;
   approveLeaveRequest?: Maybe<LeaveRequest>;
-  approveManufacturingRequest: ManufacturingRequest;
   approveOvertimeRequest?: Maybe<OvertimeLog>;
   approvePO: PurchaseOrder;
   approvePOEditRequest: PoEditRequest;
@@ -2521,8 +2453,6 @@ export type Mutation = {
   cancelIntercoTransaction: IntercoTransactionDetail;
   cancelJournalEntry: JournalEntry;
   cancelLeaveRequest?: Maybe<LeaveRequest>;
-  cancelMO: ManufacturingOrder;
-  cancelManufacturingRequest: ManufacturingRequest;
   cancelMaterialIssue: MaterialIssue;
   cancelPO: PurchaseOrder;
   cancelPayrollRun?: Maybe<PayrollRun>;
@@ -2539,11 +2469,11 @@ export type Mutation = {
   closeRentalContract: RentalContract;
   closeRequisitionLine: PoLine;
   combineJournalEntries: JournalEntry;
-  completeMO: ManufacturingOrder;
+  /** The factory finishes the work: the stock it used leaves its shelves, the requisition completes and a draft invoice to the requester is made. */
+  completeFactoryJob: FactoryJob;
   completePO: PurchaseOrder;
   completeProject: Project;
   confirmMFA: Scalars['Boolean']['output'];
-  confirmMO: ManufacturingOrder;
   confirmOrganizerCheck: Requisition;
   confirmPOInventoryCheck: PurchaseOrder;
   confirmReceipt: PoReceipt;
@@ -2555,7 +2485,6 @@ export type Mutation = {
   createAccount: Account;
   createAccountingPeriod: AccountingPeriod;
   createActivity: ProjectActivity;
-  createBOM: Bom;
   createBankAccount: BankAccount;
   createBaseline: ProjectBaseline;
   createBidDeliverable: BidDeliverable;
@@ -2584,10 +2513,7 @@ export type Mutation = {
   createLaborEntry: LaborEntry;
   createLeaveRequest?: Maybe<LeaveRequest>;
   createLeaveType?: Maybe<LeaveType>;
-  createMOFromRequest: ManufacturingRequest;
   createManualTransfer: StockMove;
-  createManufacturingOrder: ManufacturingOrder;
-  createManufacturingRequest: ManufacturingRequest;
   createMaterialIssue: MaterialIssue;
   createMaterialReturn: MaterialReturn;
   createMeeting: Meeting;
@@ -2628,7 +2554,6 @@ export type Mutation = {
   createVariationOrder: VariationOrder;
   createVendor: Vendor;
   createWBSNode: WbsNode;
-  createWorkCenter: WorkCenter;
   createWorkLocation?: Maybe<WorkLocation>;
   creditPOReturn: PoReturn;
   deactivateUser: UserDetail;
@@ -2708,6 +2633,8 @@ export type Mutation = {
   holdProject: Project;
   inviteUser: UserInvitation;
   issueEngineeringRevision: EngineeringRevision;
+  /** Factory finance issues a draft invoice to the requester. */
+  issueFactoryJobInvoice: FactoryJobInvoice;
   issueHandoverCertificate: HandoverCertificate;
   issueMaterialIssue: MaterialIssue;
   issueMeeting: Meeting;
@@ -2742,9 +2669,10 @@ export type Mutation = {
   recordReceipt: PoReceipt;
   rejectBackProject: Project;
   rejectBid: BidCommercialSummary;
+  /** The requester rejects an issued invoice with a reason; it goes back to factory finance as a draft. */
+  rejectFactoryJobInvoice: FactoryJobInvoice;
   rejectHandoverCertificate: HandoverCertificate;
   rejectLeaveRequest?: Maybe<LeaveRequest>;
-  rejectManufacturingRequest: ManufacturingRequest;
   rejectOvertimeRequest?: Maybe<OvertimeLog>;
   rejectPO: PurchaseOrder;
   rejectPOEditRequest: PoEditRequest;
@@ -2791,6 +2719,8 @@ export type Mutation = {
   resumeProject: Project;
   retryDLQEntry: Scalars['Boolean']['output'];
   retryOutboxEvent: Scalars['Boolean']['output'];
+  /** The factory sends a job it has not accepted back to the requester's organizer review, with a reason. */
+  returnFactoryJob: FactoryJob;
   returnPOToOrganizer: PurchaseOrder;
   revealBankDetails?: Maybe<BankDetailsResult>;
   reverseReceipt: PoReceipt;
@@ -2809,6 +2739,10 @@ export type Mutation = {
   sendPOToAudit: PurchaseOrder;
   setActiveBaseline: ProjectBaseline;
   setCalendarDay: ResourceCalendarDay;
+  /** Factory finance sets the one markup percent on a draft invoice (0 for none). */
+  setFactoryJobInvoiceMarkup: FactoryJobInvoice;
+  /** Factory finance sets the FINAL TOTAL of every currency on a draft invoice instead of a percentage; none may be below its cost. */
+  setFactoryJobInvoiceTotals: FactoryJobInvoice;
   setIntercoTransactionAccount: IntercoTransactionDetail;
   setInvoiceBankAccount: Scalars['Boolean']['output'];
   setInvoicePaymentType: Scalars['Boolean']['output'];
@@ -2824,11 +2758,9 @@ export type Mutation = {
   setRechargeCostCenter: Scalars['Boolean']['output'];
   setRequisitionLineOwner: PoLine;
   setVOStatus: VariationOrder;
-  startMO: ManufacturingOrder;
   startProject: Project;
   submitBidForApproval: BidCommercialSummary;
   submitConditionReport: ConditionReport;
-  submitManufacturingRequest: ManufacturingRequest;
   submitPOEditRequest: PoEditRequest;
   submitPOMarketPricing: PurchaseOrder;
   submitPOPriceVerification: PurchaseOrder;
@@ -2837,6 +2769,7 @@ export type Mutation = {
   submitPOToInventoryCheck: PurchaseOrder;
   submitProject: Project;
   submitRequisitionDirectSupply: Requisition;
+  submitRequisitionFactoryJob: Requisition;
   submitRequisitionMarketPricing: Requisition;
   submitRequisitionStorePricing: Requisition;
   submitRequisitionToInventoryCheck: Requisition;
@@ -2856,7 +2789,6 @@ export type Mutation = {
   updateAccount: Account;
   updateActivity: ProjectActivity;
   updateActivityProgress: ProjectActivity;
-  updateBOM: Bom;
   updateBankAccount: BankAccount;
   updateBankDetails?: Maybe<Employee>;
   updateBidCommercialSummary: BidCommercialSummary;
@@ -2925,7 +2857,6 @@ export type Mutation = {
   updateVariationOrder: VariationOrder;
   updateVendor: Vendor;
   updateWBSNode: WbsNode;
-  updateWorkCenter: WorkCenter;
   updateWorkLocation?: Maybe<WorkLocation>;
   uploadBidDeliverableFile: BidDeliverable;
   uploadBidPackageFile: Array<BidPackageFile>;
@@ -2950,6 +2881,11 @@ export type Mutation = {
   verifyRequisitionPrices: Requisition;
   voidProjectInvoice: ProjectInvoice;
   withdrawRequisitionDepartmentAssignment: Requisition;
+};
+
+
+export type MutationAcceptFactoryJobInvoiceArgs = {
+  id: Scalars['ID']['input'];
 };
 
 
@@ -3135,17 +3071,17 @@ export type MutationApproveBidArgs = {
 };
 
 
+export type MutationApproveFactoryJobArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
 export type MutationApproveIntercoCompanyArgs = {
   id: Scalars['ID']['input'];
 };
 
 
 export type MutationApproveLeaveRequestArgs = {
-  id: Scalars['ID']['input'];
-};
-
-
-export type MutationApproveManufacturingRequestArgs = {
   id: Scalars['ID']['input'];
 };
 
@@ -3351,17 +3287,6 @@ export type MutationCancelLeaveRequestArgs = {
 };
 
 
-export type MutationCancelMoArgs = {
-  id: Scalars['ID']['input'];
-  notes?: InputMaybe<Scalars['String']['input']>;
-};
-
-
-export type MutationCancelManufacturingRequestArgs = {
-  id: Scalars['ID']['input'];
-};
-
-
 export type MutationCancelMaterialIssueArgs = {
   id: Scalars['ID']['input'];
 };
@@ -3452,9 +3377,8 @@ export type MutationCombineJournalEntriesArgs = {
 };
 
 
-export type MutationCompleteMoArgs = {
+export type MutationCompleteFactoryJobArgs = {
   id: Scalars['ID']['input'];
-  input: MoCompletionInput;
 };
 
 
@@ -3471,11 +3395,6 @@ export type MutationCompleteProjectArgs = {
 
 export type MutationConfirmMfaArgs = {
   totpCode: Scalars['String']['input'];
-};
-
-
-export type MutationConfirmMoArgs = {
-  id: Scalars['ID']['input'];
 };
 
 
@@ -3551,11 +3470,6 @@ export type MutationCreateActivityArgs = {
   responsible?: InputMaybe<Scalars['String']['input']>;
   sequence?: InputMaybe<Scalars['Int']['input']>;
   wbsId?: InputMaybe<Scalars['ID']['input']>;
-};
-
-
-export type MutationCreateBomArgs = {
-  input: BomInput;
 };
 
 
@@ -3814,27 +3728,8 @@ export type MutationCreateLeaveTypeArgs = {
 };
 
 
-export type MutationCreateMoFromRequestArgs = {
-  bomId: Scalars['ID']['input'];
-  requestId: Scalars['ID']['input'];
-  scheduledEnd?: InputMaybe<Scalars['String']['input']>;
-  scheduledStart?: InputMaybe<Scalars['String']['input']>;
-  workCenterId?: InputMaybe<Scalars['ID']['input']>;
-};
-
-
 export type MutationCreateManualTransferArgs = {
   input: TransferInput;
-};
-
-
-export type MutationCreateManufacturingOrderArgs = {
-  input: MoInput;
-};
-
-
-export type MutationCreateManufacturingRequestArgs = {
-  input: ManufacturingRequestInput;
 };
 
 
@@ -4173,11 +4068,6 @@ export type MutationCreateWbsNodeArgs = {
   responsible?: InputMaybe<Scalars['String']['input']>;
   sequence?: InputMaybe<Scalars['Int']['input']>;
   wbsCode: Scalars['String']['input'];
-};
-
-
-export type MutationCreateWorkCenterArgs = {
-  input: WorkCenterInput;
 };
 
 
@@ -4595,6 +4485,11 @@ export type MutationIssueEngineeringRevisionArgs = {
 };
 
 
+export type MutationIssueFactoryJobInvoiceArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
 export type MutationIssueHandoverCertificateArgs = {
   id: Scalars['ID']['input'];
 };
@@ -4798,6 +4693,12 @@ export type MutationRejectBidArgs = {
 };
 
 
+export type MutationRejectFactoryJobInvoiceArgs = {
+  id: Scalars['ID']['input'];
+  reason: Scalars['String']['input'];
+};
+
+
 export type MutationRejectHandoverCertificateArgs = {
   id: Scalars['ID']['input'];
   notes?: InputMaybe<Scalars['String']['input']>;
@@ -4807,12 +4708,6 @@ export type MutationRejectHandoverCertificateArgs = {
 export type MutationRejectLeaveRequestArgs = {
   id: Scalars['ID']['input'];
   reviewNotes?: InputMaybe<Scalars['String']['input']>;
-};
-
-
-export type MutationRejectManufacturingRequestArgs = {
-  id: Scalars['ID']['input'];
-  reason: Scalars['String']['input'];
 };
 
 
@@ -5093,6 +4988,12 @@ export type MutationRetryOutboxEventArgs = {
 };
 
 
+export type MutationReturnFactoryJobArgs = {
+  id: Scalars['ID']['input'];
+  reason: Scalars['String']['input'];
+};
+
+
 export type MutationReturnPoToOrganizerArgs = {
   id: Scalars['ID']['input'];
   lineFlags?: InputMaybe<Array<LineFlagInput>>;
@@ -5207,6 +5108,18 @@ export type MutationSetCalendarDayArgs = {
 };
 
 
+export type MutationSetFactoryJobInvoiceMarkupArgs = {
+  id: Scalars['ID']['input'];
+  markupPct: Scalars['String']['input'];
+};
+
+
+export type MutationSetFactoryJobInvoiceTotalsArgs = {
+  id: Scalars['ID']['input'];
+  totals: Array<FactoryJobInvoiceTotalInput>;
+};
+
+
 export type MutationSetIntercoTransactionAccountArgs = {
   accountId: Scalars['ID']['input'];
   id: Scalars['ID']['input'];
@@ -5303,11 +5216,6 @@ export type MutationSetVoStatusArgs = {
 };
 
 
-export type MutationStartMoArgs = {
-  id: Scalars['ID']['input'];
-};
-
-
 export type MutationStartProjectArgs = {
   id: Scalars['ID']['input'];
 };
@@ -5320,11 +5228,6 @@ export type MutationSubmitBidForApprovalArgs = {
 
 export type MutationSubmitConditionReportArgs = {
   input: ConditionReportInput;
-};
-
-
-export type MutationSubmitManufacturingRequestArgs = {
-  id: Scalars['ID']['input'];
 };
 
 
@@ -5373,6 +5276,12 @@ export type MutationSubmitProjectArgs = {
 
 
 export type MutationSubmitRequisitionDirectSupplyArgs = {
+  id: Scalars['ID']['input'];
+  notes?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type MutationSubmitRequisitionFactoryJobArgs = {
   id: Scalars['ID']['input'];
   notes?: InputMaybe<Scalars['String']['input']>;
 };
@@ -5497,12 +5406,6 @@ export type MutationUpdateActivityProgressArgs = {
   actualStart?: InputMaybe<Scalars['String']['input']>;
   id: Scalars['ID']['input'];
   percentComplete: Scalars['Float']['input'];
-};
-
-
-export type MutationUpdateBomArgs = {
-  id: Scalars['ID']['input'];
-  input: BomInput;
 };
 
 
@@ -6141,12 +6044,6 @@ export type MutationUpdateWbsNodeArgs = {
 };
 
 
-export type MutationUpdateWorkCenterArgs = {
-  id: Scalars['ID']['input'];
-  input: WorkCenterInput;
-};
-
-
 export type MutationUpdateWorkLocationArgs = {
   id: Scalars['ID']['input'];
   input: WorkLocationInput;
@@ -6550,7 +6447,6 @@ export type PoInput = {
   expected_delivery_date?: InputMaybe<Scalars['String']['input']>;
   fx_rate?: InputMaybe<Scalars['Float']['input']>;
   lines: Array<PoLineInput>;
-  linkedMoId?: InputMaybe<Scalars['ID']['input']>;
   linkedProjectId?: InputMaybe<Scalars['ID']['input']>;
   notes?: InputMaybe<Scalars['String']['input']>;
   priority?: InputMaybe<Scalars['String']['input']>;
@@ -7680,7 +7576,6 @@ export type ProjectInvoiceLine = {
   lineTotal: Scalars['Float']['output'];
   marginAmount: Scalars['Float']['output'];
   marginPct: Scalars['Float']['output'];
-  moComponents?: Maybe<Array<Maybe<MoComponent>>>;
   qty: Scalars['Float']['output'];
   sourceType: Scalars['String']['output'];
   subtotal: Scalars['Float']['output'];
@@ -7979,7 +7874,6 @@ export type PurchaseOrder = {
   isLegacyNoPurchaseRecord: Scalars['Boolean']['output'];
   itemSearchText?: Maybe<Scalars['String']['output']>;
   lines?: Maybe<Array<PoLine>>;
-  linkedMoId?: Maybe<Scalars['ID']['output']>;
   linkedProjectId?: Maybe<Scalars['ID']['output']>;
   machineryPhotoAlert: Scalars['Boolean']['output'];
   notes?: Maybe<Scalars['String']['output']>;
@@ -8036,8 +7930,6 @@ export type Query = {
   bidDeliverables: Array<BidDeliverable>;
   bidPackageFiles: Array<BidPackageFile>;
   bidSupplierQuotations: Array<BidSupplierQuotation>;
-  bom?: Maybe<Bom>;
-  boms: Array<Bom>;
   canViewEmployeePerformance: Scalars['Boolean']['output'];
   centralWarehouseLocations: Array<StockLocation>;
   clientDocuments: Array<ClientDocument>;
@@ -8070,6 +7962,14 @@ export type Query = {
   equipmentAsset?: Maybe<EquipmentAsset>;
   equipmentAssets: Array<EquipmentAsset>;
   executiveDashboard: ExecutiveDashboardData;
+  /** One job: for the factory's people and, read only, for the requester's. */
+  factoryJob?: Maybe<FactoryJob>;
+  /** The live job of a factory job requisition (or its latest returned one), for either company's people. */
+  factoryJobForRequisition?: Maybe<FactoryJob>;
+  /** The invoice of a done job: the factory sees it always, the requester only once it is issued. */
+  factoryJobInvoice?: Maybe<FactoryJobInvoice>;
+  /** The factory's jobs (members of the factory company only), newest first; optionally one status. */
+  factoryJobs: Array<FactoryJob>;
   fileDownloadUrl: DownloadUrlPayload;
   findEmployeeAcrossCompanies?: Maybe<EmployeeCrossCompanyMatch>;
   fxExposureReport: FxExposureReport;
@@ -8094,15 +7994,9 @@ export type Query = {
   lifecycleConfig: LifecycleConfig;
   maintenanceRecords: Array<MaintenanceRecord>;
   maintenanceSchedules: Array<MaintenanceSchedule>;
-  manufacturingOrder?: Maybe<ManufacturingOrder>;
-  manufacturingOrders: Array<ManufacturingOrder>;
-  manufacturingRequest?: Maybe<ManufacturingRequest>;
-  manufacturingRequests: Array<ManufacturingRequest>;
   materialIssue?: Maybe<MaterialIssue>;
   materialIssues: Array<MaterialIssue>;
   materialReturns: Array<MaterialReturn>;
-  moCostAnalysis: MoCostAnalysis;
-  moMissingComponents: Array<MoComponentStatus>;
   myActivityFeed: Array<ActivityEvent>;
   myCompanies: Array<CompanyRef>;
   myOpenQuestions: Array<MyOpenQuestion>;
@@ -8249,7 +8143,6 @@ export type Query = {
   vendor?: Maybe<Vendor>;
   vendors?: Maybe<Array<Maybe<Vendor>>>;
   whtReport: WhtReport;
-  workCenters: Array<WorkCenter>;
   workLocations?: Maybe<Array<Maybe<WorkLocation>>>;
 };
 
@@ -8364,18 +8257,6 @@ export type QueryBidPackageFilesArgs = {
 
 export type QueryBidSupplierQuotationsArgs = {
   projectId: Scalars['ID']['input'];
-};
-
-
-export type QueryBomArgs = {
-  id: Scalars['ID']['input'];
-};
-
-
-export type QueryBomsArgs = {
-  allCompanies?: InputMaybe<Scalars['Boolean']['input']>;
-  finishedProductId?: InputMaybe<Scalars['ID']['input']>;
-  isActive?: InputMaybe<Scalars['Boolean']['input']>;
 };
 
 
@@ -8538,6 +8419,26 @@ export type QueryExecutiveDashboardArgs = {
 };
 
 
+export type QueryFactoryJobArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
+export type QueryFactoryJobForRequisitionArgs = {
+  requisitionId: Scalars['ID']['input'];
+};
+
+
+export type QueryFactoryJobInvoiceArgs = {
+  jobId: Scalars['ID']['input'];
+};
+
+
+export type QueryFactoryJobsArgs = {
+  status?: InputMaybe<Scalars['String']['input']>;
+};
+
+
 export type QueryFileDownloadUrlArgs = {
   disposition?: InputMaybe<Scalars['String']['input']>;
   fileId: Scalars['ID']['input'];
@@ -8669,31 +8570,6 @@ export type QueryMaintenanceSchedulesArgs = {
 };
 
 
-export type QueryManufacturingOrderArgs = {
-  id: Scalars['ID']['input'];
-};
-
-
-export type QueryManufacturingOrdersArgs = {
-  limit?: InputMaybe<Scalars['Int']['input']>;
-  page?: InputMaybe<Scalars['Int']['input']>;
-  projectId?: InputMaybe<Scalars['ID']['input']>;
-  status?: InputMaybe<Scalars['String']['input']>;
-};
-
-
-export type QueryManufacturingRequestArgs = {
-  id: Scalars['ID']['input'];
-};
-
-
-export type QueryManufacturingRequestsArgs = {
-  companyId?: InputMaybe<Scalars['ID']['input']>;
-  projectId?: InputMaybe<Scalars['ID']['input']>;
-  status?: InputMaybe<Scalars['String']['input']>;
-};
-
-
 export type QueryMaterialIssueArgs = {
   id: Scalars['ID']['input'];
 };
@@ -8712,16 +8588,6 @@ export type QueryMaterialReturnsArgs = {
   poId?: InputMaybe<Scalars['ID']['input']>;
   productId?: InputMaybe<Scalars['ID']['input']>;
   projectId?: InputMaybe<Scalars['ID']['input']>;
-};
-
-
-export type QueryMoCostAnalysisArgs = {
-  moId: Scalars['ID']['input'];
-};
-
-
-export type QueryMoMissingComponentsArgs = {
-  moId: Scalars['ID']['input'];
 };
 
 
@@ -9424,12 +9290,6 @@ export type QueryWhtReportArgs = {
 };
 
 
-export type QueryWorkCentersArgs = {
-  allCompanies?: InputMaybe<Scalars['Boolean']['input']>;
-  isActive?: InputMaybe<Scalars['Boolean']['input']>;
-};
-
-
 export type QueryWorkLocationsArgs = {
   is_active?: InputMaybe<Scalars['Boolean']['input']>;
 };
@@ -9736,12 +9596,12 @@ export type Requisition = {
   dept_review_status?: Maybe<Scalars['String']['output']>;
   edit_requests?: Maybe<Array<PoEditRequest>>;
   expected_delivery_date?: Maybe<Scalars['String']['output']>;
+  fulfilling_company_id?: Maybe<Scalars['ID']['output']>;
+  fulfilling_company_name?: Maybe<Scalars['String']['output']>;
   id: Scalars['ID']['output'];
   in_organizer_check?: Maybe<Scalars['Boolean']['output']>;
   itemSearchText?: Maybe<Scalars['String']['output']>;
   lines?: Maybe<Array<PoLine>>;
-  linkedMoNumber?: Maybe<Scalars['String']['output']>;
-  linked_mo_id?: Maybe<Scalars['ID']['output']>;
   notes?: Maybe<Scalars['String']['output']>;
   organizerName?: Maybe<Scalars['String']['output']>;
   organizer_check?: Maybe<OrganizerCheck>;
@@ -9795,7 +9655,6 @@ export type RequisitionInput = {
   delivery_destination?: InputMaybe<Scalars['String']['input']>;
   expected_delivery_date?: InputMaybe<Scalars['String']['input']>;
   lines: Array<RequisitionLineInput>;
-  linked_mo_id?: InputMaybe<Scalars['ID']['input']>;
   notes?: InputMaybe<Scalars['String']['input']>;
   priority?: InputMaybe<Scalars['String']['input']>;
   project_id?: InputMaybe<Scalars['ID']['input']>;
@@ -10783,25 +10642,6 @@ export type WhtRow = {
   vendorName: Scalars['String']['output'];
   whtAmount: Scalars['Float']['output'];
   whtType: Scalars['String']['output'];
-};
-
-export type WorkCenter = {
-  capacity_hours_per_day: Scalars['Float']['output'];
-  code: Scalars['String']['output'];
-  cost_per_hour: Scalars['Float']['output'];
-  currency_code: Scalars['String']['output'];
-  id: Scalars['ID']['output'];
-  is_active: Scalars['Boolean']['output'];
-  name: Scalars['String']['output'];
-};
-
-export type WorkCenterInput = {
-  capacity_hours_per_day: Scalars['Float']['input'];
-  code: Scalars['String']['input'];
-  cost_per_hour: Scalars['Float']['input'];
-  currency_code?: InputMaybe<Scalars['String']['input']>;
-  is_active?: InputMaybe<Scalars['Boolean']['input']>;
-  name: Scalars['String']['input'];
 };
 
 export type WorkLocation = {

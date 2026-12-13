@@ -195,6 +195,7 @@ export const MY_COMPANIES_QUERY = gql`
       id
       name
       requires_jobsite_delivery
+      is_central_warehouse
     }
   }
 `

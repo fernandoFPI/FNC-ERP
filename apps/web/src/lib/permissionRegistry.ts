@@ -567,41 +567,6 @@ export const PERMISSION_REGISTRY: ModuleDef[] = [
     ],
   },
   {
-    key: 'manufacturing',
-    get label() { return i18n.t('perm.reg.manufacturing', { defaultValue: "Manufacturing" }) },
-    submodules: [
-      {
-        key: 'boms',
-        get label() { return i18n.t('perm.reg.billsOfMaterials', { defaultValue: "Bills of Materials" }) },
-        permissions: [
-          { key: 'manufacturing.boms.view', get label() { return i18n.t('perm.reg.viewBoms', { defaultValue: "View BOMs" }) }, sortOrder: 800 },
-          { key: 'manufacturing.boms.edit', get label() { return i18n.t('perm.reg.manageBoms', { defaultValue: "Manage BOMs" }) }, sortOrder: 801 },
-        ],
-      },
-      {
-        key: 'orders',
-        get label() { return i18n.t('perm.reg.manufacturingOrders', { defaultValue: "Manufacturing Orders" }) },
-        permissions: [
-          { key: 'manufacturing.orders.view', get label() { return i18n.t('perm.reg.viewManufacturingOrders', { defaultValue: "View Manufacturing Orders" }) }, sortOrder: 810 },
-          { key: 'manufacturing.orders.edit', get label() { return i18n.t('perm.reg.editManufacturingOrders', { defaultValue: "Edit Manufacturing Orders" }) }, sortOrder: 811 },
-          {
-            key: 'manufacturing.orders.approve',
-            get label() { return i18n.t('perm.reg.approveManufacturingOrders', { defaultValue: "Approve Manufacturing Orders" }) },
-            sortOrder: 812,
-          },
-        ],
-      },
-      {
-        key: 'work_centers',
-        get label() { return i18n.t('perm.reg.workCenters', { defaultValue: "Work Centers" }) },
-        permissions: [
-          { key: 'manufacturing.work_centers.view', get label() { return i18n.t('perm.reg.viewWorkCenters', { defaultValue: "View Work Centers" }) }, sortOrder: 820 },
-          { key: 'manufacturing.work_centers.edit', get label() { return i18n.t('perm.reg.manageWorkCenters', { defaultValue: "Manage Work Centers" }) }, sortOrder: 821 },
-        ],
-      },
-    ],
-  },
-  {
     key: 'rental',
     get label() { return i18n.t('perm.reg.rental', { defaultValue: "Rental" }) },
     submodules: [

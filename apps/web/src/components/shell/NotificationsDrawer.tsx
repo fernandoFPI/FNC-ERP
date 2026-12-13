@@ -101,10 +101,6 @@ function notificationPath(n: AppNotification): string {
     case 'rfq_document_uploaded':
     case 'rfq_tender_uploaded':
       return projectId ? `/projects/${projectId}` : '/projects'
-    case 'manufacturing_request':
-    case 'manufacturing_request_approved':
-    case 'manufacturing_request_rejected':
-      return '/manufacturing/requests'
     // A milestone has no page of its own — it's managed on its contract.
     case 'MILESTONE_REACHED':
       return contractId ? `/projects/contracts/${contractId}` : '/projects/contracts'

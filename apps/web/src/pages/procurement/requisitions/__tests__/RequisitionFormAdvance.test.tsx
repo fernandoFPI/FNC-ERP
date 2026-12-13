@@ -106,7 +106,7 @@ describe('RequisitionForm: purpose Advance', () => {
       'stock',
       'project',
       'direct_supply',
-      'manufacturing',
+      'factory_job',
       'expense',
       'advance',
     ])

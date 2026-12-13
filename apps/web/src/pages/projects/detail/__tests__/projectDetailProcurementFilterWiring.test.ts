@@ -85,7 +85,7 @@ describe('the status filters on the Procurement tab', () => {
   })
 
   it('hand the Requisitions list its selection and the setter that remembers it', () => {
-    const section = between("procSection === 'requisitions'", "procSection === 'manufacturing'")
+    const section = between("procSection === 'requisitions'", '{/* Store Out')
     expect(section.includes('selectedStatuses={reqStatusFilter}')).toBe(true)
     expect(section.includes('onSelectedStatusesChange={setReqStatusFilter}')).toBe(true)
   })

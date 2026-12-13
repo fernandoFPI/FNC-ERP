@@ -797,6 +797,13 @@ export const NAV_SECTIONS: NavSection[] = [
         badge: 'queue',
         permKeys: ['procurement.po.view'],
       },
+      {
+        label: 'Factory Jobs',
+        icon: <Icon name="building" />,
+        path: '/procurement/factory-jobs',
+        permKeys: ['procurement.po.view'],
+        factoryOnly: true,
+      },
     ],
   },
   {
@@ -893,39 +900,6 @@ export const NAV_SECTIONS: NavSection[] = [
   {
     section: 'Operations',
     items: [
-      {
-        label: 'Manufacturing',
-        icon: <Icon name="tool" />,
-        path: '/manufacturing',
-        factoryOnly: true,
-        permKeys: [
-          'manufacturing.boms.view',
-          'manufacturing.orders.view',
-          'manufacturing.work_centers.view',
-        ],
-        children: [
-          {
-            label: 'Orders',
-            path: '/manufacturing/orders',
-            permKeys: ['manufacturing.orders.view'],
-          },
-          {
-            label: 'Requests',
-            path: '/manufacturing/requests',
-            permKeys: ['manufacturing.orders.view'],
-          },
-          {
-            label: 'Bills of Materials',
-            path: '/manufacturing/boms',
-            permKeys: ['manufacturing.boms.view'],
-          },
-          {
-            label: 'Work Centers',
-            path: '/manufacturing/work-centers',
-            permKeys: ['manufacturing.work_centers.view'],
-          },
-        ],
-      },
       {
         label: 'Projects',
         icon: <Icon name="home" />,

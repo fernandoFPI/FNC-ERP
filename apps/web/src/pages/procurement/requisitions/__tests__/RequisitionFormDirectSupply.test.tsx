@@ -127,7 +127,7 @@ const sentInput = (): Sent =>
     .input
 
 describe('RequisitionForm: purpose Direct Supply', () => {
-  it('is offered as a purpose, between Project Supply and Manufacturing', () => {
+  it('is offered as a purpose, right after Project Supply', () => {
     mount()
     const options = screen
       .getAllByRole('radio')

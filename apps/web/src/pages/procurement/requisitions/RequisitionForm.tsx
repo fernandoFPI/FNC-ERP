@@ -5,7 +5,6 @@ import { useMutation, useQuery } from '@apollo/client'
 import { CREATE_REQUISITION } from '../../../graphql/requisitions'
 import { PRODUCTS_QUERY, MY_COMPANIES_QUERY } from '../../../graphql/inventory'
 import { PROJECTS_QUERY } from '../../../graphql/projects'
-import { MANUFACTURING_ORDERS_QUERY } from '../../../graphql/manufacturing'
 import { COMPANY_BRANCHES_QUERY } from '../../../graphql/admin'
 import { cityOptionLabel } from '../../../lib/cityOption'
 import { EMPLOYEES_QUERY, ATTACH_FILE } from '../../../graphql/hr'
@@ -31,7 +30,7 @@ import {
 import { useToastStore } from '../../../store/toastStore'
 import { useTourStore } from '../../../store/tourStore'
 import { api } from '../../../lib/axios'
-import type { AttachFileMutation, AttachFileMutationVariables, CompanyBranchesQuery, CompanyBranchesQueryVariables, CreateRequisitionMutation, CreateRequisitionMutationVariables, EmployeesQuery, EmployeesQueryVariables, ManufacturingOrdersQuery, ManufacturingOrdersQueryVariables, MyCompaniesQuery, MyCompaniesQueryVariables, ProductsQuery, ProductsQueryVariables, ProjectsQuery, ProjectsQueryVariables, RequestUploadUrlMutation, RequestUploadUrlMutationVariables } from '../../../graphql/generated'
+import type { AttachFileMutation, AttachFileMutationVariables, CompanyBranchesQuery, CompanyBranchesQueryVariables, CreateRequisitionMutation, CreateRequisitionMutationVariables, EmployeesQuery, EmployeesQueryVariables, MyCompaniesQuery, MyCompaniesQueryVariables, ProductsQuery, ProductsQueryVariables, ProjectsQuery, ProjectsQueryVariables, RequestUploadUrlMutation, RequestUploadUrlMutationVariables } from '../../../graphql/generated'
 
 // Expense-purpose lines don't carry a product — they carry an expense
 // category, which resolves to a GL account server-side exactly the way
@@ -99,7 +98,7 @@ type RequisitionPurpose =
   | 'stock'
   | 'project'
   | 'direct_supply'
-  | 'manufacturing'
+  | 'factory_job'
   | 'expense'
   | 'advance'
 
@@ -141,9 +140,10 @@ const PURPOSE_ICONS: Record<RequisitionPurpose, React.ReactNode> = {
       <circle cx="17" cy="18" r="2" />
     </PurposeIcon>
   ),
-  manufacturing: (
+  factory_job: (
     <PurposeIcon>
-      <path d="M2 20a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8l-7 5V8l-7 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2ZM17 18h1M12 18h1M7 18h1" />
+      <path d="M2 20V8l6 4V8l6 4V4h4a2 2 0 0 1 2 2v14Z" />
+      <path d="M2 20h20M7 16h2M12 16h2M17 16h1" />
     </PurposeIcon>
   ),
   expense: (
@@ -185,6 +185,10 @@ export default function RequisitionForm() {
     MY_COMPANIES_QUERY,
     { fetchPolicy: 'cache-first' },
   )
+  // The factory is the one company that does not ask itself for jobs (the server refuses it too), so it is not offered the card.
+  const currentCompanyIsFactory =
+    companiesData?.myCompanies?.find((c) => c.id === currentCompanyId)?.is_central_warehouse ??
+    false
   const companyRequiresJobsiteDelivery =
     companiesData?.myCompanies?.find((c) => c.id === currentCompanyId)?.requires_jobsite_delivery ??
     false
@@ -202,9 +206,11 @@ export default function RequisitionForm() {
   // A direct supply is always tied to a project, delivered straight to the jobsite, and skips every pricing step: the
   // Est. Unit Price typed below is the price the approver sees.
   const isDirectSupply = purpose === 'direct_supply'
+  // A factory job asks the factory (the central-warehouse company) to make something for one of this company's projects.
+  // This company's own team checks stock and prices it, its organizer reviews it and its PO Admin approves, then the factory takes it over; there is no destination to choose.
+  const isFactoryJob = purpose === 'factory_job'
   const [projectId, setProjectId] = useState('')
   const [deliveryDestination, setDeliveryDestination] = useState<'' | 'inventory' | 'jobsite'>('')
-  const [linkedMoId, setLinkedMoId] = useState('')
   const [branchId, setBranchId] = useState('')
   const [assignedReceiverId, setAssignedReceiverId] = useState('')
   const [priority, setPriority] = useState<'low' | 'high' | 'emergency'>('low')
@@ -212,7 +218,7 @@ export default function RequisitionForm() {
   const [notes, setNotes] = useState('')
   // Why the requisition is needed: asked, and required, for General Stock and Project Supply (migration 342)
   const [reason, setReason] = useState('')
-  const asksReason = purpose === 'stock' || purpose === 'project'
+  const asksReason = purpose === 'stock' || purpose === 'project' || isFactoryJob
   const [lines, setLines] = useState<ReqLineDraft[]>([emptyLine()])
   // The currency of an expense claim or of an advance request (the two share the one selector).
   const [cashCurrency, setCashCurrency] = useState('IQD')
@@ -246,22 +252,11 @@ export default function RequisitionForm() {
     if (companyRequiresJobsiteDelivery) setDeliveryDestination('jobsite')
   }, [companyRequiresJobsiteDelivery])
 
-  // Pre-fill from URL — mirrors PurchaseOrderForm's own ?projectId=/?moId=
-  // handling, for entry points that already know which project or
-  // manufacturing order this is for (ProjectDetail's "+ New Requisition",
-  // ManufacturingOrderDetail's "Create PO for missing items"). The MO side
-  // also carries specific line items via sessionStorage, written by
-  // ManufacturingOrderDetail right before it navigates here — its own key
-  // (req_prefill_lines), separate from PurchaseOrderForm's po_prefill_lines,
-  // since that form's own manufacturing path is still reachable manually
-  // and shouldn't share state with this one.
+  // Pre-fill from URL, for entry points that already know which project this is for (ProjectDetail's
+  // "+ New Requisition"). Line items can be carried over in sessionStorage under req_prefill_lines.
   useEffect(() => {
     const urlProjectId = searchParams.get('projectId')
-    const urlMoId = searchParams.get('moId')
-    if (urlMoId) {
-      setPurpose('manufacturing')
-      setLinkedMoId(urlMoId)
-    } else if (urlProjectId) {
+    if (urlProjectId) {
       setPurpose('project')
       setProjectId(urlProjectId)
     }
@@ -291,11 +286,7 @@ export default function RequisitionForm() {
     // (Math.min(100, ...)), same value already used the same way by
     // MaterialReturnsPage/StoreOutPage/POPositionsPage.
     variables: { includeAll: true, limit: 100 },
-    skip: purpose !== 'project' && !isDirectSupply && !isMoneyRequest,
-  })
-  const { data: mosData } = useQuery<ManufacturingOrdersQuery, ManufacturingOrdersQueryVariables>(MANUFACTURING_ORDERS_QUERY, {
-    variables: {},
-    skip: purpose !== 'manufacturing',
+    skip: purpose !== 'project' && !isDirectSupply && !isFactoryJob && !isMoneyRequest,
   })
   const { data: branchesData } = useQuery<CompanyBranchesQuery, CompanyBranchesQueryVariables>(COMPANY_BRANCHES_QUERY, {
     variables: { companyId: currentCompanyId },
@@ -314,8 +305,6 @@ export default function RequisitionForm() {
     [productsData],
   )
   const projects: { id: string; code: string; name: string }[] = projectsData?.projects.data ?? []
-  const mos: { id: string; mo_number: string; product_name?: string | null }[] =
-    mosData?.manufacturingOrders ?? []
   const branches: { id: string; name: string; city?: string | null; isActive: boolean }[] = (
     branchesData?.companyBranches ?? []
   ).filter((b: { isActive: boolean }) => b.isActive)
@@ -406,20 +395,28 @@ export default function RequisitionForm() {
         />
       ),
     },
-    {
-      key: 'unit_price',
-      label: t('req.form.estUnitPrice'),
-      width: '120px',
-      render: (line, i) => (
-        <Input field
-          type="number"
-          min="0"
-          step="0.01"
-          value={line.unit_price}
-          onChange={(e) => { updateLine(i, 'unit_price', e.target.value); }}
-        />
-      ),
-    },
+    // A factory job is priced by the factory, not by the requester: no price column.
+    ...(isFactoryJob
+      ? []
+      : [
+          {
+            key: 'unit_price',
+            label: t('req.form.estUnitPrice'),
+            width: '120px',
+            render: (line: ReqLineDraft, i: number) => (
+              <Input
+                field
+                type="number"
+                min="0"
+                step="0.01"
+                value={line.unit_price}
+                onChange={(e) => {
+                  updateLine(i, 'unit_price', e.target.value)
+                }}
+              />
+            ),
+          },
+        ]),
     // A direct supply has no pricing step to set the currency later, so each line names it here.
     ...(isDirectSupply
       ? [
@@ -597,7 +594,7 @@ export default function RequisitionForm() {
     })
   } else {
     if (!isTourMode) {
-      if (purpose === 'project' || isDirectSupply) {
+      if (purpose === 'project' || isDirectSupply || isFactoryJob) {
         requirements.push({
           id: 'project',
           label: t('req.form.checkProject'),
@@ -619,14 +616,6 @@ export default function RequisitionForm() {
           label: t('req.form.checkReason'),
           message: t('req.form.pleaseWriteThePurpose'),
           done: reason.trim() !== '',
-        })
-      }
-      if (purpose === 'manufacturing') {
-        requirements.push({
-          id: 'mo',
-          label: t('req.form.checkMo'),
-          message: t('req.form.pleaseSelectAManufacturingOrder'),
-          done: Boolean(linkedMoId),
         })
       }
       if (branches.length > 0) {
@@ -797,10 +786,12 @@ export default function RequisitionForm() {
     try {
       const input = {
         purpose,
-        project_id: purpose === 'project' || isDirectSupply ? projectId || undefined : undefined,
+        project_id:
+          purpose === 'project' || isDirectSupply || isFactoryJob
+            ? projectId || undefined
+            : undefined,
         // A direct supply's destination is fixed by the server (the jobsite), so none is sent.
         delivery_destination: purpose === 'project' ? deliveryDestination || undefined : undefined,
-        linked_mo_id: purpose === 'manufacturing' ? linkedMoId || undefined : undefined,
         priority,
         branch_id: branchId || undefined,
         assigned_receiver_id: assignedReceiverId || undefined,
@@ -834,11 +825,18 @@ export default function RequisitionForm() {
       ['stock', t('req.form.generalStock'), t('req.form.purposeStockDesc')],
       ['project', t('req.form.projectSupply'), t('req.form.purposeProjectDesc')],
       ['direct_supply', t('req.form.directSupply'), t('req.form.purposeDirectSupplyDesc')],
-      ['manufacturing', t('req.form.manufacturingBom'), t('req.form.purposeManufacturingDesc')],
+      ['factory_job', t('req.form.factoryJob'), t('req.form.purposeFactoryJobDesc')],
       ['expense', t('req.form.expense'), t('req.form.purposeExpenseDesc')],
       ['advance', t('req.form.advance'), t('req.form.purposeAdvanceDesc')],
     ] as const
-  ).map(([value, title, description]) => ({ value, title, description, icon: PURPOSE_ICONS[value] }))
+  )
+    .filter(([value]) => value !== 'factory_job' || !currentCompanyIsFactory)
+    .map(([value, title, description]) => ({
+      value,
+      title,
+      description,
+      icon: PURPOSE_ICONS[value],
+    }))
 
   return (
     <div
@@ -1080,22 +1078,36 @@ export default function RequisitionForm() {
                   </div>
                 )}
 
-                {purpose === 'manufacturing' && (
-                  <div style={detailsRow}>
+                {/* Factory job: tied to one of this company's projects and made by the factory, so the "made by" is shown
+                    (so nobody wonders who does the work) but is not a choice. */}
+                {isFactoryJob && (
+                  <div data-tour="req-project-row" style={detailsRow}>
                     <div style={{ minWidth: 0 }}>
-                      <Select field
-                        label={t('req.form.manufacturingOrder')}
-                        value={linkedMoId}
-                        onChange={(e) => { setLinkedMoId(e.target.value); }}
+                      <SearchableSelect field
+                        label={t('req.form.project')}
+                        value={projectId}
+                        onChange={setProjectId}
+                        options={projectOptions}
+                        placeholder={isTourMode ? t('req.form.notNeededForThisWalkthrough') : t('req.form.searchProject')}
+                        minDropdownWidth={360}
+                        disabled={isTourMode}
+                      />
+                    </div>
+                    <div style={{ minWidth: 0 }}>
+                      <Select
+                        field
+                        label={t('req.form.factoryJobMadeBy')}
+                        value="factory"
+                        disabled
+                        onChange={() => undefined}
                       >
-                        <option value="">{t('req.form.selectMo')}</option>
-                        {mos.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.mo_number}
-                            {m.product_name ? ` — ${m.product_name}` : ''}
-                          </option>
-                        ))}
+                        <option value="factory">{t('req.form.factoryJobMadeByValue')}</option>
                       </Select>
+                      <div
+                        style={{ fontSize: '12px', color: theme.textSecondary, marginTop: '4px' }}
+                      >
+                        {t('req.form.factoryJobFlowHint')}
+                      </div>
                     </div>
                   </div>
                 )}
@@ -1244,8 +1256,11 @@ export default function RequisitionForm() {
                       : [
                           { label: t('req.form.lineItems'), value: String(realLines.length) },
                           { label: t('req.form.totalQty'), value: totalQty.toLocaleString() },
-                          { label: t('req.form.estTotal'), value: estTotalLabel },
-                          {
+                            // nothing is priced on a factory job
+                            ...(isFactoryJob
+                              ? []
+                              : [{ label: t('req.form.estTotal'), value: estTotalLabel }]),
+                            {
                             label: t('req.form.priority'),
                             value: priority.charAt(0).toUpperCase() + priority.slice(1),
                           },
@@ -1281,7 +1296,7 @@ export default function RequisitionForm() {
                     ))}
                   </div>
                   <div style={{ fontSize: '12px', color: theme.textSecondary }}>
-                    {purpose === 'project' || isDirectSupply ? (
+                    {purpose === 'project' || isDirectSupply || isFactoryJob ? (
                       <>
                         {t('req.form.forProject')}{' '}
                         <strong style={{ color: theme.textPrimary }}>
@@ -1289,6 +1304,11 @@ export default function RequisitionForm() {
                         </strong>
                         {isDirectSupply && (
                           <div style={{ marginTop: '6px' }}>{t('req.form.directSupplySubmitHint')}</div>
+                        )}
+                        {isFactoryJob && (
+                          <div style={{ marginTop: '6px' }}>
+                            {t('req.form.factoryJobSubmitHint')}
+                          </div>
                         )}
                       </>
                     ) : purpose === 'expense' ? (

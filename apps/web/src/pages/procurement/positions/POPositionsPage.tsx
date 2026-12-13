@@ -45,6 +45,7 @@ const POSITION_VARIANT: Record<string, 'info' | 'warning' | 'accent' | 'neutral'
   procurement_officer: 'accent',
   procurement_2nd: 'warning',
   po_admin: 'accent',
+  factory_job_manager: 'success',
 }
 
 // ── Searchable employee combobox ─────────────────────────────────────────────

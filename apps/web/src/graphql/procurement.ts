@@ -595,7 +595,6 @@ export const PO_LIFECYCLE_QUERY = gql`
       purpose
       delivery_destination
       linkedProjectId
-      linkedMoId
       projectCode
       projectName
       branch_id
@@ -852,22 +851,6 @@ export const APPROVE_STOCK_ISSUANCE = gql`
     approveStockIssuance(id: $id, notes: $notes) {
       id
       status
-    }
-  }
-`
-
-export const MO_MISSING_COMPONENTS_QUERY = gql`
-  query MOmissingComponents($moId: ID!) {
-    moMissingComponents(moId: $moId) {
-      bomLineId
-      componentProductId
-      productName
-      uom
-      qtyRequired
-      qtyOnHand
-      qtyAvailable
-      qtyShortfall
-      hasSufficientStock
     }
   }
 `

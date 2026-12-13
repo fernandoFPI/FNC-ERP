@@ -1990,21 +1990,6 @@ describe('RequisitionDetail progress bar and Summary', () => {
     })
   })
 
-  it('shows the manufacturing order only when there is one, and only under "All details"', async () => {
-    mockReq({ linkedMoNumber: 'MO-0077' })
-    await open()
-    expect(screen.queryByText('MO-0077')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /all details/i }))
-    expect(screen.getByText('MO-0077')).toBeInTheDocument()
-  })
-
-  it('has no manufacturing order field when the requisition has none', async () => {
-    mockReq()
-    await open()
-    fireEvent.click(screen.getByRole('button', { name: /all details/i }))
-    expect(screen.queryByText('Manufacturing Order')).not.toBeInTheDocument()
-  })
-
   it('draws the Summary labels in the secondary grey and the values in the main text colour, not the pale muted grey', async () => {
     mockReq({ priority: 'high' })
     await open()

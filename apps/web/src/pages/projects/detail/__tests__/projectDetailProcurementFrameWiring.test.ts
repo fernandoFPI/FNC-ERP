@@ -32,19 +32,15 @@ describe('the Procurement tab frame', () => {
   it('gives every section one main action behind the same right as before (procurement edit)', () => {
     const h = header()
     expect(h.includes('!canEdit.procurement'), 'no action without the right').toBe(true)
-    expect(h.includes('setShowMRForm(true)'), 'Manufacturing keeps its New Request').toBe(true)
-    expect(h.includes("t('proj.detail.newRequest')")).toBe(true)
     expect(h.includes('/procurement/requisitions/new?projectId=${id}'), 'New Requisition').toBe(
       true,
     )
     expect(h.includes("procSection === 'store_out'"), 'Store Out has its own buttons').toBe(true)
   })
 
-  it('no longer draws a second New Requisition or New Request button inside the sections', () => {
+  it('no longer draws a second New Requisition button inside the sections', () => {
     const po = between("procSection === 'purchase_orders'", '{/* Requisitions of this project */}')
     expect(po.includes("t('proj.detail.newRequisition')"), 'the PO section').toBe(false)
-    const mfg = between('{/* Manufacturing Requests */}', '{/* Store Out')
-    expect(mfg.includes("t('proj.detail.newRequest')"), 'the Manufacturing section').toBe(false)
     expect(count(src, "t('proj.detail.newRequisition')"), 'one place now').toBe(1)
   })
 

@@ -1,10 +1,9 @@
 ﻿import { tl } from '../../../i18n'
 import { useTranslation } from 'react-i18next'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery } from '@apollo/client'
 import { PRODUCTS_QUERY } from '../../../graphql/inventory'
-import { BOMS_QUERY } from '../../../graphql/manufacturing'
 import { useTheme } from '../../../theme/ThemeContext'
 import { PageHeader } from '../../../components/ui/PageHeader'
 import { Card } from '../../../components/ui/Card'
@@ -19,13 +18,12 @@ const FILTER_DEFAULTS = {
   category: '',
   subCategory: '',
   showLowStock: 'false',
-  showHasBom: 'false',
 }
 import type { Column } from '../../../components/ui/Table'
 import { Table } from '../../../components/ui/Table'
 import { Badge } from '../../../components/ui/Badge'
 import { Button } from '../../../components/ui/Button'
-import type { BoMsQuery, BoMsQueryVariables, ProductsQuery, ProductsQueryVariables } from '../../../graphql/generated'
+import type { ProductsQuery, ProductsQueryVariables } from '../../../graphql/generated'
 
 // The page unmounts when a product is opened, and its filters went with it: coming back (the browser's Back or the
 // product page's own Back button) showed the full list again. They are kept for this browser tab, the same way the
@@ -49,7 +47,6 @@ function loadSavedFilters(): typeof FILTER_DEFAULTS {
         category,
         subCategory: category === 'raw_material' ? text(saved.subCategory, '') : '',
         showLowStock: flag(saved.showLowStock),
-        showHasBom: flag(saved.showHasBom),
       }
     }
   } catch {
@@ -93,13 +90,11 @@ export default function ProductsPage() {
   const [categoryFilter, setCategoryFilter] = useState(saved.category)
   const [subCategoryFilter, setSubCategoryFilter] = useState(saved.subCategory)
   const [showLowStock, setShowLowStock] = useState(saved.showLowStock === 'true')
-  const [showHasBom, setShowHasBom] = useState(saved.showHasBom === 'true')
   const currentFilters = {
     search,
     category: categoryFilter,
     subCategory: subCategoryFilter,
     showLowStock: String(showLowStock),
-    showHasBom: String(showHasBom),
   }
   useEffect(() => {
     try {
@@ -110,13 +105,12 @@ export default function ProductsPage() {
           category: categoryFilter,
           subCategory: subCategoryFilter,
           showLowStock: String(showLowStock),
-          showHasBom: String(showHasBom),
         }),
       )
     } catch {
       // storage unavailable: the filters just will not be kept
     }
-  }, [search, categoryFilter, subCategoryFilter, showLowStock, showHasBom])
+  }, [search, categoryFilter, subCategoryFilter, showLowStock])
   const { presets, savePreset, deletePreset, resolvePreset } = useFilterPresets(
     'products',
     FILTER_DEFAULTS,
@@ -130,14 +124,9 @@ export default function ProductsPage() {
   })
   useEntityChanged('product', () => void refetch())
 
-  const { data: bomsData } = useQuery<BoMsQuery, BoMsQueryVariables>(BOMS_QUERY, { fetchPolicy: 'cache-and-network' })
 
   const products: Product[] = (data?.products ?? []).filter((x): x is NonNullable<typeof x> => x !== null)
 
-  const bomProductIds = useMemo<Set<string>>(() => {
-    const boms: { finished_product_id: string }[] = bomsData?.boms ?? []
-    return new Set(boms.map((b) => b.finished_product_id))
-  }, [bomsData])
   const lowStockCount = products.filter(
     (p) =>
       p.reorder_point && p.qty_on_hand && parseFloat(p.qty_on_hand) < parseFloat(p.reorder_point),
@@ -158,7 +147,6 @@ export default function ProductsPage() {
         p.reorder_point && p.qty_on_hand && parseFloat(p.qty_on_hand) < parseFloat(p.reorder_point)
       if (!isLow) return false
     }
-    if (showHasBom && !bomProductIds.has(p.id)) return false
     return true
   })
 
@@ -179,7 +167,6 @@ export default function ProductsPage() {
         <div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
             <span style={{ color: theme.textPrimary }}>{p.name}</span>
-            {bomProductIds.has(p.id) && <Badge variant="accent">{t('inv.products.bom')}</Badge>}
           </div>
           {p.name_ar && (
             <div style={{ color: theme.textMuted, fontSize: '11px', direction: 'rtl', textAlign: 'start' }}>
@@ -374,34 +361,6 @@ export default function ProductsPage() {
           >
             {t('inv.products.lowStockOnly')}
           </button>
-          <button
-            onClick={() => {
-              setShowHasBom((s) => !s)
-            }}
-            style={{
-              background: showHasBom ? theme.accentBg : 'transparent',
-              border: `1px solid ${showHasBom ? theme.accent : theme.border}`,
-              borderRadius: '6px',
-              color: showHasBom ? theme.accent : theme.textMuted,
-              cursor: 'pointer',
-              fontSize: '12px',
-              padding: '4px 10px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '5px',
-            }}
-          >
-            <span
-              style={{
-                display: 'inline-block',
-                width: '8px',
-                height: '8px',
-                borderRadius: '2px',
-                background: showHasBom ? theme.accent : theme.textMuted,
-              }}
-            />
-            {t('inv.products.manufacturedOnly')}
-          </button>
           <FilterPresets
             presets={presets}
             onApply={(preset) => {
@@ -410,7 +369,6 @@ export default function ProductsPage() {
               setCategoryFilter(r.category)
               setSubCategoryFilter(r.subCategory)
               setShowLowStock(r.showLowStock === 'true')
-              setShowHasBom(r.showHasBom === 'true')
             }}
             onSave={(name) => {
               savePreset(name, currentFilters)
