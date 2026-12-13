@@ -1,4 +1,4 @@
-// Purpose: Factory Job on the New Requisition form (playbook #172). A company other than the factory asks the factory to
+// Purpose: Factory Job on the New Requisition form (playbook #178). A company other than the factory asks the factory to
 // make something for one of its own projects. It is always tied to a project, has no delivery destination to choose
 // (the factory takes the job over after the approval) and must carry a written purpose. The factory itself is never
 // offered the card: the server refuses a factory asking itself.

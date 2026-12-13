@@ -1,6 +1,6 @@
 import { gql } from '@apollo/client'
 
-// Factory jobs (playbook #169, slice 3): the factory's side of a factory_job requisition the requester has approved.
+// Factory jobs (playbook #175, slice 3): the factory's side of a factory_job requisition the requester has approved.
 
 export const FACTORY_JOBS_QUERY = gql`
   query FactoryJobs($status: String) {

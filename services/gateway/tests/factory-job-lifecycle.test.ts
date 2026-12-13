@@ -1,4 +1,4 @@
-// Factory jobs, slice 3 (playbook #169, migration 353): once the requester approves a factory_job requisition the FACTORY
+// Factory jobs, slice 3 (playbook #175, migration 353): once the requester approves a factory_job requisition the FACTORY
 // accepts it (or returns it with a reason), buys what it must through its own requisition, and marks it done, which takes the
 // reserved stock off its shelves. Real Postgres through the real mutations and queries; nothing mocked.
 //
@@ -725,7 +725,7 @@ describe('the markup', () => {
   })
 })
 
-describe('a final total per currency instead of a percentage (playbook #175)', () => {
+describe('a final total per currency instead of a percentage (playbook #181)', () => {
   const setTotals = (id: string, totals: { currencyCode: string; total: string }[], who: Who = 'facFinance') =>
     M.setFactoryJobInvoiceTotals(null, { id, totals }, ctxFor(who) as never) as Promise<InvoiceData>
   const rowsOf = async (id: string) => (await pool.query(`SELECT currency_code, total_amount FROM factory_job_invoice_set_totals WHERE invoice_id=$1 ORDER BY currency_code`, [id])).rows

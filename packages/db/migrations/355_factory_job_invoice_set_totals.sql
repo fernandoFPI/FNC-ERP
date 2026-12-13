@@ -1,4 +1,4 @@
--- Factory job invoices: a markup can also be given as the FINAL TOTAL per currency (playbook #175), not only as one percentage.
+-- Factory job invoices: a markup can also be given as the FINAL TOTAL per currency (playbook #181), not only as one percentage.
 --
 --   percent  (default, as before) one percentage on the whole invoice (markup_pct)
 --   total    factory finance types the final total for each currency of the invoice; it can never be below that currency's cost,

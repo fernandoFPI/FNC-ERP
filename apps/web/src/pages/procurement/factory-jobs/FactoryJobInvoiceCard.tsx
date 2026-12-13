@@ -60,7 +60,7 @@ function errorText(e: unknown, fallback: string): string {
   return m || fallback
 }
 
-// The invoice a finished factory job makes for the requester (playbook #171). Factory finance sets the one markup and issues it;
+// The invoice a finished factory job makes for the requester (playbook #177). Factory finance sets the one markup and issues it;
 // the requester's finance accepts or rejects it. What each person may do comes from the server (caller_can_edit and
 // caller_can_decide); the money is the server's too: the totals per currency are never worked out here.
 export function FactoryJobInvoiceCard({

@@ -1,5 +1,5 @@
 // The Post button of an inter-company transaction follows the server's rule: BOTH companies must have approved
-// and both posting accounts must be chosen (playbook #168). It used to need only one company's approval.
+// and both posting accounts must be chosen (playbook #174). It used to need only one company's approval.
 import { describe, it, expect, afterEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'

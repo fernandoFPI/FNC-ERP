@@ -1,4 +1,4 @@
--- Factory job invoices (playbook #168/#170, slice 4). When the factory marks a job done it drafts an invoice to the requesting company:
+-- Factory job invoices (playbook #174/#176, slice 4). When the factory marks a job done it drafts an invoice to the requesting company:
 -- the stock it took (at the shelf's cost) and what it bought (at what was actually paid), everything included, plus ONE markup
 -- percent on the whole invoice that factory finance sets before issuing it. The requester then accepts it (an inter-company
 -- transaction per currency, both approvals given, tagged to the requester's project) or rejects it with a reason (back to draft).

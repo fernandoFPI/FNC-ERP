@@ -1,4 +1,4 @@
-// A factory job's page on the REQUESTER's side (playbook #174): Draft, then Approval, by the owner. There is no inventory check and no pricing
+// A factory job's page on the REQUESTER's side (playbook #180): Draft, then Approval, by the owner. There is no inventory check and no pricing
 // step, so the page offers "Submit for approval" (not "Submit for inventory check"), draws no price column and no total, has no Price phase in the
 // progress bar, and sends the job back to draft only. The server decides who may (`callerCanApprove`); the page keeps no rule of its own.
 import { describe, it, expect, vi, beforeEach } from 'vitest'

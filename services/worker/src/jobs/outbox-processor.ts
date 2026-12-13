@@ -1923,7 +1923,7 @@ async function deliverToNotifications(event: OutboxRow): Promise<void> {
     // REQ_REVIEW_LINE_REMOVED (migration 330): the organizer removed a line the buyer had recorded a purchase on.
     // REQ_CONVERSATION_MESSAGE, REQ_QUESTION_ASKED, REQ_QUESTION_ANSWERED and REQ_QUESTION_CLOSED (migration 346/347, the Conversation
     // tab): in-app only, the same payload { userId, requisitionId, type, title, body }.
-    // Factory job (migration 353, playbook #169): the factory is asked to decide, the requester is told the decision or that it is done.
+    // Factory job (migration 353, playbook #175): the factory is asked to decide, the requester is told the decision or that it is done.
     case 'REQ_FACTORY_JOB_APPROVAL_REQUIRED':
     case 'REQ_FACTORY_JOB_DECIDED':
     case 'REQ_FACTORY_JOB_DONE':

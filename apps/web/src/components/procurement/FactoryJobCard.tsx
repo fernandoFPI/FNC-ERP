@@ -13,7 +13,7 @@ import {
   factoryJobStatusVariant,
 } from '../../pages/procurement/factory-jobs/factoryJobStatus'
 
-// Where a factory job requisition stands with the factory (playbook #169, slice 3). Drawn only for a requisition whose purpose is
+// Where a factory job requisition stands with the factory (playbook #175, slice 3). Drawn only for a requisition whose purpose is
 // factory_job and only once the requester has approved it (the job exists then); the page it links to is read only for the
 // requester's people and the working page for the factory's.
 export function FactoryJobCard({

@@ -1,4 +1,4 @@
-// Factory job (playbook #168 follow-up, migration 352): a requisition whose purpose is 'factory_job'.
+// Factory job (playbook #174 follow-up, migration 352): a requisition whose purpose is 'factory_job'.
 // Al Watanyia or Nishtimani Yakam (requisitions.company_id, "the requester") asks Nishtimani Factory
 // (requisitions.fulfilling_company_id, the central-warehouse company, "the factory") to manufacture something
 // for one of the requester's projects. It runs through the requisition pipeline like Project Supply, with one

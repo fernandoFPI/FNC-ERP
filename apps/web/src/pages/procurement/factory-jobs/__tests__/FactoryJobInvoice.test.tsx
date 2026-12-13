@@ -1,4 +1,4 @@
-// The invoice card on a factory job (playbook #171, slice 4): factory finance sets the markup and issues it, the requester's
+// The invoice card on a factory job (playbook #177, slice 4): factory finance sets the markup and issues it, the requester's
 // finance accepts or rejects it. The server decides who may (caller_can_edit, caller_can_decide) and does the money; the page only
 // follows. Rendered for real with Apollo mocked per operation.
 import { describe, it, expect, vi, afterEach } from 'vitest'
@@ -406,7 +406,7 @@ describe('what can be done', () => {
   })
 })
 
-describe('the total after markup and the final-total option (playbook #175)', () => {
+describe('the total after markup and the final-total option (playbook #181)', () => {
   const totalBox = (currency: string) =>
     must(
       screen

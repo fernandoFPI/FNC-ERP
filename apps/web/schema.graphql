@@ -6959,7 +6959,7 @@
     lockChanged(entityType: String!, entityId: ID!): LockChangedEvent!
   }
 
-  # Factory jobs (playbook #169, migration 353): the factory's side of a factory_job requisition the requester has approved.
+  # Factory jobs (playbook #175, migration 353): the factory's side of a factory_job requisition the requester has approved.
   type FactoryJobLine {
     id: ID!
     line_number: Int

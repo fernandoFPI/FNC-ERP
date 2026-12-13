@@ -1,5 +1,5 @@
 // The Factory Jobs menu entry is the factory's own work list, so only the factory company sees it: Nishtimani Yakam and
-// Al Watanyia (the requesters) do not (playbook #176). The same flag hides it from the Ctrl K search.
+// Al Watanyia (the requesters) do not (Factory jobs). The same flag hides it from the Ctrl K search.
 import { describe, it, expect, beforeEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'

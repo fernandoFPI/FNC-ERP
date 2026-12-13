@@ -46,7 +46,7 @@ export const REQUISITION_PHASES = [
 export const DIRECT_SUPPLY_PURPOSE = 'direct_supply'
 
 // A factory job skips the same steps: the requester says what is to be made, the owner approves it, and the factory prices and buys on
-// its own requisition once it takes the job over (playbook #174).
+// its own requisition once it takes the job over (playbook #180).
 export const FACTORY_JOB_PURPOSE = 'factory_job'
 
 export function requisitionPhasesFor(purpose: string | null | undefined) {

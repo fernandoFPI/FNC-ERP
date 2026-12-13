@@ -1,4 +1,4 @@
--- Factory jobs (playbook #168/#169, slice 3). A requisition with purpose 'factory_job' (migration 352) that the requester has
+-- Factory jobs (playbook #174/#175, slice 3). A requisition with purpose 'factory_job' (migration 352) that the requester has
 -- approved becomes a job the FACTORY approves or returns on its own page. This table is the factory's side of it.
 --
 --   pending_approval  the requester approved; the factory has not decided

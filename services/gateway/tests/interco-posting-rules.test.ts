@@ -1,4 +1,4 @@
-// Inter-company transactions (playbook #168). Three things this pins, against real Postgres and the real resolvers:
+// Inter-company transactions (playbook #174). Three things this pins, against real Postgres and the real resolvers:
 //  1. posting books a receivable / revenue pair on the from-company and an expense / payable pair on the
 //     to-company (it used to hit ONE account twice per journal, Dr Revenue / Cr Revenue, so nothing was ever
 //     booked to a receivable or payable);

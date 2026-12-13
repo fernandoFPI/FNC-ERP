@@ -1,4 +1,4 @@
-// Factory job requisitions (playbook #168 follow-up, slice 2a, migration 352): a requisition with purpose 'factory_job' is
+// Factory job requisitions (playbook #174 follow-up, slice 2a, migration 352): a requisition with purpose 'factory_job' is
 // filed by one company (the requester) and fulfilled by the central-warehouse company (the factory). The factory's people
 // do the inventory check and the pricing steps BEFORE the requester's approval; the requester's organizer reviews and the
 // requester's PO Admin approves; approval stops at 'approved' (the factory takes the job over in a later slice).

@@ -1,4 +1,4 @@
-// The factory's pages (playbook #169, slice 3): the list of jobs, one job with the three decisions, and the card on the requisition.
+// The factory's pages (playbook #175, slice 3): the list of jobs, one job with the three decisions, and the card on the requisition.
 // Rendered for real with Apollo mocked per operation; the server decides who may act (caller_can_manage), the page only follows it.
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'

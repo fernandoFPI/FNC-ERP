@@ -2881,7 +2881,7 @@ async function notifyUserForRequisitionGW(
   )
 }
 
-// The people who decide a factory job (playbook #169, slice 3): the factory's administrators and the holders of the
+// The people who decide a factory job (playbook #175, slice 3): the factory's administrators and the holders of the
 // factory_job_manager position company-wide in the factory. One function for the notices and for the picker of who may act.
 async function factoryJobManagerUserIdsGW(factoryCompanyId: string): Promise<string[]> {
   const r = await query<{ id: string }>(
@@ -47528,7 +47528,7 @@ Object.assign(resolvers.Mutation, {
   },
 })
 
-// ── Factory jobs (migration 353, playbook #169, slice 3) ───────────────────────────────────────────────────────────────
+// ── Factory jobs (migration 353, playbook #175, slice 3) ───────────────────────────────────────────────────────────────
 // A factory_job requisition the requester approved becomes a job the FACTORY approves (or returns) on its own page. The
 // requisition stays at 'approved' while the factory works; marking the job done completes it. Everything the factory does
 // writes to the requester's requisition through a GWAuth inside the REQUESTER's company with an administrator role and the
@@ -47929,7 +47929,7 @@ Object.assign(resolvers.Mutation, {
   },
 })
 
-// ── Factory job invoices (migration 354, playbook #171, slice 4) ───────────────────────────────────────────────────────
+// ── Factory job invoices (migration 354, playbook #177, slice 4) ───────────────────────────────────────────────────────
 // Made as a draft when the factory marks a job done. Factory finance sets ONE markup percent on the whole invoice and issues it;
 // the requester's finance accepts it (one inter-company transaction per currency, both approvals given, tagged to the requester's
 // project, drafts Finance posts) or rejects it with a reason (it returns to draft). Nothing is converted between currencies.
@@ -48150,7 +48150,7 @@ Object.assign(resolvers.Mutation, {
     return factoryInvoiceForReturnGW(auth, inv.id)
   },
 
-  // The other way to set the markup (playbook #175): type the FINAL TOTAL of each currency. Every currency of the invoice needs one,
+  // The other way to set the markup (playbook #181): type the FINAL TOTAL of each currency. Every currency of the invoice needs one,
   // none may be below its cost (the markup is the difference, so it can be zero but never negative), nothing is converted. It
   // replaces a percentage set before.
   setFactoryJobInvoiceTotals: async (

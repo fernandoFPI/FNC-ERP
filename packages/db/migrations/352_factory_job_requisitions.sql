@@ -1,4 +1,4 @@
--- Factory job requisitions (playbook #168 follow-up, slice 2a).
+-- Factory job requisitions (playbook #174 follow-up, slice 2a).
 -- A requisition with purpose 'factory_job' is filed by Al Watanyia or Nishtimani Yakam (company_id)
 -- and fulfilled by the central-warehouse company (fulfilling_company_id, Nishtimani Factory).
 -- Factory users do the inventory check and the pricing steps before the requester's approval.
