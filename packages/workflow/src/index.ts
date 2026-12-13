@@ -459,6 +459,7 @@ export type RequisitionStatus =
 export type RequisitionAction =
   | 'submit_to_inventory_check'
   | 'submit_direct_supply'
+  | 'submit_factory_job'
   | 'confirm_inventory_check'
   | 'submit_to_market_pricing'
   | 'submit_to_price_verification'
@@ -481,6 +482,8 @@ export type RequisitionAction =
   | 'reject_review'
   | 'send_back_to_buying'
   | 'reopen_review'
+  | 'factory_return'
+  | 'complete_factory_job'
   | 'complete'
   | 'cancel'
   | 'delete'
@@ -506,6 +509,9 @@ export const reqStateMachine = new StateMachine<RequisitionStatus, RequisitionAc
     // Direct supply: no stock to check and nothing to price (see the header comment). Every road into approval passes the
     // organizer review first (playbook #144), so this lands there, not at pending_approval.
     { from: 'draft', to: 'organizer_review', action: 'submit_direct_supply' },
+    // A FACTORY JOB skips the review and every pricing step: the requester's organizer submits it and approves it himself (the
+    // factory prices and buys on its own requisition after it takes the job over, playbook #174).
+    { from: 'draft', to: 'pending_approval', action: 'submit_factory_job' },
     { from: 'inventory_check', to: 'store_pricing', action: 'confirm_inventory_check' },
     // 100%-from-stock shortcut, mirroring poStateMachine's own
     // inventory_check -> ready_to_issue edge: nothing left to price or
@@ -570,6 +576,9 @@ export const reqStateMachine = new StateMachine<RequisitionStatus, RequisitionAc
     { from: 'organizer_review', to: 'items_bought', action: 'send_back_to_buying' },
     // Finance sent a child PO back (playbook #129): the review reopens for that PO's purchases only; nothing is un-forked.
     { from: 'sourcing', to: 'organizer_review', action: 'reopen_review' },
+    // Factory job (playbook #169, slice 3): the factory sends an approved job back to the requester as a draft, or marks it done.
+    { from: 'approved', to: 'draft', action: 'factory_return' },
+    { from: 'approved', to: 'completed', action: 'complete_factory_job' },
     { from: 'sourcing', to: 'completed', action: 'complete' },
 
     ...REQUISITION_CANCELLABLE.map((s) => ({

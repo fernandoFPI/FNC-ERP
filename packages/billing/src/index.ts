@@ -15,13 +15,6 @@ export class BillingError extends Error {
 
 // ── TYPES ──────────────────────────────────────────────────────
 
-export interface MOComponent {
-  product_name: string
-  qty: number
-  unit_cost: number
-  total_cost: number
-}
-
 export interface InvoiceLineInput {
   source_type: string
   source_id?: string
@@ -30,8 +23,6 @@ export interface InvoiceLineInput {
   unit_cost: number
   margin_pct: number
   currency_code: string
-  mo_display_mode?: 'summarised' | 'detailed'
-  mo_components?: MOComponent[]
 }
 
 export interface LineAmounts {
@@ -57,7 +48,6 @@ export interface BillingContext {
 }
 
 export interface CostPlusOptions {
-  includeCompletedMOs: boolean
   includeReceivedPOs: boolean
   includeStockIssues: boolean
   includeRental: boolean
@@ -148,67 +138,6 @@ export async function buildCostPlusLines(
   options: CostPlusOptions,
 ): Promise<InvoiceLineInput[]> {
   const lines: InvoiceLineInput[] = []
-
-  // Manufacturing orders
-  if (options.includeCompletedMOs) {
-    const mos = await ctx.client.query<{
-      id: string
-      mo_number: string
-      product_name: string
-      qty_produced: string
-      actual_cost: string
-      unit_cost: string
-    }>(
-      `SELECT mo.id, mo.mo_number, p.name AS product_name,
-              mo.qty_produced, mo.actual_cost,
-              CASE WHEN mo.qty_produced > 0
-                   THEN mo.actual_cost / mo.qty_produced
-                   ELSE 0 END AS unit_cost
-       FROM manufacturing_orders mo
-       JOIN products p ON p.id = mo.finished_product_id
-       WHERE mo.project_id = $1 AND mo.status = 'completed' AND mo.is_invoiced = false`,
-      [ctx.projectId],
-    )
-
-    for (const mo of mos.rows) {
-      let components: MOComponent[] | undefined
-      if (options.displayMode === 'detailed') {
-        const cons = await ctx.client.query<{
-          product_name: string
-          qty_consumed: string
-          unit_cost: string
-          total_cost: string
-        }>(
-          `SELECT p.name AS product_name, mc.qty_consumed, mc.unit_cost, mc.total_cost
-           FROM mo_consumptions mc JOIN products p ON p.id = mc.component_product_id
-           WHERE mc.mo_id = $1`,
-          [mo.id],
-        )
-        components = cons.rows.map((c) => ({
-          product_name: c.product_name,
-          qty: parseFloat(c.qty_consumed),
-          unit_cost: parseFloat(c.unit_cost),
-          total_cost: parseFloat(c.total_cost),
-        }))
-      }
-
-      const moLine: InvoiceLineInput = {
-        source_type: 'manufacturing_order',
-        source_id: mo.id,
-        description:
-          options.displayMode === 'summarised'
-            ? `${mo.product_name} (MO: ${mo.mo_number})`
-            : `${mo.product_name} — component breakdown (MO: ${mo.mo_number})`,
-        qty: parseFloat(mo.qty_produced),
-        unit_cost: parseFloat(mo.unit_cost),
-        margin_pct: options.defaultMarginPct,
-        currency_code: 'IQD',
-        mo_display_mode: options.displayMode,
-      }
-      if (components) moLine.mo_components = components
-      lines.push(moLine)
-    }
-  }
 
   // Purchase order receipts (matched to project via analytic account)
   if (options.includeReceivedPOs) {
@@ -382,11 +311,6 @@ export async function markSourcesInvoiced(
   for (const line of lines) {
     if (!line.source_id) continue
     switch (line.source_type) {
-      case 'manufacturing_order':
-        await client.query(`UPDATE manufacturing_orders SET is_invoiced=true WHERE id=$1`, [
-          line.source_id,
-        ])
-        break
       case 'purchase_order':
         await client.query(`UPDATE po_receipts SET is_invoiced=true WHERE id=$1`, [line.source_id])
         break
@@ -417,7 +341,6 @@ export interface BillingParams {
   milestone_ids?: string[]
   progress_pct?: number
   previous_progress_pct?: number
-  include_mos?: boolean
   include_pos?: boolean
   include_stock_issues?: boolean
   include_rental?: boolean
@@ -435,7 +358,6 @@ export async function buildInvoiceLines(
       return buildProgressLines(ctx, params.progress_pct ?? 0, params.previous_progress_pct ?? 0)
     case 'cost_plus':
       return buildCostPlusLines(ctx, {
-        includeCompletedMOs: params.include_mos ?? true,
         includeReceivedPOs: params.include_pos ?? true,
         includeStockIssues: params.include_stock_issues ?? true,
         includeRental: params.include_rental ?? true,

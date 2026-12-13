@@ -103,7 +103,7 @@ afterAll(async () => {
 })
 
 describe('createRequisition refuses another company\'s project', () => {
-  for (const purpose of ['project', 'direct_supply', 'stock', 'manufacturing', 'expense', 'advance']) {
+  for (const purpose of ['project', 'direct_supply', 'stock', 'expense', 'advance']) {
     it(`purpose ${purpose}: "Project not found", and nothing is written`, async () => {
       const before = await requisitionCount()
       await expect(create({ purpose, project_id: foreignProjectId })).rejects.toThrow('Project not found')

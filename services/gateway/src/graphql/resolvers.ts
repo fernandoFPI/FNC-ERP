@@ -82,6 +82,11 @@ import {
   directSupplySubmitProblem,
   isDirectSupply,
 } from '../lib/directSupply.js'
+import {
+  factoryJobCreateProblem,
+  isFactoryJob,
+  factoryJobSubmitProblem,
+} from '../lib/factoryJob.js'
 import { toPurchaseTotalSql } from '../lib/lineToPurchase.js'
 import {
   FREEZE_LINE_INVENTORY_COST_SQL,
@@ -392,6 +397,9 @@ interface GWAuth {
   userId: string
   companyId: string
   role: string
+  // Set only by conversationScopeGW: the caller's OWN company, when companyId has been switched to the company of the
+  // factory job they are looking at (a factory user working in the requester's conversation).
+  homeCompanyId?: string | undefined
 }
 
 // removed entries carry a snapshot (description/qty/unit_price/uom)
@@ -2458,6 +2466,26 @@ async function getPOLinePurchaseForReturn(id: string): Promise<Record<string, un
   return r.rows[0] as Record<string, unknown>
 }
 
+// A requisition mutation takes an id from the client, so it must first be the CALLER'S COMPANY's requisition: a position
+// holder of another company must not be able to work a requisition that is not theirs. A factory job is no exception: its
+// inventory check and pricing steps are worked by the REQUESTER's own people (the ordinary gates of each mutation), and the
+// factory takes the job over only once it is approved (factory_jobs, migration 353).
+async function assertOwnRequisitionGW(auth: GWAuth, reqId: string): Promise<void> {
+  const r = await query<{ company_id: string }>(`SELECT company_id FROM requisitions WHERE id=$1`, [reqId])
+  const row = r.rows[0]
+  if (row && row.company_id !== auth.companyId) throw new Error('Requisition not found')
+}
+
+// Whether the factory has taken a requisition over: a job exists for it in the factory's company, whatever its status. Before
+// that the requisition is the requester's alone and the factory has no business reading it.
+async function factoryJobExistsGW(reqId: string, factoryCompanyId: string): Promise<boolean> {
+  const r = await query(
+    `SELECT 1 FROM factory_jobs WHERE requisition_id=$1 AND factory_company_id=$2 LIMIT 1`,
+    [reqId, factoryCompanyId],
+  )
+  return r.rows.length > 0
+}
+
 // A direct supply requisition (lib/directSupply.ts) never visits inventory check, store pricing, market pricing or
 // price verification, so every action that would send it to one of them is refused with `message`, which says
 // what to do instead. Scoped to the caller's company like every other read of a requisition here.
@@ -2471,6 +2499,14 @@ async function refuseForDirectSupplyGW(
     [reqId, companyId],
   )
   if (isDirectSupply(r.rows[0]?.purpose)) throw new Error(message)
+  // A factory job has no inventory check or pricing step on the requester's side either (the factory prices and buys on its own
+  // requisition once it takes the job over): the only way back is the draft.
+  if (isFactoryJob(r.rows[0]?.purpose))
+    throw new Error(
+      message.includes('submit it for approval')
+        ? 'A factory job has no inventory check: submit it for approval instead'
+        : 'A factory job has no inventory check or pricing step: send it back to draft instead',
+    )
 }
 
 async function userIsOrganizerForRequisitionGW(
@@ -2843,6 +2879,35 @@ async function notifyUserForRequisitionGW(
     `INSERT INTO service_outbox (service, event_type, payload) VALUES ('notifications', $1, $2)`,
     [notification.type, JSON.stringify({ userId, requisitionId, ...notification })],
   )
+}
+
+// The people who decide a factory job (playbook #169, slice 3): the factory's administrators and the holders of the
+// factory_job_manager position company-wide in the factory. One function for the notices and for the picker of who may act.
+async function factoryJobManagerUserIdsGW(factoryCompanyId: string): Promise<string[]> {
+  const r = await query<{ id: string }>(
+    `SELECT DISTINCT ucr.user_id AS id FROM user_company_roles ucr
+      WHERE ucr.company_id=$1 AND ucr.is_active=true AND ucr.role IN ('system_admin','company_admin')
+     UNION
+     SELECT DISTINCT e.user_id FROM po_position_assignments ppa JOIN employees e ON e.id = ppa.employee_id
+      WHERE ppa.company_id=$1 AND ppa.is_active=true AND ppa.position='factory_job_manager' AND e.user_id IS NOT NULL
+        AND ppa.project_id IS NULL AND ppa.department_id IS NULL AND ppa.branch_id IS NULL`,
+    [factoryCompanyId],
+  )
+  return r.rows.map((x) => x.id)
+}
+
+// Best effort: the action that raised it has already committed.
+async function notifyFactoryJobManagersGW(
+  factoryCompanyId: string,
+  requisitionId: string,
+  notification: POAuthGWNotification,
+): Promise<void> {
+  try {
+    for (const userId of await factoryJobManagerUserIdsGW(factoryCompanyId))
+      await notifyUserForRequisitionGW(userId, requisitionId, notification)
+  } catch (e) {
+    console.error('[factory job] could not notify the factory', requisitionId, e)
+  }
 }
 
 // ── Organizer review notices (migration 329, playbook #115) ─────────────────────────────────────────────────────────
@@ -4471,10 +4536,9 @@ async function forkChildPurchaseOrders(
     purpose: string | null
     delivery_destination: string | null
     priority: string | null
-    linked_mo_id: string | null
     assigned_receiver_id: string | null
   }>(
-    `SELECT status, company_id, project_id, branch_id, organizer_id, purpose, delivery_destination, priority, linked_mo_id, assigned_receiver_id
+    `SELECT status, company_id, project_id, branch_id, organizer_id, purpose, delivery_destination, priority, assigned_receiver_id
        FROM requisitions WHERE id=$1`,
     [reqId],
   )
@@ -4634,8 +4698,8 @@ async function forkChildPurchaseOrders(
         const poRes = await client.query<{ id: string }>(
           `INSERT INTO purchase_orders
              (company_id, po_number, vendor_id, currency_code, status, purpose, project_id, linked_project_id,
-              created_by, priority, branch_id, organizer_id, requisition_id, delivery_destination, linked_mo_id, assigned_receiver_id)
-           VALUES ($1,$2,$3,$4,'bought',$5,$6,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+              created_by, priority, branch_id, organizer_id, requisition_id, delivery_destination, assigned_receiver_id)
+           VALUES ($1,$2,$3,$4,'bought',$5,$6,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
           [
             auth.companyId,
             poNumber,
@@ -4653,7 +4717,6 @@ async function forkChildPurchaseOrders(
             req.organizer_id,
             reqId,
             req.delivery_destination,
-            req.linked_mo_id,
             req.assigned_receiver_id,
           ],
         )
@@ -5461,55 +5524,6 @@ async function releasePOStockReservations(client: PoolClient, poId: string): Pro
   }
 }
 
-// ── Manufacturing Request helpers ────────────────────────────────
-function mapMR(row: Record<string, unknown>) {
-  return {
-    id: row.id,
-    requestNumber: row.request_number,
-    projectId: row.project_id,
-    projectName: row.project_name ?? null,
-    requestingCompanyId: row.requesting_company_id,
-    requestingCompanyName: row.requesting_company_name ?? null,
-    productId: row.product_id ?? null,
-    productName: row.product_name ?? null,
-    productSku: row.product_sku ?? null,
-    qtyRequested: parseFloat(String(row.qty_requested ?? 1)),
-    requiredDate: row.required_date ? String(row.required_date) : null,
-    description: row.description ?? null,
-    status: row.status,
-    requestedBy: row.requested_by,
-    requestedByName: row.requested_by_name ?? null,
-    approvedBy: row.approved_by ?? null,
-    approvedByName: row.approved_by_name ?? null,
-    approvedAt: row.approved_at ? String(row.approved_at) : null,
-    rejectionReason: row.rejection_reason ?? null,
-    moId: row.mo_id ?? null,
-    moNumber: row.mo_number ?? null,
-    actualCost: row.actual_cost ? parseFloat(String(row.actual_cost)) : null,
-    currencyCode: String(row.currency_code ?? 'IQD').trim(),
-    notes: row.notes ?? null,
-    createdAt: String(row.created_at),
-  }
-}
-
-const MR_SELECT = `
-  SELECT mr.*,
-    p.name   AS project_name,
-    c.name   AS requesting_company_name,
-    prod.name AS product_name,
-    prod.sku  AS product_sku,
-    COALESCE(ru.first_name || ' ' || ru.last_name, ru.email) AS requested_by_name,
-    COALESCE(au.first_name || ' ' || au.last_name, au.email) AS approved_by_name,
-    mo.mo_number
-  FROM manufacturing_requests mr
-  LEFT JOIN projects p ON p.id = mr.project_id
-  LEFT JOIN companies c ON c.id = mr.requesting_company_id
-  LEFT JOIN products prod ON prod.id = mr.product_id
-  LEFT JOIN users ru ON ru.id = mr.requested_by
-  LEFT JOIN users au ON au.id = mr.approved_by
-  LEFT JOIN manufacturing_orders mo ON mo.id = mr.mo_id
-`
-
 async function getEmployeeIdGW(userId: string, companyId: string): Promise<string | null> {
   const r = await query(`SELECT id FROM employees WHERE user_id=$1 AND company_id=$2 LIMIT 1`, [
     userId,
@@ -5692,6 +5706,43 @@ async function canViewPurchaseOrderGW(auth: GWAuth, poId: string, status: string
 // another company and one that does not exist, so the two cannot be told apart from outside.
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+// A factory job (lib/factoryJob.ts) belongs to the requester's company, but the factory's people work in its conversation
+// too. For them the conversation is read and written in the DOCUMENT's company (its messages, reads and flag history all
+// carry it), so every conversation resolver first calls this: it returns the caller unchanged for everyone else, and for a
+// member of the fulfilling company looking at a factory job the same caller with companyId switched to the requester's and
+// homeCompanyId set to their own (the one their files belong to).
+async function conversationScopeGW(auth: GWAuth, docType: DocumentType, docId: string): Promise<GWAuth> {
+  if (docType !== 'requisition' || !UUID_PATTERN.test(docId)) return auth
+  const r = await query<{ company_id: string; purpose: string | null; fulfilling_company_id: string | null }>(
+    `SELECT company_id, purpose, fulfilling_company_id FROM requisitions WHERE id=$1`,
+    [docId],
+  )
+  const row = r.rows[0]
+  if (
+    row &&
+    isFactoryJob(row.purpose) &&
+    row.fulfilling_company_id === auth.companyId &&
+    row.company_id !== auth.companyId &&
+    (await factoryJobExistsGW(docId, auth.companyId))
+  )
+    return { ...auth, companyId: row.company_id, homeCompanyId: auth.companyId }
+  return auth
+}
+
+// The companies whose files may be on a document's messages: its own and, for a factory job, the factory's.
+async function conversationFileCompaniesGW(auth: GWAuth, docType: DocumentType, docId: string): Promise<string[]> {
+  const out = [auth.companyId]
+  if (docType === 'requisition') {
+    const r = await query<{ fulfilling_company_id: string | null }>(
+      `SELECT fulfilling_company_id FROM requisitions WHERE id=$1 AND company_id=$2`,
+      [docId, auth.companyId],
+    )
+    const f = r.rows[0]?.fulfilling_company_id
+    if (f) out.push(f)
+  }
+  return out
+}
+
 async function conversationAccessGW(
   auth: GWAuth,
   docType: DocumentType,
@@ -5746,15 +5797,17 @@ async function loadConversationRowsGW(auth: GWAuth, docType: DocumentType, docId
       [auth.userId, docType, docId, auth.companyId],
     ),
   ])
-  // the files sent with the messages, one query for all of them (company scoped on the file)
+  // the files sent with the messages, one query for all of them (company scoped on the file: the document's company and,
+  // for a factory job, the factory's, whose people write in it too)
+  const fileCompanies = await conversationFileCompaniesGW(auth, docType, docId)
   if (messages.rows.length > 0) {
     const files = await query<{ message_id: string } & ConversationAttachment>(
       `SELECT da.entity_id AS message_id, da.id, f.id AS file_id, f.original_filename AS filename, f.mime_type,
               f.size_bytes::float8 AS size_bytes
        FROM document_attachments da JOIN files f ON f.id = da.file_id
-       WHERE da.entity_type = $1 AND da.entity_id = ANY($2::uuid[]) AND f.company_id = $3 AND f.status != 'deleted'
+       WHERE da.entity_type = $1 AND da.entity_id = ANY($2::uuid[]) AND f.company_id = ANY($3::uuid[]) AND f.status != 'deleted'
        ORDER BY da.created_at, da.id`,
-      [MESSAGE_ATTACHMENT_ENTITY_TYPE, messages.rows.map((m) => m.id), auth.companyId],
+      [MESSAGE_ATTACHMENT_ENTITY_TYPE, messages.rows.map((m) => m.id), fileCompanies],
     )
     const byMessage = new Map<string, ConversationAttachment[]>()
     for (const a of files.rows) {
@@ -5812,11 +5865,29 @@ async function userCanOpenDocumentGW(
     `SELECT role FROM user_company_roles WHERE user_id=$1 AND company_id=$2 AND is_active=true`,
     [userId, companyId],
   )
-  if (roles.rows.length === 0) return false
   if (docType === 'requisition') {
-    const r = await query(`SELECT 1 FROM requisitions WHERE id=$1 AND company_id=$2`, [docId, companyId])
-    return r.rows.length > 0
+    const r = await query<{ purpose: string | null; fulfilling_company_id: string | null }>(
+      `SELECT purpose, fulfilling_company_id FROM requisitions WHERE id=$1 AND company_id=$2`,
+      [docId, companyId],
+    )
+    const doc = r.rows[0]
+    if (!doc) return false
+    if (roles.rows.length > 0) return true
+    // a factory job is open to the fulfilling company's people too, once the factory has taken it over
+    if (
+      isFactoryJob(doc.purpose) &&
+      doc.fulfilling_company_id &&
+      (await factoryJobExistsGW(docId, doc.fulfilling_company_id))
+    ) {
+      const fr = await query(
+        `SELECT 1 FROM user_company_roles WHERE user_id=$1 AND company_id=$2 AND is_active=true LIMIT 1`,
+        [userId, doc.fulfilling_company_id],
+      )
+      return fr.rows.length > 0
+    }
+    return false
   }
+  if (roles.rows.length === 0) return false
   const po = await query<{ status: string }>(`SELECT status FROM purchase_orders WHERE id=$1 AND company_id=$2`, [
     docId,
     companyId,
@@ -5838,16 +5909,42 @@ async function conversationParticipantsGW(
 ): Promise<{ id: string; name: string; detail: string }[]> {
   const docRow =
     docType === 'requisition'
-      ? await query<{ organizer_id: string | null; created_by: string | null }>(
-          `SELECT organizer_id, NULL::uuid AS created_by FROM requisitions WHERE id=$1 AND company_id=$2`,
+      ? await query<{
+          organizer_id: string | null
+          created_by: string | null
+          purpose: string | null
+          fulfilling_company_id: string | null
+        }>(
+          `SELECT organizer_id, NULL::uuid AS created_by, purpose, fulfilling_company_id FROM requisitions WHERE id=$1 AND company_id=$2`,
           [docId, auth.companyId],
         )
-      : await query<{ organizer_id: string | null; created_by: string | null }>(
-          `SELECT organizer_id, created_by FROM purchase_orders WHERE id=$1 AND company_id=$2`,
+      : await query<{
+          organizer_id: string | null
+          created_by: string | null
+          purpose: string | null
+          fulfilling_company_id: string | null
+        }>(
+          `SELECT organizer_id, created_by, NULL::text AS purpose, NULL::uuid AS fulfilling_company_id FROM purchase_orders WHERE id=$1 AND company_id=$2`,
           [docId, auth.companyId],
         )
   const doc = docRow.rows[0]
   if (!doc) return []
+  // a factory job the factory has taken over: the factory's administrators and its Factory Job Managers (company-wide)
+  const factoryPeople =
+    isFactoryJob(doc.purpose) &&
+    doc.fulfilling_company_id &&
+    (await factoryJobExistsGW(docId, doc.fulfilling_company_id))
+      ? await query<{ id: string }>(
+          `SELECT DISTINCT ucr.user_id AS id FROM user_company_roles ucr
+            WHERE ucr.company_id=$1 AND ucr.is_active=true AND ucr.role IN ('system_admin','company_admin')
+           UNION
+           SELECT DISTINCT e.user_id FROM po_position_assignments ppa JOIN employees e ON e.id = ppa.employee_id
+            WHERE ppa.company_id=$1 AND ppa.is_active=true AND e.user_id IS NOT NULL
+              AND ppa.position = 'factory_job_manager'
+              AND ppa.project_id IS NULL AND ppa.department_id IS NULL AND ppa.branch_id IS NULL`,
+          [doc.fulfilling_company_id],
+        )
+      : { rows: [] as { id: string }[] }
   const logActors = await query<{ id: string }>(
     docType === 'requisition'
       ? `SELECT DISTINCT actor_id AS id FROM requisition_approval_log WHERE requisition_id=$1 AND actor_id IS NOT NULL`
@@ -5879,6 +5976,7 @@ async function conversationParticipantsGW(
   note(doc.created_by, 'Creator')
   for (const r of poAdmins.rows) note(r.id, 'PO Admin')
   for (const r of admins.rows) note(r.id, 'Administrator')
+  for (const r of factoryPeople.rows) note(r.id, 'Factory')
   for (const r of logActors.rows) note(r.id, 'Took part')
   for (const r of talkers.rows) note(r.id, 'Took part')
   if (detail.size === 0) return []
@@ -5903,7 +6001,7 @@ async function loadMessageFilesGW(auth: GWAuth, rawIds: unknown): Promise<Messag
   const r = await query<MessageFileRow>(
     `SELECT id, original_filename, mime_type, size_bytes, status, uploaded_by, category
      FROM files WHERE id = ANY($1::uuid[]) AND company_id = $2`,
-    [ids, auth.companyId],
+    [ids, auth.homeCompanyId ?? auth.companyId],
   )
   const byId = new Map(r.rows.map((f) => [f.id, f]))
   const out: MessageFileRow[] = []
@@ -6064,17 +6162,21 @@ async function loadConversationQuestionGW(auth: GWAuth, questionId: string) {
     asked_user_id: string
     body: string
     resolved_by: string | null
+    company_id: string
   }>(
-    `SELECT m.id, m.doc_type, m.doc_id, m.author_id, m.asked_user_id, m.body,
+    `SELECT m.id, m.doc_type, m.doc_id, m.author_id, m.asked_user_id, m.body, m.company_id,
             (SELECT r.kind FROM document_messages r WHERE r.reply_to_id = m.id LIMIT 1) AS resolved_by
      FROM document_messages m
-     WHERE m.id = $1 AND m.company_id = $2 AND m.kind = 'question'`,
-    [questionId, auth.companyId],
+     WHERE m.id = $1 AND m.kind = 'question'`,
+    [questionId],
   )
   const row = q.rows[0]
   if (!row) throw none
-  if ((await conversationAccessGW(auth, row.doc_type, row.doc_id)) !== 'ok') throw none
-  return row
+  // the question lives in its DOCUMENT's company: the caller's own, or the requester's for a factory job they work
+  const scoped = await conversationScopeGW(auth, row.doc_type, row.doc_id)
+  if (row.company_id !== scoped.companyId) throw none
+  if ((await conversationAccessGW(scoped, row.doc_type, row.doc_id)) !== 'ok') throw none
+  return { ...row, scoped }
 }
 
 // Inserts the answer or the closure of a question. The unique index allows one of them per question, so two people
@@ -6349,7 +6451,7 @@ async function fetchFullPurchaseOrderGW(
     query(
       `SELECT po.*, v.name AS vendor_name, COALESCE(u.first_name || ' ' || u.last_name, u.email) AS created_by_email,
               aa.name AS analytic_account_name, COALESCE(au.first_name || ' ' || au.last_name, au.email) AS assigned_to_email,
-              po.linked_project_id AS "linkedProjectId", po.linked_mo_id AS "linkedMoId",
+              po.linked_project_id AS "linkedProjectId",
               proj.code AS "projectCode", proj.name AS "projectName",
               rq.requisition_number AS "requisitionNumber",
               cb.name AS branch_name, co.name AS company_name,
@@ -6994,15 +7096,15 @@ async function getCallerCompaniesGW(auth: {
   userId: string
   companyId: string
   role: string
-}): Promise<{ id: string; name: string; requires_jobsite_delivery: boolean }[]> {
+}): Promise<{ id: string; name: string; requires_jobsite_delivery: boolean; is_central_warehouse: boolean }[]> {
   if (auth.role === 'system_admin') {
-    const r = await query<{ id: string; name: string; requires_jobsite_delivery: boolean }>(
-      `SELECT id, name, requires_jobsite_delivery FROM companies ORDER BY name`,
+    const r = await query<{ id: string; name: string; requires_jobsite_delivery: boolean; is_central_warehouse: boolean }>(
+      `SELECT id, name, requires_jobsite_delivery, is_central_warehouse FROM companies ORDER BY name`,
     )
     return r.rows
   }
-  const r = await query<{ id: string; name: string; requires_jobsite_delivery: boolean }>(
-    `SELECT DISTINCT c.id, c.name, c.requires_jobsite_delivery FROM companies c
+  const r = await query<{ id: string; name: string; requires_jobsite_delivery: boolean; is_central_warehouse: boolean }>(
+    `SELECT DISTINCT c.id, c.name, c.requires_jobsite_delivery, c.is_central_warehouse FROM companies c
      WHERE c.id = $2
         OR EXISTS (
           SELECT 1 FROM user_company_roles ucr
@@ -7191,7 +7293,8 @@ async function notifyPositionHoldersForRequisitionGW(
   exceptUserId?: string,
 ): Promise<void> {
   const reqResult = await query(
-    `SELECT req.project_id, req.branch_id, ou.id AS organizer_user_id
+    `SELECT req.project_id, req.branch_id, req.company_id,
+            ou.id AS organizer_user_id
      FROM requisitions req
      LEFT JOIN users ou ON ou.id = req.organizer_id
      WHERE req.id = $1`,
@@ -7206,19 +7309,20 @@ async function notifyPositionHoldersForRequisitionGW(
   )
   const departmentId = (deptResult.rows[0]?.department_id as string | null) ?? null
 
+  // A requisition's position holders are its own company's (a factory job's pricing steps are its requester's too).
   const holders = await query(
     `SELECT DISTINCT u.id AS user_id
      FROM po_position_assignments ppa
      JOIN employees e ON e.id = ppa.employee_id
      JOIN users u ON u.id = e.user_id
-     WHERE ppa.position = $1 AND ppa.is_active = true
+     WHERE ppa.position = $1 AND ppa.is_active = true AND ppa.company_id = $5
        AND (
          ($2::uuid IS NOT NULL AND ppa.project_id = $2)
          OR ($3::uuid IS NOT NULL AND ppa.department_id = $3)
          OR ($4::uuid IS NOT NULL AND ppa.branch_id = $4)
          OR (ppa.project_id IS NULL AND ppa.department_id IS NULL AND ppa.branch_id IS NULL)
        )`,
-    [position, req.project_id ?? null, departmentId, req.branch_id ?? null],
+    [position, req.project_id ?? null, departmentId, req.branch_id ?? null, req.company_id],
   )
   for (const holder of holders.rows) {
     if (exceptUserId && holder.user_id === exceptUserId) continue
@@ -9833,28 +9937,17 @@ async function assertProjectCancellable(projectId: string): Promise<void> {
     `
     SELECT
       (SELECT COUNT(*)::int FROM purchase_orders
-       WHERE project_id = $1 AND status NOT IN ${FINISHED_PO_STATUSES_SQL}) AS open_pos,
-      (SELECT COUNT(*)::int FROM manufacturing_requests mr
-       JOIN interco_transactions it ON it.id = mr.interco_transaction_id
-       WHERE mr.project_id = $1 AND it.status = 'pending') AS pending_interco,
-      (SELECT COUNT(*)::int FROM manufacturing_requests
-       WHERE project_id = $1 AND status NOT IN ('completed','cancelled')) AS open_mrs
+       WHERE project_id = $1 AND status NOT IN ${FINISHED_PO_STATUSES_SQL}) AS open_pos
   `,
     [projectId],
   )
 
-  const row = res.rows[0] as { open_pos: number; pending_interco: number; open_mrs: number }
+  const row = res.rows[0] as { open_pos: number }
   const blockers: string[] = []
   if (row.open_pos > 0)
     blockers.push(
       `${row.open_pos} open purchase order${row.open_pos > 1 ? 's' : ''} with outstanding costs`,
     )
-  if (row.pending_interco > 0)
-    blockers.push(
-      `${row.pending_interco} unposted inter-company transaction${row.pending_interco > 1 ? 's' : ''}`,
-    )
-  if (row.open_mrs > 0)
-    blockers.push(`${row.open_mrs} active manufacturing request${row.open_mrs > 1 ? 's' : ''}`)
 
   if (blockers.length > 0)
     throw new Error(`Cannot cancel project — resolve the following first: ${blockers.join('; ')}`)
@@ -10628,43 +10721,6 @@ export const resolvers = {
           }
         }),
       )
-    },
-
-    moMissingComponents: async (_: unknown, args: { moId: string }, ctx: GQLContext) => {
-      if (!ctx.auth) return []
-      const result = await query(
-        `SELECT
-           bl.id                                   AS "bomLineId",
-           bl.component_product_id                 AS "componentProductId",
-           p.name                                  AS "productName",
-           bl.uom,
-           bl.qty_required * mo.qty_planned / b.qty_produced AS "qtyRequired",
-           -- currency-safe: qty_on_hand/qty_reserved are stock quantities, not money
-           COALESCE(SUM(CASE WHEN sl.id IS NOT NULL THEN sb.qty_on_hand ELSE 0 END), 0)        AS "qtyOnHand",
-           GREATEST(COALESCE(SUM(CASE WHEN sl.id IS NOT NULL THEN sb.qty_on_hand ELSE 0 END),0) - COALESCE(SUM(CASE WHEN sl.id IS NOT NULL THEN sb.qty_reserved ELSE 0 END),0), 0) AS "qtyAvailable",
-           GREATEST(bl.qty_required * mo.qty_planned / b.qty_produced
-             - GREATEST(COALESCE(SUM(CASE WHEN sl.id IS NOT NULL THEN sb.qty_on_hand ELSE 0 END),0) - COALESCE(SUM(CASE WHEN sl.id IS NOT NULL THEN sb.qty_reserved ELSE 0 END),0), 0), 0) AS "qtyShortfall",
-           (GREATEST(COALESCE(SUM(CASE WHEN sl.id IS NOT NULL THEN sb.qty_on_hand ELSE 0 END),0) - COALESCE(SUM(CASE WHEN sl.id IS NOT NULL THEN sb.qty_reserved ELSE 0 END),0), 0)
-             >= bl.qty_required * mo.qty_planned / b.qty_produced) AS "hasSufficientStock"
-         FROM manufacturing_orders mo
-         JOIN boms b ON b.id = mo.bom_id
-         JOIN bom_lines bl ON bl.bom_id = b.id
-         JOIN products p ON p.id = bl.component_product_id
-         LEFT JOIN stock_balances sb ON sb.product_id = bl.component_product_id
-         LEFT JOIN stock_locations sl ON sl.id = sb.location_id AND sl.company_id = mo.company_id AND sl.type NOT IN ('virtual_in','virtual_out')
-         WHERE mo.id = $1 AND mo.company_id = $2
-         GROUP BY bl.id, bl.component_product_id, p.name, bl.uom, bl.qty_required, mo.qty_planned, b.qty_produced, bl.sequence
-         ORDER BY bl.sequence`,
-        [args.moId, ctx.auth.companyId],
-      )
-      return result.rows.map((r: Record<string, unknown>) => ({
-        ...r,
-        qtyRequired: parseFloat(String(r.qtyRequired ?? 0)),
-        qtyOnHand: parseFloat(String(r.qtyOnHand ?? 0)),
-        qtyAvailable: parseFloat(String(r.qtyAvailable ?? 0)),
-        qtyShortfall: parseFloat(String(r.qtyShortfall ?? 0)),
-        hasSufficientStock: Boolean(r.hasSufficientStock),
-      }))
     },
 
     // Procurement
@@ -12176,13 +12232,9 @@ export const resolvers = {
         if (!r.rows[0]) throw new Error('Project not found')
       })
       const blockers: string[] = []
-      const [openPOs, activeMOs, incompleteStages] = await Promise.all([
+      const [openPOs, incompleteStages] = await Promise.all([
         query(
           `SELECT COUNT(*) FROM purchase_orders WHERE project_id=$1 AND status NOT IN ${FINISHED_PO_STATUSES_SQL}`,
-          [args.id],
-        ),
-        query(
-          `SELECT COUNT(*) FROM manufacturing_orders WHERE project_id=$1 AND status NOT IN ('completed','cancelled')`,
           [args.id],
         ),
         query(
@@ -12191,10 +12243,8 @@ export const resolvers = {
         ),
       ])
       const po = parseInt(String(openPOs.rows[0]?.count ?? '0'))
-      const mo = parseInt(String(activeMOs.rows[0]?.count ?? '0'))
       const st = parseInt(String(incompleteStages.rows[0]?.count ?? '0'))
       if (po > 0) blockers.push(`${po} open purchase order(s) must be completed first`)
-      if (mo > 0) blockers.push(`${mo} active manufacturing order(s) must be completed first`)
       if (st > 0) blockers.push(`${st} stage(s) are not yet completed`)
       return { canComplete: blockers.length === 0, blockers }
     },
@@ -12233,102 +12283,6 @@ export const resolvers = {
         })),
         truncated: ledger.truncated,
       }
-    },
-
-    // Manufacturing
-    manufacturingOrders: async (
-      _: unknown,
-      args: { status?: string; projectId?: string; page?: number; limit?: number },
-      ctx: GQLContext,
-    ) => {
-      if (!ctx.auth) return []
-      const page = Math.max(1, args.page ?? 1)
-      const lim = Math.min(100, args.limit ?? 20)
-      let sql = `SELECT mo.*, p.name AS product_name, prj.analytic_account_id AS project_analytic_account_id
-                 FROM manufacturing_orders mo
-                 JOIN products p ON p.id = mo.finished_product_id
-                 LEFT JOIN projects prj ON prj.id = mo.project_id
-                 WHERE mo.company_id=$1`
-      const params: unknown[] = [ctx.auth.companyId]
-      let idx = 2
-      if (args.status) {
-        sql += ` AND mo.status = $${idx++}`
-        params.push(args.status)
-      }
-      if (args.projectId) {
-        sql += ` AND mo.project_id = $${idx++}`
-        params.push(args.projectId)
-      }
-      sql += ` ORDER BY mo.created_at DESC LIMIT $${idx++} OFFSET $${idx++}`
-      params.push(lim, (page - 1) * lim)
-      return (await query(sql, params)).rows
-    },
-
-    boms: async (
-      _: unknown,
-      args: { finishedProductId?: string; isActive?: boolean; allCompanies?: boolean },
-      ctx: GQLContext,
-    ) => {
-      if (!ctx.auth) return []
-      // LEFT JOIN, not JOIN: a BOM whose finished_product_id points at a
-      // product that's since been deleted must still show up (flagged, not
-      // silently dropped from the list) rather than vanish with no error.
-      let sql = `SELECT b.*, COALESCE(p.name, '(product not found)') AS product_name FROM boms b
-                 LEFT JOIN products p ON p.id = b.finished_product_id WHERE 1=1`
-      const params: unknown[] = []
-      let idx = 1
-      if (!args.allCompanies) {
-        sql += ` AND b.company_id=$${idx++}`
-        params.push(ctx.auth.companyId)
-      }
-      if (args.finishedProductId) {
-        sql += ` AND b.finished_product_id=$${idx++}`
-        params.push(args.finishedProductId)
-      }
-      if (args.isActive !== undefined) {
-        sql += ` AND b.is_active=$${idx++}`
-        params.push(args.isActive)
-      }
-      sql += ` ORDER BY p.name ASC`
-      return (await query(sql, params)).rows
-    },
-
-    // Manufacturing Requests
-    manufacturingRequests: async (
-      _: unknown,
-      args: { projectId?: string; status?: string; companyId?: string },
-      ctx: GQLContext,
-    ) => {
-      if (!ctx.auth) return []
-      let sql = MR_SELECT + ` WHERE 1=1`
-      const params: unknown[] = []
-      let idx = 1
-      // If projectId given: show that project's requests (regardless of company)
-      // If companyId explicitly given: filter by requesting company
-      // If neither: factory view — show all non-draft requests
-      if (args.projectId) {
-        sql += ` AND mr.project_id=$${idx++}`
-        params.push(args.projectId)
-      } else if (args.companyId) {
-        sql += ` AND mr.requesting_company_id=$${idx++}`
-        params.push(args.companyId)
-      } else {
-        // Factory view: exclude drafts (those are private to the requesting company)
-        sql += ` AND mr.status != 'draft'`
-      }
-      if (args.status) {
-        sql += ` AND mr.status=$${idx++}`
-        params.push(args.status)
-      }
-      sql += ` ORDER BY mr.created_at DESC`
-      return (await query(sql, params)).rows.map(mapMR)
-    },
-
-    manufacturingRequest: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
-      if (!ctx.auth) throw new Error('Unauthorized')
-      const r = await query(MR_SELECT + ` WHERE mr.id=$1`, [args.id])
-      if (!r.rows[0]) return null
-      return mapMR(r.rows[0] as Record<string, unknown>)
     },
 
     // Rental
@@ -13333,7 +13287,6 @@ export const resolvers = {
       if (!ctx.auth)
         return {
           milestones: [],
-          manufacturing_orders: [],
           purchase_orders: [],
           stock_issues: [],
           rental: [],
@@ -13345,7 +13298,6 @@ export const resolvers = {
       if (!inv.rows[0])
         return {
           milestones: [],
-          manufacturing_orders: [],
           purchase_orders: [],
           stock_issues: [],
           rental: [],
@@ -13353,7 +13305,6 @@ export const resolvers = {
       const { project_id: projectId, contract_id: contractId } = inv.rows[0]
       const result: Record<string, unknown[]> = {
         milestones: [],
-        manufacturing_orders: [],
         purchase_orders: [],
         stock_issues: [],
         rental: [],
@@ -13364,16 +13315,6 @@ export const resolvers = {
             `SELECT id, name, sequence, billable_amount AS billableAmount, status, reached_at AS reachedAt
            FROM project_milestones WHERE contract_id=$1 AND status='reached'`,
             [contractId],
-          )
-        ).rows
-      }
-      if (!args.sourceType || args.sourceType === 'manufacturing_order') {
-        result.manufacturing_orders = (
-          await query(
-            `SELECT mo.id, mo.mo_number, p.name AS product_name, mo.qty_produced, mo.actual_cost
-           FROM manufacturing_orders mo JOIN products p ON p.id=mo.finished_product_id
-           WHERE mo.project_id=$1 AND mo.status='completed' AND mo.is_invoiced=false`,
-            [projectId],
           )
         ).rows
       }
@@ -14320,20 +14261,39 @@ export const resolvers = {
     // caller might not be authorized to see fields for.
     requisition: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
       if (!ctx.auth) return null
+      // Factory job (lib/factoryJob.ts): the fulfilling company's people open the requester's requisition too. Every read of
+      // the document itself is then scoped to the requester's company (its own), while the caller's flags below are worked
+      // out in the factory's company, and what belongs to the requester (buying, the review, the approval) is withheld.
+      const fjView = await query<{
+        company_id: string
+        fulfilling_company_id: string | null
+        has_job: boolean
+      }>(
+        `SELECT r.company_id, r.fulfilling_company_id,
+                EXISTS (SELECT 1 FROM factory_jobs fj WHERE fj.requisition_id = r.id AND fj.factory_company_id = $2) AS has_job
+           FROM requisitions r WHERE r.id=$1`,
+        [args.id, ctx.auth.companyId],
+      )
+      const viewerIsFulfiller =
+        !!fjView.rows[0]?.fulfilling_company_id &&
+        fjView.rows[0].fulfilling_company_id === ctx.auth.companyId &&
+        fjView.rows[0].company_id !== ctx.auth.companyId &&
+        fjView.rows[0].has_job
+      const docCompanyId = viewerIsFulfiller
+        ? (fjView.rows[0]?.company_id ?? ctx.auth.companyId)
+        : ctx.auth.companyId
       const [req, lines, approvals, currencyTotals, editRequests] = await Promise.all([
         query(
           `SELECT req.*, cb.name AS branch_name, p.code AS "projectCode", p.name AS "projectName",
-                  mo.mo_number AS "linkedMoNumber",
                   COALESCE(u.first_name || ' ' || u.last_name, u.email) AS "organizerName",
                   COALESCE(NULLIF(TRIM(pe.first_name || ' ' || pe.last_name), ''), pe.email) AS "procurementOfficerName"
            FROM requisitions req
            LEFT JOIN company_branches cb ON cb.id = req.branch_id
            LEFT JOIN projects p ON p.id = req.project_id
-           LEFT JOIN manufacturing_orders mo ON mo.id = req.linked_mo_id
            LEFT JOIN users u ON u.id = req.organizer_id
            LEFT JOIN employees pe ON pe.id = req.procurement_officer_id AND pe.company_id = req.company_id
            WHERE req.id=$1 AND req.company_id=$2`,
-          [args.id, ctx.auth.companyId],
+          [args.id, docCompanyId],
         ),
         query(
           `SELECT pol.id, pol.requisition_id, pol.po_id, pol.description, pol.product_id, pol.qty_ordered AS qty,
@@ -14588,7 +14548,7 @@ export const resolvers = {
                FROM requisition_review_removed_lines rl LEFT JOIN users u ON u.id = rl.removed_by
               WHERE rl.requisition_id = $1 AND rl.company_id = $2 AND rl.closed_at IS NULL
               ORDER BY rl.removed_at, rl.id`,
-            [args.id, ctx.auth.companyId],
+            [args.id, docCompanyId],
           ),
           query<{
             action: string
@@ -14623,7 +14583,7 @@ export const resolvers = {
              LEFT JOIN users u ON u.id = cr.created_by
             WHERE cr.requisition_id = $1 AND rq.company_id = $2 AND cr.closed_at IS NULL
             ORDER BY cr.created_at, cr.id`,
-          [args.id, ctx.auth.companyId],
+          [args.id, docCompanyId],
         )
         // The store keeper's sign-off on the items taken from stock (migration 335)
         const stockRow = await query<{
@@ -14636,7 +14596,7 @@ export const resolvers = {
                   COALESCE(NULLIF(TRIM(u.first_name || ' ' || u.last_name), ''), u.email) AS by_name
              FROM requisitions r LEFT JOIN users u ON u.id = r.stock_review_by
             WHERE r.id = $1 AND r.company_id = $2`,
-          [args.id, ctx.auth.companyId],
+          [args.id, docCompanyId],
         )
         const stockNeeded = reviewNeedsStoreKeeper(counts)
         const stock = stockRow.rows.at(0)
@@ -14654,7 +14614,7 @@ export const resolvers = {
              FROM purchase_orders po LEFT JOIN vendors v ON v.id = po.vendor_id
             WHERE po.requisition_id = $1 AND po.company_id = $2 AND po.status = 'returned_to_organizer'
             ORDER BY po.po_number`,
-          [args.id, ctx.auth.companyId],
+          [args.id, docCompanyId],
         )
         review = {
           needs_approval: reviewNeedsApproval(counts),
@@ -14710,9 +14670,9 @@ export const resolvers = {
       }
       return {
         ...req.rows[0],
-        review,
+        review: viewerIsFulfiller ? null : review,
         // the organizer review before the approval: whether the CALLER may confirm or send it back (null outside that mode)
-        organizer_check: inOrganizerCheck
+        organizer_check: inOrganizerCheck && !viewerIsFulfiller
           ? {
               caller_can_act: canActOnReview({
                 callerId,
@@ -14729,29 +14689,38 @@ export const resolvers = {
           changes: JSON.stringify(r.changes),
           auto_applied: isAutoAppliedEditRequest(r),
         })),
-        callerHasStoreKeeperPosition,
-        callerHasStorePricingPosition,
-        callerHasMarketPricingPosition,
-        callerHasPriceVerificationPosition,
-        callerHasBuyerPosition,
+        // The factory reads a job it has taken over, but works none of the requester's steps.
+        callerHasStoreKeeperPosition: callerHasStoreKeeperPosition && !viewerIsFulfiller,
+        callerHasStorePricingPosition: callerHasStorePricingPosition && !viewerIsFulfiller,
+        callerHasMarketPricingPosition: callerHasMarketPricingPosition && !viewerIsFulfiller,
+        callerHasPriceVerificationPosition: callerHasPriceVerificationPosition && !viewerIsFulfiller,
+        callerHasBuyerPosition: callerHasBuyerPosition && !viewerIsFulfiller,
         // Mirrors approveRequisition/rejectRequisitionApproval's own
         // authorization check exactly (admin OR dept head OR assigned
         // approver OR po_admin position) — also reused as-is by screen 3
         // to gate the over-tolerance override, since approveTolerancePurchase
         // shares this exact same authorization set.
+        // a factory job is approved by its owner or an administrator only
         callerCanApprove:
-          isAdmin || callerIsDeptHead || callerIsAssignedApprover || callerHasReqAdmin,
+          !viewerIsFulfiller &&
+          (isFactoryJob(req.rows[0].purpose as string | null)
+            ? isAdmin || requisitionOrganizerId === callerId
+            : isAdmin || callerIsDeptHead || callerIsAssignedApprover || callerHasReqAdmin),
         // Assign to department (migration 339): decided here by the same functions the mutations use, so the page keeps
         // no copy of the rule. `department_review` itself is a field resolver on the type (it must survive every
         // mutation that returns a requisition, not only this query).
         callerCanAssignDepartment: canAssignDepartmentReview({
           documentStatus: reqStatus,
           // the approval of a purchase order Finance returned is not assigned to a department
-          callerMayAssign: (isAdmin || callerHasReqAdmin) && !heldForApproval,
+          callerMayAssign:
+            (isAdmin || callerHasReqAdmin) &&
+            !heldForApproval &&
+            !viewerIsFulfiller &&
+            !isFactoryJob(req.rows[0].purpose as string | null),
         }),
         callerCanDecideDepartmentReview: canDecideDepartmentReview({
           documentStatus: reqStatus,
-          callerIsAssignee: callerIsDeptReviewer,
+          callerIsAssignee: callerIsDeptReviewer && !viewerIsFulfiller,
           reviewStatus: readDepartmentReviewStatus(
             (req.rows[0].dept_review_employee_id as string | null) ?? null,
             (req.rows[0].dept_review_status as string | null) ?? null,
@@ -14882,7 +14851,8 @@ export const resolvers = {
                OR (req.status='store_pricing' AND ${positionScope('store_pricing')})
                OR (req.status='market_pricing' AND ${positionScope('procurement_officer')})
                OR (req.status='price_verification' AND ${positionScope('procurement_2nd')})
-               OR (req.status='pending_approval' AND (
+               OR (req.status='pending_approval' AND req.purpose='factory_job' AND req.organizer_id=$2)
+               OR (req.status='pending_approval' AND req.purpose IS DISTINCT FROM 'factory_job' AND (
                      -- assigned to this employee for a department review (migration 339): it is on THEIR list until they
                      -- decide, and on nobody else's (the approvers' own Approve is blocked meanwhile), so the admin who
                      -- handed it over no longer sees it here. It returns to the approvers' lists once the employee approves.
@@ -15041,7 +15011,8 @@ export const resolvers = {
       if (!UUID_PATTERN.test(args.poId)) return []
       const isPO = (await query(`SELECT 1 FROM purchase_orders WHERE id=$1 AND company_id=$2`, [args.poId, auth.companyId])).rows.length > 0
       const docType: DocumentType = isPO ? 'purchase_order' : 'requisition'
-      if ((await conversationAccessGW(auth, docType, args.poId)) !== 'ok') return []
+      const scoped = await conversationScopeGW(auth, docType, args.poId)
+      if ((await conversationAccessGW(scoped, docType, args.poId)) !== 'ok') return []
       const r = await query<{
         id: string
         po_line_id: string
@@ -15055,7 +15026,7 @@ export const resolvers = {
          WHERE m.company_id = $1 AND m.doc_type = $2 AND m.doc_id = $3
            AND m.kind IN ('message', 'question') AND m.po_line_id IS NOT NULL
          ORDER BY m.created_at, m.id`,
-        [auth.companyId, docType, args.poId],
+        [scoped.companyId, docType, args.poId],
       )
       return r.rows.map((row) => ({
         ...row,
@@ -15073,8 +15044,9 @@ export const resolvers = {
     // the caller's company's or that the caller may not open, the way purchaseOrder(id) answers.
     documentConversation: async (_: unknown, args: { docType: string; docId: string }, ctx: GQLContext) => {
       if (!ctx.auth) return null
-      const auth = ctx.auth as GWAuth
       const docType = parseDocumentType(args.docType)
+      // a factory job's conversation is read and written in the requester's company (conversationScopeGW)
+      const auth = await conversationScopeGW(ctx.auth as GWAuth, docType, args.docId)
       if ((await conversationAccessGW(auth, docType, args.docId)) !== 'ok') return null
       const rows = await loadConversationRowsGW(auth, docType, args.docId)
       const merged = mergeConversation(
@@ -15099,8 +15071,9 @@ export const resolvers = {
     // Null for a document the caller may not open, like documentConversation.
     documentConversationSummary: async (_: unknown, args: { docType: string; docId: string }, ctx: GQLContext) => {
       if (!ctx.auth) return null
-      const auth = ctx.auth as GWAuth
       const docType = parseDocumentType(args.docType)
+      // a factory job's conversation is read and written in the requester's company (conversationScopeGW)
+      const auth = await conversationScopeGW(ctx.auth as GWAuth, docType, args.docId)
       if ((await conversationAccessGW(auth, docType, args.docId)) !== 'ok') return null
       const rows = await loadConversationRowsGW(auth, docType, args.docId)
       return { unread: rows.unread, open_questions: rows.questions.open, my_open_questions: rows.questions.mine }
@@ -15128,7 +15101,10 @@ export const resolvers = {
          LEFT JOIN users u ON u.id = m.author_id
          LEFT JOIN requisitions req ON m.doc_type = 'requisition' AND req.id = m.doc_id AND req.company_id = m.company_id
          LEFT JOIN purchase_orders po ON m.doc_type = 'purchase_order' AND po.id = m.doc_id AND po.company_id = m.company_id
-         WHERE m.company_id = $1 AND m.kind = 'question' AND m.asked_user_id = $2
+         WHERE (m.company_id = $1
+                -- a question on a factory job of another company, put to someone at the factory (migration 352)
+                OR (m.doc_type = 'requisition' AND req.fulfilling_company_id = $1))
+           AND m.kind = 'question' AND m.asked_user_id = $2
            AND NOT EXISTS (SELECT 1 FROM document_messages s WHERE s.reply_to_id = m.id)
          ORDER BY m.created_at, m.id`,
         [auth.companyId, auth.userId],
@@ -15136,7 +15112,8 @@ export const resolvers = {
       const out = []
       for (const q of r.rows) {
         if (!q.doc_number) continue
-        if ((await conversationAccessGW(auth, q.doc_type, q.doc_id)) !== 'ok') continue
+        const scoped = await conversationScopeGW(auth, q.doc_type, q.doc_id)
+        if ((await conversationAccessGW(scoped, q.doc_type, q.doc_id)) !== 'ok') continue
         out.push({ ...q, doc_number: q.doc_number })
       }
       return out
@@ -15146,8 +15123,9 @@ export const resolvers = {
     // to the caller, like documentConversation.
     conversationParticipants: async (_: unknown, args: { docType: string; docId: string }, ctx: GQLContext) => {
       if (!ctx.auth) return null
-      const auth = ctx.auth as GWAuth
       const docType = parseDocumentType(args.docType)
+      // a factory job's conversation is read and written in the requester's company (conversationScopeGW)
+      const auth = await conversationScopeGW(ctx.auth as GWAuth, docType, args.docId)
       if ((await conversationAccessGW(auth, docType, args.docId)) !== 'ok') return null
       return conversationParticipantsGW(auth, docType, args.docId)
     },
@@ -17189,7 +17167,6 @@ export const resolvers = {
           delivery_destination?: string
           priority?: string
           linkedProjectId?: string
-          linkedMoId?: string
           branch_id?: string
           lines: {
             product_id?: string
@@ -17272,8 +17249,8 @@ export const resolvers = {
             ? i.priority
             : 'low'
           const po = await client.query(
-            `INSERT INTO purchase_orders (company_id,po_number,vendor_id,currency_code,analytic_account_id,expected_delivery_date,notes,assigned_to,assigned_receiver_id,fx_rate,subtotal,total_amount,status,purpose,project_id,linked_project_id,linked_mo_id,created_by,priority,branch_id,organizer_id,assigned_buyer_user_id,base_currency_code,delivery_destination)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$15,$9,$10,$10,'draft',$11,$12,$12,$13,$14,$16,$17,$14,$18,$19,$20) RETURNING *`,
+            `INSERT INTO purchase_orders (company_id,po_number,vendor_id,currency_code,analytic_account_id,expected_delivery_date,notes,assigned_to,assigned_receiver_id,fx_rate,subtotal,total_amount,status,purpose,project_id,linked_project_id,created_by,priority,branch_id,organizer_id,assigned_buyer_user_id,base_currency_code,delivery_destination)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$14,$9,$10,$10,'draft',$11,$12,$12,$13,$15,$16,$13,$17,$18,$19) RETURNING *`,
             [
               requireAuth(ctx).companyId,
               poNum,
@@ -17287,7 +17264,6 @@ export const resolvers = {
               subtotal,
               i.purpose ?? 'stock',
               i.linkedProjectId ?? null,
-              i.linkedMoId ?? null,
               requireAuth(ctx).userId,
               i.assigned_receiver_id ?? null,
               priority,
@@ -17782,38 +17758,6 @@ export const resolvers = {
             }
           }
 
-          // If PO is linked to an MO, update mo_consumptions for received components
-          const poForMO = await client.query(
-            `SELECT linked_mo_id FROM purchase_orders WHERE id=$1`,
-            [receipt.po_id],
-          )
-          const linkedMoId = poForMO.rows[0]?.linked_mo_id as string | null
-          if (linkedMoId) {
-            for (const l of lines) {
-              const lineRes = await client.query(`SELECT product_id FROM po_lines WHERE id=$1`, [
-                l.po_line_id,
-              ])
-              const productId = lineRes.rows[0]?.product_id as string | null
-              if (productId) {
-                await client.query(
-                  `UPDATE mo_consumptions SET qty_consumed=LEAST(qty_planned, qty_consumed+$1)
-                 WHERE mo_id=$2 AND component_product_id=$3`,
-                  [parseFloat(String(l.qty_received)), linkedMoId, productId],
-                )
-              }
-            }
-            const moCheck = await client.query(
-              `SELECT COUNT(*) FILTER (WHERE qty_consumed < qty_planned) AS unsatisfied FROM mo_consumptions WHERE mo_id=$1`,
-              [linkedMoId],
-            )
-            if (parseInt(String(moCheck.rows[0]?.unsatisfied ?? '1')) === 0) {
-              await client.query(
-                `UPDATE manufacturing_orders SET status='confirmed', updated_at=NOW() WHERE id=$1 AND status='draft'`,
-                [linkedMoId],
-              )
-            }
-          }
-
           // Old-model 'approved': legacy direct path only — practically
           // unreachable now that approvePO always chains straight into
           // items_bought, but kept in case a PO is ever found sitting at
@@ -17912,12 +17856,7 @@ export const resolvers = {
     //   1. Vendor returns — any po_return_items row already covering a line
     //      in this receipt blocks reversal outright (po_return_status has no
     //      cancelled/void state, so existence alone is the signal).
-    //   2. Linked MO consumption — mo_consumptions.qty_consumed is capped
-    //      (LEAST(qty_planned, ...)), which is lossy once the cap has ever
-    //      triggered; only reverted when reconstructible (see
-    //      totalConfirmedForComponent below), and only while the MO hasn't
-    //      progressed past 'confirmed' into real production.
-    //   3. Product cost (product_cost_history/products.standard_cost) —
+    //   2. Product cost (product_cost_history/products.standard_cost) —
     //      reverted only when unambiguous: this receipt's line is the ONLY
     //      confirmed receipt line on this PO touching that product, AND the
     //      most recent cost-history row for it is attributable to this PO.
@@ -17941,7 +17880,7 @@ export const resolvers = {
         { companyId: auth.companyId, userId: auth.userId, role: auth.role },
         async (client) => {
           const receiptRes = await client.query(
-            `SELECT por.*, po.id AS po_id, po.status AS po_status, po.linked_mo_id, po.po_number
+            `SELECT por.*, po.id AS po_id, po.status AS po_status, po.po_number
              FROM po_receipts por
              JOIN purchase_orders po ON po.id = por.po_id
              WHERE por.id=$1 AND po.company_id=$2
@@ -17992,70 +17931,6 @@ export const resolvers = {
               `Already covered by vendor return ${returnConflict.rows[0].return_number} — ` +
                 `reconcile that first, a receipt already returned to the vendor can't also be reversed.`,
             )
-
-          // ── Linked MO guard + reconstructability check (read-only, before
-          // any writes — if this throws, nothing below has touched anything) ──
-          let mo: { id: string; status: string; mo_number: string } | null = null
-          const moConsumptionPlan: { componentProductId: string; newQtyConsumed: number }[] = []
-          if (receipt.linked_mo_id) {
-            const moRes = await client.query<{ id: string; status: string; mo_number: string }>(
-              `SELECT id, status, mo_number FROM manufacturing_orders WHERE id=$1 FOR UPDATE`,
-              [receipt.linked_mo_id],
-            )
-            mo = moRes.rows[0] ?? null
-            if (mo && !['draft', 'confirmed'].includes(mo.status)) {
-              throw new Error(
-                `Linked Manufacturing Order ${mo.mo_number} has already moved past confirmation (status '${mo.status}') — reversing this receipt isn't safe. Reconcile its consumption manually first.`,
-              )
-            }
-            if (mo) {
-              const componentProductIds = [
-                ...new Set(lines.map((l) => l.product_id).filter((p): p is string => p != null)),
-              ]
-              for (const productId of componentProductIds) {
-                const consumptionRes = await client.query<{
-                  qty_planned: string
-                  qty_consumed: string
-                }>(
-                  `SELECT qty_planned, qty_consumed FROM mo_consumptions
-                   WHERE mo_id=$1 AND component_product_id=$2 FOR UPDATE`,
-                  [mo.id, productId],
-                )
-                const consumption = consumptionRes.rows[0]
-                if (!consumption) continue
-                const thisLineQty = lines
-                  .filter((l) => l.product_id === productId)
-                  .reduce((s, l) => s + parseFloat(l.qty_received), 0)
-                // Reconstructed from scratch: total that every still-confirmed
-                // receipt line for this MO/component has ever contributed.
-                // Only safe to decrement when this exactly matches current
-                // qty_consumed — if it doesn't, the LEAST(qty_planned,...) cap
-                // already absorbed/hid some contribution at some point, and a
-                // plain subtraction here could under- or over-correct it.
-                const totalRes = await client.query<{ total: string }>(
-                  `-- currency-safe: qty_received is a quantity, not money
-                   SELECT COALESCE(SUM(prl.qty_received),0) AS total
-                   FROM po_receipt_lines prl
-                   JOIN po_receipts pr2 ON pr2.id = prl.receipt_id
-                   JOIN po_lines pl2 ON pl2.id = prl.po_line_id
-                   JOIN purchase_orders po2 ON po2.id = pl2.po_id
-                   WHERE po2.linked_mo_id=$1 AND pl2.product_id=$2 AND pr2.status='confirmed'`,
-                  [mo.id, productId],
-                )
-                const totalConfirmed = parseFloat(totalRes.rows[0]?.total ?? '0')
-                const qtyConsumed = parseFloat(consumption.qty_consumed)
-                if (Math.abs(totalConfirmed - qtyConsumed) > 0.0001) {
-                  throw new Error(
-                    `Component consumption for Manufacturing Order ${mo.mo_number} already hit its planned cap from an earlier receipt — reversing automatically could misrepresent consumption. Adjust the Manufacturing Order's consumption manually first.`,
-                  )
-                }
-                moConsumptionPlan.push({
-                  componentProductId: productId,
-                  newQtyConsumed: Math.max(0, qtyConsumed - thisLineQty),
-                })
-              }
-            }
-          }
 
           // ── Product cost reversion plan (read-only, before any writes) ──
           const costRevertPlan: { productId: string; oldCost: number; currencyCode: string }[] = []
@@ -18168,27 +18043,6 @@ export const resolvers = {
             )
           }
 
-          if (mo && moConsumptionPlan.length > 0) {
-            for (const plan of moConsumptionPlan) {
-              await client.query(
-                `UPDATE mo_consumptions SET qty_consumed=$1 WHERE mo_id=$2 AND component_product_id=$3`,
-                [plan.newQtyConsumed, mo.id, plan.componentProductId],
-              )
-            }
-            if (mo.status === 'confirmed') {
-              const unsatisfied = await client.query<{ unsatisfied: string }>(
-                `SELECT COUNT(*) FILTER (WHERE qty_consumed < qty_planned) AS unsatisfied FROM mo_consumptions WHERE mo_id=$1`,
-                [mo.id],
-              )
-              if (parseInt(unsatisfied.rows[0]?.unsatisfied ?? '0') > 0) {
-                await client.query(
-                  `UPDATE manufacturing_orders SET status='draft', updated_at=NOW() WHERE id=$1 AND status='confirmed'`,
-                  [mo.id],
-                )
-              }
-            }
-          }
-
           await client.query(
             `INSERT INTO po_approval_log (po_id, from_status, to_status, actor_id, action, notes) VALUES ($1,$2,$2,$3,'reverse_receipt',$4)`,
             [receipt.po_id, poStatus, auth.userId, `Reversed receipt ${receipt.receipt_number as string} — ${args.reason}`],
@@ -18252,8 +18106,9 @@ export const resolvers = {
       ctx: GQLContext,
     ) => {
       if (!ctx.auth) throw new Error('Unauthorized')
-      const auth = ctx.auth as GWAuth
       const docType = parseDocumentType(args.docType)
+      // a factory job's conversation is read and written in the requester's company (conversationScopeGW)
+      const auth = await conversationScopeGW(ctx.auth as GWAuth, docType, args.docId)
       const body = checkMessageBody(args.body)
       const access = await conversationAccessGW(auth, docType, args.docId)
       if (access === 'missing') throw new Error('Document not found')
@@ -18309,8 +18164,9 @@ export const resolvers = {
       ctx: GQLContext,
     ) => {
       if (!ctx.auth) throw new Error('Unauthorized')
-      const auth = ctx.auth as GWAuth
       const docType = parseDocumentType(args.docType)
+      // a factory job's conversation is read and written in the requester's company (conversationScopeGW)
+      const auth = await conversationScopeGW(ctx.auth as GWAuth, docType, args.docId)
       const body = checkWrittenText(args.body, 'message')
       const access = await conversationAccessGW(auth, docType, args.docId)
       if (access === 'missing') throw new Error('Document not found')
@@ -18380,11 +18236,11 @@ export const resolvers = {
       const q = await loadConversationQuestionGW(auth, args.questionId)
       if (q.resolved_by) throw new Error('This question has already been settled')
       if (q.asked_user_id !== auth.userId) throw new Error('Only the person asked can answer this question')
-      const files = await loadMessageFilesGW(auth, args.fileIds)
-      const row = await insertQuestionResolutionGW(auth, q, 'answer', body, files)
+      const files = await loadMessageFilesGW(q.scoped, args.fileIds)
+      const row = await insertQuestionResolutionGW(q.scoped, q, 'answer', body, files)
       const number = await conversationNumberGW(q.doc_type, q.doc_id)
       await notifyConversationGW({
-        auth,
+        auth: q.scoped,
         docType: q.doc_type,
         docId: q.doc_id,
         kind: 'answered',
@@ -18404,10 +18260,10 @@ export const resolvers = {
       const q = await loadConversationQuestionGW(auth, args.questionId)
       if (!(await hasProcurementAuthorityGW(auth))) throw new Error('Only an administrator can close a question')
       if (q.resolved_by) throw new Error('This question has already been settled')
-      const row = await insertQuestionResolutionGW(auth, q, 'closure', reason)
+      const row = await insertQuestionResolutionGW(q.scoped, q, 'closure', reason)
       const number = await conversationNumberGW(q.doc_type, q.doc_id)
       await notifyConversationGW({
-        auth,
+        auth: q.scoped,
         docType: q.doc_type,
         docId: q.doc_id,
         kind: 'closed',
@@ -18422,8 +18278,9 @@ export const resolvers = {
     // (and nothing written) for a document the caller may not open.
     markConversationRead: async (_: unknown, args: { docType: string; docId: string }, ctx: GQLContext) => {
       if (!ctx.auth) throw new Error('Unauthorized')
-      const auth = ctx.auth as GWAuth
       const docType = parseDocumentType(args.docType)
+      // a factory job's conversation is read and written in the requester's company (conversationScopeGW)
+      const auth = await conversationScopeGW(ctx.auth as GWAuth, docType, args.docId)
       if ((await conversationAccessGW(auth, docType, args.docId)) !== 'ok') return false
       await query(
         `INSERT INTO document_message_reads (user_id, doc_type, doc_id, company_id, last_read_at)
@@ -29594,37 +29451,6 @@ export const resolvers = {
           })
         }
 
-        // If this Store Out is linked to a PO tied to a manufacturing order,
-        // confirming it is now the point those BOM components are actually
-        // consumed — matches the stock move above happening here instead of
-        // at PO approval.
-        if (issue.po_id) {
-          const poRes = await client.query(`SELECT linked_mo_id FROM purchase_orders WHERE id=$1`, [
-            issue.po_id,
-          ])
-          const linkedMoId = poRes.rows[0]?.linked_mo_id as string | null
-          if (linkedMoId) {
-            for (const line of issueLinesRes.rows as Record<string, unknown>[]) {
-              if (!line.product_id) continue
-              await client.query(
-                `UPDATE mo_consumptions SET qty_consumed=LEAST(qty_planned, qty_consumed+$1)
-                 WHERE mo_id=$2 AND component_product_id=$3`,
-                [parseFloat(String(line.qty_issued ?? 0)), linkedMoId, line.product_id],
-              )
-            }
-            const moCheck = await client.query(
-              `SELECT COUNT(*) FILTER (WHERE qty_consumed < qty_planned) AS unsatisfied FROM mo_consumptions WHERE mo_id=$1`,
-              [linkedMoId],
-            )
-            if (parseInt(String(moCheck.rows[0]?.unsatisfied ?? '1')) === 0) {
-              await client.query(
-                `UPDATE manufacturing_orders SET status='confirmed', updated_at=NOW() WHERE id=$1 AND status='draft'`,
-                [linkedMoId],
-              )
-            }
-          }
-        }
-
         await client.query(
           `UPDATE project_material_issues
              SET status='issued', issued_by=$1, issued_at=NOW()
@@ -31845,901 +31671,6 @@ export const resolvers = {
         lines: [],
         payments: [],
       }
-    },
-
-    createWorkCenter: async (
-      _: unknown,
-      args: { input: Record<string, unknown> },
-      ctx: GQLContext,
-    ) => {
-      if (!ctx.auth) throw new Error('Unauthorized')
-      const i = args.input
-      const r = await query(
-        `INSERT INTO work_centers (company_id,code,name,capacity_hours_per_day,cost_per_hour,currency_code,is_active)
-         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-        [
-          ctx.auth.companyId,
-          i.code,
-          i.name,
-          i.capacity_hours_per_day ?? 8,
-          i.cost_per_hour ?? 0,
-          i.currency_code ?? 'IQD',
-          i.is_active ?? true,
-        ],
-      )
-      return r.rows[0]
-    },
-
-    updateWorkCenter: async (
-      _: unknown,
-      args: { id: string; input: Record<string, unknown> },
-      ctx: GQLContext,
-    ) => {
-      if (!ctx.auth) throw new Error('Unauthorized')
-      const i = args.input
-      const r = await query(
-        `UPDATE work_centers SET name=COALESCE($3,name), capacity_hours_per_day=COALESCE($4,capacity_hours_per_day),
-           cost_per_hour=COALESCE($5,cost_per_hour), is_active=COALESCE($6,is_active)
-         WHERE id=$1 AND company_id=$2 RETURNING *`,
-        [
-          args.id,
-          ctx.auth.companyId,
-          i.name ?? null,
-          i.capacity_hours_per_day ?? null,
-          i.cost_per_hour ?? null,
-          i.is_active ?? null,
-        ],
-      )
-      if (!r.rows[0]) throw new Error('Work center not found')
-      return r.rows[0]
-    },
-
-    createBOM: async (_: unknown, args: { input: Record<string, unknown> }, ctx: GQLContext) => {
-      if (!ctx.auth) throw new Error('Unauthorized')
-      const i = args.input
-      return withTransaction(
-        { companyId: ctx.auth.companyId, userId: ctx.auth.userId, role: ctx.auth.role },
-        async (client) => {
-          const bom = await client.query(
-            `INSERT INTO boms (company_id,finished_product_id,version,name,qty_produced,notes,is_active,created_by)
-           VALUES ($1,$2,$3,$4,$5,$6,true,$7) RETURNING *`,
-            [
-              requireAuth(ctx).companyId,
-              i.finished_product_id,
-              i.version ?? '1.0',
-              i.name ?? null,
-              i.qty_produced ?? 1,
-              i.notes ?? null,
-              requireAuth(ctx).userId,
-            ],
-          )
-          const bomId = bom.rows[0].id as string
-          const lines = (i.lines as Record<string, unknown>[]) ?? []
-          for (let idx = 0; idx < lines.length; idx++) {
-            const l = lines[idx]
-            await client.query(
-              `INSERT INTO bom_lines (bom_id,sequence,component_product_id,qty_required,uom,unit_cost,notes)
-             VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-              [
-                bomId,
-                l.sequence ?? idx + 1,
-                l.component_product_id,
-                l.qty_required ?? l.qty,
-                l.uom ?? 'unit',
-                l.unit_cost ?? 0,
-                l.notes ?? null,
-              ],
-            )
-          }
-          return bom.rows[0]
-        },
-      )
-    },
-
-    updateBOM: async (
-      _: unknown,
-      args: { id: string; input: Record<string, unknown> },
-      ctx: GQLContext,
-    ) => {
-      if (!ctx.auth) throw new Error('Unauthorized')
-      const i = args.input
-      return withTransaction(
-        { companyId: ctx.auth.companyId, userId: ctx.auth.userId, role: ctx.auth.role },
-        async (client) => {
-          const bom = await client.query(
-            `UPDATE boms SET version=COALESCE($3,version), name=COALESCE($4,name), qty_produced=COALESCE($5,qty_produced), notes=COALESCE($6,notes), updated_at=NOW()
-           WHERE id=$1 AND company_id=$2 RETURNING *`,
-            [
-              args.id,
-              requireAuth(ctx).companyId,
-              i.version ?? null,
-              i.name ?? null,
-              i.qty_produced ?? null,
-              i.notes ?? null,
-            ],
-          )
-          if (!bom.rows[0]) throw new Error('BOM not found')
-          const lines = i.lines as Record<string, unknown>[] | undefined
-          if (lines) {
-            // A line already consumed by an MO (mo_consumptions.bom_line_id) can't be
-            // deleted — its FK blocks that. Delete-all-then-reinsert-all (the old
-            // approach) hit that FK violation on ANY edit to a BOM that had ever been
-            // used, even a notes-only typo fix. Instead: delete only lines with no
-            // consumption history, and update matching consumed lines in place
-            // (preserving their id, so mo_consumptions stays valid) rather than
-            // recreating them.
-            const existingLines = await client.query<{
-              id: string
-              component_product_id: string
-              consumed: boolean
-            }>(
-              `SELECT bl.id, bl.component_product_id,
-                      EXISTS(SELECT 1 FROM mo_consumptions mc WHERE mc.bom_line_id = bl.id) AS consumed
-               FROM bom_lines bl WHERE bl.bom_id = $1`,
-              [args.id],
-            )
-            const consumedLines = existingLines.rows.filter((r) => r.consumed)
-            const nonConsumedIds = existingLines.rows.filter((r) => !r.consumed).map((r) => r.id)
-            if (nonConsumedIds.length > 0) {
-              await client.query(`DELETE FROM bom_lines WHERE id = ANY($1::uuid[])`, [
-                nonConsumedIds,
-              ])
-            }
-            const consumedByProduct = new Map(
-              consumedLines.map((r) => [r.component_product_id, r.id]),
-            )
-            const matchedConsumedIds = new Set<string>()
-            for (let idx = 0; idx < lines.length; idx++) {
-              const l = lines[idx]
-              const consumedLineId = consumedByProduct.get(l.component_product_id as string)
-              if (consumedLineId && !matchedConsumedIds.has(consumedLineId)) {
-                matchedConsumedIds.add(consumedLineId)
-                await client.query(
-                  `UPDATE bom_lines SET sequence=$1, qty_required=$2, uom=$3, unit_cost=$4, notes=$5 WHERE id=$6`,
-                  [
-                    l.sequence ?? idx + 1,
-                    l.qty_required ?? l.qty,
-                    l.uom ?? 'unit',
-                    l.unit_cost ?? 0,
-                    l.notes ?? null,
-                    consumedLineId,
-                  ],
-                )
-              } else {
-                await client.query(
-                  `INSERT INTO bom_lines (bom_id,sequence,component_product_id,qty_required,uom,unit_cost,notes) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-                  [
-                    args.id,
-                    l.sequence ?? idx + 1,
-                    l.component_product_id,
-                    l.qty_required ?? l.qty,
-                    l.uom ?? 'unit',
-                    l.unit_cost ?? 0,
-                    l.notes ?? null,
-                  ],
-                )
-              }
-            }
-            const removedConsumed = consumedLines.filter((r) => !matchedConsumedIds.has(r.id))
-            if (removedConsumed.length > 0) {
-              throw new Error(
-                'One or more components in this BOM have already been consumed by a production order and cannot be removed. Edit their quantity instead of deleting them, or contact an admin.',
-              )
-            }
-          }
-          return bom.rows[0]
-        },
-      )
-    },
-
-    createManufacturingOrder: async (
-      _: unknown,
-      args: { input: Record<string, unknown> },
-      ctx: GQLContext,
-    ) => {
-      if (!ctx.auth) throw new Error('Unauthorized')
-      const i = args.input
-      const createdMO = await withTransaction(
-        { companyId: ctx.auth.companyId, userId: ctx.auth.userId, role: ctx.auth.role },
-        async (client) => {
-          const bomR = await client.query(`SELECT * FROM boms WHERE id=$1 AND company_id=$2`, [
-            i.bom_id,
-            requireAuth(ctx).companyId,
-          ])
-          if (!bomR.rows[0]) throw new Error('BOM not found')
-          const bom = bomR.rows[0]
-          const moNum = `MO-${Date.now()}`
-          const lines = await client.query(
-            `SELECT bl.*, p.standard_cost FROM bom_lines bl JOIN products p ON p.id=bl.component_product_id WHERE bl.bom_id=$1`,
-            [i.bom_id],
-          )
-          const plannedCost = lines.rows.reduce(
-            (s: number, l: Record<string, unknown>) =>
-              s +
-              (Number(l.qty_required) * Number(l.standard_cost ?? 0) * Number(i.qty_planned ?? 1)) /
-                Number(bom.qty_produced),
-            0,
-          )
-          const mo = await client.query(
-            `INSERT INTO manufacturing_orders (company_id,mo_number,finished_product_id,bom_id,work_center_id,project_id,
-             qty_planned,qty_produced,planned_cost,actual_cost,dispatch_type,status,
-             scheduled_start,scheduled_end,notes,created_by)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,0,$8,0,'warehouse_first','draft',$9,$10,$11,$12) RETURNING *`,
-            [
-              requireAuth(ctx).companyId,
-              moNum,
-              bom.finished_product_id,
-              i.bom_id,
-              i.work_center_id ?? null,
-              i.project_id ?? null,
-              i.qty_planned,
-              plannedCost,
-              i.scheduled_start ?? null,
-              i.scheduled_end ?? null,
-              i.notes ?? null,
-              requireAuth(ctx).userId,
-            ],
-          )
-          const moId = mo.rows[0].id as string
-          for (const l of lines.rows) {
-            const qtyNeeded =
-              (Number(l.qty_required) * Number(i.qty_planned ?? 1)) / Number(bom.qty_produced)
-            await client.query(
-              `INSERT INTO mo_consumptions (mo_id,component_product_id,qty_planned,qty_consumed,unit_cost,total_cost)
-             VALUES ($1,$2,$3,0,$4,$5)`,
-              [
-                moId,
-                l.component_product_id,
-                qtyNeeded,
-                l.standard_cost ?? 0,
-                qtyNeeded * Number(l.standard_cost ?? 0),
-              ],
-            )
-          }
-          return mo.rows[0]
-        },
-      )
-      void publishEntityChanged(
-        ctx.auth.companyId,
-        'manufacturing_order',
-        (createdMO as Record<string, unknown>).id as string,
-        'created',
-      )
-      return createdMO
-    },
-
-    confirmMO: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
-      if (!ctx.auth) throw new Error('Unauthorized')
-      const r = await query(
-        `UPDATE manufacturing_orders SET status='confirmed', updated_at=NOW() WHERE id=$1 AND company_id=$2 RETURNING *`,
-        [args.id, ctx.auth.companyId],
-      )
-      if (!r.rows[0]) throw new Error('MO not found')
-      void publishEntityChanged(ctx.auth.companyId, 'manufacturing_order', args.id, 'updated')
-      return r.rows[0]
-    },
-
-    startMO: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
-      if (!ctx.auth) throw new Error('Unauthorized')
-      const r = await query(
-        `UPDATE manufacturing_orders SET status='in_progress', actual_start=NOW(), updated_at=NOW() WHERE id=$1 AND company_id=$2 RETURNING *`,
-        [args.id, ctx.auth.companyId],
-      )
-      if (!r.rows[0]) throw new Error('MO not found')
-      void publishEntityChanged(ctx.auth.companyId, 'manufacturing_order', args.id, 'updated')
-      return r.rows[0]
-    },
-
-    completeMO: async (
-      _: unknown,
-      args: {
-        id: string
-        input: {
-          qty_produced: number
-          actual_cost?: number
-          lines?: {
-            component_product_id: string
-            qty_consumed: number
-            unit_cost?: number
-            source_location_id?: string
-          }[]
-          notes?: string
-        }
-      },
-      ctx: GQLContext,
-    ) => {
-      if (!ctx.auth) throw new Error('Unauthorized')
-      const i = args.input
-      const auth = ctx.auth
-      return withTransaction(
-        { companyId: auth.companyId, userId: auth.userId, role: auth.role },
-        async (client) => {
-          const actualCost =
-            i.actual_cost ??
-            (i.lines ?? []).reduce((s, l) => s + l.qty_consumed * (l.unit_cost ?? 0), 0)
-
-          // Fetch MO with BOM finished product info
-          const moRes = await client.query(
-            `SELECT mo.*, b.finished_product_id, b.qty_produced AS bom_qty_produced
-           FROM manufacturing_orders mo
-           LEFT JOIN boms b ON b.id = mo.bom_id
-           WHERE mo.id=$1 AND mo.company_id=$2`,
-            [args.id, auth.companyId],
-          )
-          const mo = moRes.rows[0] as Record<string, unknown>
-          if (!mo) throw new Error('MO not found')
-
-          // Mark MO done
-          await client.query(
-            `UPDATE manufacturing_orders SET status='completed', qty_produced=$3, actual_cost=$4, actual_end=NOW(), updated_at=NOW()
-           WHERE id=$1 AND company_id=$2`,
-            [args.id, auth.companyId, i.qty_produced, actualCost],
-          )
-
-          // Find or auto-create virtual locations for this company
-          const virtOutRes = await client.query(
-            `SELECT id FROM stock_locations WHERE company_id=$1 AND type='virtual_out' AND is_active=true LIMIT 1`,
-            [auth.companyId],
-          )
-          const virtualOutId: string =
-            virtOutRes.rows[0]?.id ??
-            ((
-              await client.query(
-                `INSERT INTO stock_locations (company_id, name, type, is_active) VALUES ($1,'Virtual Consumption','virtual_out',true) RETURNING id`,
-                [auth.companyId],
-              )
-            ).rows[0].id as string)
-
-          const virtInRes = await client.query(
-            `SELECT id FROM stock_locations WHERE company_id=$1 AND type='virtual_in' AND is_active=true LIMIT 1`,
-            [auth.companyId],
-          )
-          const virtualInId: string =
-            virtInRes.rows[0]?.id ??
-            ((
-              await client.query(
-                `INSERT INTO stock_locations (company_id, name, type, is_active) VALUES ($1,'Virtual Receipts','virtual_in',true) RETURNING id`,
-                [auth.companyId],
-              )
-            ).rows[0].id as string)
-
-          // Default warehouse (for finished product output)
-          const warehouseRes = await client.query(
-            `SELECT id FROM stock_locations WHERE company_id=$1 AND type='warehouse' AND is_active=true ORDER BY created_at LIMIT 1`,
-            [auth.companyId],
-          )
-          const defaultWarehouseId = warehouseRes.rows[0]?.id as string | undefined
-
-          // Get consumptions from mo_consumptions
-          const consRes = await client.query(
-            `SELECT mc.*, p.name AS product_name, p.reorder_point
-           FROM mo_consumptions mc
-           JOIN products p ON p.id = mc.component_product_id
-           WHERE mc.mo_id=$1`,
-            [args.id],
-          )
-          const consumptions = consRes.rows as Record<string, unknown>[]
-          const productNameById = new Map(
-            consumptions.map((c) => [
-              String(c.component_product_id),
-              c.product_name as string | null,
-            ]),
-          )
-
-          // Merge with input lines (input overrides planned qty if provided)
-          const consumedMap: Record<
-            string,
-            { qty: number; unitCost: number; sourceLocationId?: string | undefined }
-          > = {}
-          for (const c of consumptions) {
-            const productId = String(c.component_product_id)
-            consumedMap[productId] = {
-              qty: parseFloat(String(c.qty_planned ?? 0)),
-              unitCost: parseFloat(String(c.unit_cost ?? 0)),
-            }
-          }
-          for (const l of i.lines ?? []) {
-            consumedMap[l.component_product_id] = {
-              qty: l.qty_consumed,
-              unitCost: l.unit_cost ?? consumedMap[l.component_product_id].unitCost,
-              sourceLocationId: l.source_location_id,
-            }
-          }
-
-          // Deduct each component from the location where it actually has stock
-          for (const [productId, { qty, unitCost, sourceLocationId }] of Object.entries(
-            consumedMap,
-          )) {
-            if (qty <= 0) continue
-
-            // Explicit location takes priority — a caller who knows exactly
-            // where the components came from should never be second-guessed
-            // by the auto-pick below. Otherwise, auto-pick whichever
-            // warehouse currently holds the most of this product (the
-            // common case, unattended completion). If NEITHER exists —
-            // nothing has any of this product on hand — this used to
-            // silently fall back to "the" default warehouse, deducting
-            // from wherever the components physically weren't; the qty
-            // guard below would still catch it going negative, but the
-            // audit trail would point at the wrong shelf. Requiring an
-            // explicit location here instead is the Site 3 decision from
-            // the G9 stock-locking work.
-            let fromLocationId = sourceLocationId
-            if (!fromLocationId) {
-              const stockLocRes = await client.query(
-                `SELECT sb.location_id FROM stock_balances sb
-             JOIN stock_locations sl ON sl.id = sb.location_id
-             WHERE sb.product_id=$1 AND sl.company_id=$2 AND sl.type='warehouse' AND sb.qty_on_hand > 0
-             ORDER BY sb.qty_on_hand DESC LIMIT 1`,
-                [productId, auth.companyId],
-              )
-              fromLocationId = stockLocRes.rows[0]?.location_id as string | undefined
-              if (!fromLocationId) {
-                const label = productNameById.get(productId) ?? productId
-                throw new Error(
-                  `No stock location currently holds any ${label} — specify source_location_id for this line explicitly`,
-                )
-              }
-            }
-
-            // Lock and re-verify at the chosen location before posting the
-            // deduction — the location pick above already favored wherever
-            // has the most on hand, but that read wasn't inside a lock, so a
-            // concurrent consumption (another MO completion, a Store Out)
-            // could have moved stock out from under it since.
-            const balRes = await client.query(
-              `SELECT qty_on_hand FROM stock_balances
-               WHERE product_id=$1 AND location_id=$2 AND lot_id IS NULL
-               FOR UPDATE`,
-              [productId, fromLocationId],
-            )
-            const onHand = parseFloat(String(balRes.rows[0]?.qty_on_hand ?? 0))
-            if (onHand < qty) {
-              const label = productNameById.get(productId) ?? productId
-              throw new Error(
-                `Insufficient stock to complete this MO — ${label}: ${onHand} on hand at the selected location, ${qty} required`,
-              )
-            }
-
-            await client.query(
-              `INSERT INTO stock_moves (company_id,product_id,from_location_id,to_location_id,moved_at,qty,unit_cost,total_cost,source_type,notes,moved_by)
-             VALUES ($1,$2,$3,$4,NOW(),$5,$6,$7,'mo_consumption',$8,$9)`,
-              [
-                auth.companyId,
-                productId,
-                fromLocationId,
-                virtualOutId,
-                qty,
-                unitCost,
-                qty * unitCost,
-                `MO ${String(mo.mo_number ?? args.id)} consumption`,
-                auth.userId,
-              ],
-            )
-            await client.query(
-              `UPDATE mo_consumptions SET qty_consumed=$1, unit_cost=$2, total_cost=$3 WHERE mo_id=$4 AND component_product_id=$5`,
-              [qty, unitCost, qty * unitCost, args.id, productId],
-            )
-          }
-
-          // Add finished product to warehouse: virtual_in → warehouse
-          const finishedProductId = mo.finished_product_id as string | null
-          if (finishedProductId && i.qty_produced > 0 && defaultWarehouseId) {
-            const finCostPerUnit = actualCost > 0 ? actualCost / i.qty_produced : 0
-            const srcId = virtualInId
-            await client.query(
-              `INSERT INTO stock_moves (company_id,product_id,from_location_id,to_location_id,moved_at,qty,unit_cost,total_cost,source_type,notes,moved_by)
-             VALUES ($1,$2,$3,$4,NOW(),$5,$6,$7,'mo_output',$8,$9)`,
-              [
-                auth.companyId,
-                finishedProductId,
-                srcId,
-                defaultWarehouseId,
-                i.qty_produced,
-                finCostPerUnit,
-                actualCost,
-                `MO ${String(mo.mo_number ?? args.id)} output`,
-                auth.userId,
-              ],
-            )
-          }
-
-          // Check reorder points for all consumed components and send notifications
-          const lowStockProducts = await client.query(
-            `-- currency-safe: qty_on_hand is a stock quantity, not money
-           SELECT p.id, p.name, p.sku, p.reorder_point,
-                  COALESCE(SUM(sb.qty_on_hand), 0) AS qty_on_hand
-           FROM products p
-           LEFT JOIN stock_balances sb ON sb.product_id = p.id
-           LEFT JOIN stock_locations sl ON sl.id = sb.location_id AND sl.type NOT IN ('virtual_in','virtual_out')
-           WHERE p.id = ANY($1) AND p.reorder_point IS NOT NULL AND p.company_id=$2 AND (sb.id IS NULL OR sl.id IS NOT NULL)
-           GROUP BY p.id, p.name, p.sku, p.reorder_point
-           HAVING COALESCE(SUM(sb.qty_on_hand), 0) < p.reorder_point`,
-            [Object.keys(consumedMap), auth.companyId],
-          )
-
-          if (lowStockProducts.rows.length > 0) {
-            // Notify all users with inventory module access in this company
-            const inventoryUsers = await client.query(
-              `SELECT DISTINCT user_id FROM user_company_roles WHERE company_id=$1 AND module='inventory'`,
-              [auth.companyId],
-            )
-            for (const product of lowStockProducts.rows as Record<string, unknown>[]) {
-              const qty = parseFloat(String(product.qty_on_hand ?? 0))
-              const reorder = parseFloat(String(product.reorder_point ?? 0))
-              for (const u of inventoryUsers.rows as Record<string, unknown>[]) {
-                await client.query(
-                  `INSERT INTO notifications (company_id,user_id,type,title,body,data)
-                 VALUES ($1,$2,'low_stock',$3,$4,$5)`,
-                  [
-                    auth.companyId,
-                    u.user_id,
-                    `Low Stock: ${String(product.name)}`,
-                    `${String(product.sku)} is below reorder point. On hand: ${qty.toFixed(2)}, reorder point: ${reorder.toFixed(2)}.`,
-                    JSON.stringify({
-                      product_id: product.id,
-                      qty_on_hand: qty,
-                      reorder_point: reorder,
-                    }),
-                  ],
-                )
-              }
-            }
-          }
-
-          // Update linked manufacturing request if any
-          const mrRes2 = await client.query(
-            `SELECT mr.*, p.company_id AS project_company_id, p.analytic_account_id AS project_analytic_account_id
-           FROM manufacturing_requests mr
-           LEFT JOIN projects p ON p.id = mr.project_id
-           WHERE mr.mo_id=$1`,
-            [args.id],
-          )
-          const linkedMR = mrRes2.rows[0] as Record<string, unknown> | undefined
-          if (linkedMR) {
-            await client.query(
-              `UPDATE manufacturing_requests SET status='completed', actual_cost=$2, updated_at=NOW() WHERE id=$1`,
-              [linkedMR.id, actualCost],
-            )
-
-            // Create interco transaction if requesting company differs from manufacturing company
-            const reqCompanyId = String(linkedMR.requesting_company_id ?? '')
-            if (reqCompanyId && reqCompanyId !== auth.companyId && actualCost > 0) {
-              // actualCost is denominated in the manufacturing company's own
-              // currency, not assumed IQD — same reasoning as the Store Out
-              // cross-company flush. postIntercoTransaction resolves its own
-              // fresh per-side rates at posting time regardless, but this
-              // still matters for what Finance sees on the pending
-              // transaction before it's posted.
-              const mfgCompanyRow = await client.query<{ currency_code: string }>(
-                `SELECT currency_code FROM companies WHERE id=$1`,
-                [auth.companyId],
-              )
-              const mfgCurrency = mfgCompanyRow.rows[0]?.currency_code ?? 'IQD'
-              const reqCompanyRow = await client.query<{ currency_code: string }>(
-                `SELECT currency_code FROM companies WHERE id=$1`,
-                [reqCompanyId],
-              )
-              const reqCurrency = reqCompanyRow.rows[0]?.currency_code ?? 'IQD'
-              const mfgFxRate = await resolveInterCompanyFxRate(client, mfgCurrency, reqCurrency)
-              const itRes = await client.query(
-                `INSERT INTO interco_transactions
-                 (from_company_id, to_company_id, transaction_type, amount, currency_code, fx_rate,
-                  description, reference, status, created_by)
-               VALUES ($1,$2,'service_charge',$3,$4,$5,$6,$7,'pending',$8) RETURNING id`,
-                [
-                  auth.companyId,
-                  reqCompanyId,
-                  actualCost,
-                  mfgCurrency,
-                  mfgFxRate,
-                  `Manufacturing service: MO ${String(mo.mo_number ?? args.id)}`,
-                  String(mo.mo_number ?? args.id),
-                  auth.userId,
-                ],
-              )
-              await client.query(
-                `UPDATE manufacturing_requests SET interco_transaction_id=$1 WHERE id=$2`,
-                [itRes.rows[0].id, linkedMR.id],
-              )
-            } else {
-              // Same-company manufacturing for a project: post the cost directly to GL so it
-              // flows into project_cost_actuals via trg_sync_project_costs (keyed on analytic_account_id).
-              const projectAnalyticAccountId = linkedMR.project_analytic_account_id as string | null
-              if (projectAnalyticAccountId && actualCost > 0) {
-                // Previously "first active expense account" / "first active
-                // asset account whose name contains 'inventory'", with no
-                // else branch at all — the cost just silently never posted
-                // if neither guess matched (G1/G2).
-                const costAccountId = await resolvePostingAccount(auth.companyId, 'expense_default')
-                const invAccountId = await resolvePostingAccount(auth.companyId, 'inventory')
-                const moNumber = String(mo.mo_number ?? args.id)
-                const je = await client.query(
-                  `INSERT INTO journal_entries (company_id,reference,description,entry_date,status,source_type,source_id,created_by)
-                   VALUES ($1,$2,$3,CURRENT_DATE,'draft','mo_completion',$4,$5) RETURNING id`,
-                  [
-                    auth.companyId,
-                    `MO-${moNumber}-COST`,
-                    `Manufacturing cost: MO ${moNumber}`,
-                    args.id,
-                    auth.userId,
-                  ],
-                )
-                const jeId = je.rows[0].id as string
-                await client.query(
-                  `INSERT INTO journal_lines (journal_entry_id,account_id,analytic_account_id,description,debit,credit,amount_company_currency)
-                   VALUES ($1,$2,$3,$4,$5,0,$5)`,
-                  [
-                    jeId,
-                    costAccountId,
-                    projectAnalyticAccountId,
-                    `Project cost from MO ${moNumber}`,
-                    actualCost,
-                  ],
-                )
-                await client.query(
-                  `INSERT INTO journal_lines (journal_entry_id,account_id,description,debit,credit,amount_company_currency)
-                   VALUES ($1,$2,$3,0,$4,$4)`,
-                  [jeId, invAccountId, `Inventory consumed for MO ${moNumber}`, actualCost],
-                )
-              }
-            }
-          }
-
-          return moRes.rows[0]
-        },
-      )
-    },
-
-    cancelMO: async (_: unknown, args: { id: string; notes?: string }, ctx: GQLContext) => {
-      if (!ctx.auth) throw new Error('Unauthorized')
-      const r = await query(
-        `UPDATE manufacturing_orders
-         SET status='cancelled', updated_at=NOW(),
-             notes = CASE WHEN $3::text IS NOT NULL
-                       THEN COALESCE(notes || E'\n', '') || 'Cancelled: ' || $3
-                       ELSE notes END
-         WHERE id=$1 AND company_id=$2 RETURNING *`,
-        [args.id, ctx.auth.companyId, args.notes ?? null],
-      )
-      if (!r.rows[0]) throw new Error('MO not found')
-      return r.rows[0]
-    },
-
-    // ── Manufacturing Requests ────────────────────────────────
-    createManufacturingRequest: async (
-      _: unknown,
-      args: { input: Record<string, unknown> },
-      ctx: GQLContext,
-    ) => {
-      if (!ctx.auth) throw new Error('Unauthorized')
-      const i = args.input
-      const reqNum = `MR-${Date.now()}`
-      const r = await query(
-        `INSERT INTO manufacturing_requests
-           (request_number, project_id, requesting_company_id, product_id, qty_requested,
-            required_date, description, notes, status, requested_by, currency_code)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'draft',$9,'IQD') RETURNING id`,
-        [
-          reqNum,
-          i.projectId,
-          ctx.auth.companyId,
-          i.productId ?? null,
-          i.qtyRequested ?? 1,
-          i.requiredDate ?? null,
-          i.description ?? null,
-          i.notes ?? null,
-          ctx.auth.userId,
-        ],
-      )
-      const newId = r.rows[0].id as string
-      const full = await query(MR_SELECT + ` WHERE mr.id=$1`, [newId])
-      return mapMR(full.rows[0] as Record<string, unknown>)
-    },
-
-    submitManufacturingRequest: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
-      if (!ctx.auth) throw new Error('Unauthorized')
-      await query(
-        `UPDATE manufacturing_requests SET status='pending_approval', updated_at=NOW() WHERE id=$1 AND requested_by=$2 AND status='draft'`,
-        [args.id, ctx.auth.userId],
-      )
-      const r = await query(MR_SELECT + ` WHERE mr.id=$1`, [args.id])
-      if (!r.rows[0]) throw new Error('Request not found')
-      const mr = r.rows[0] as Record<string, unknown>
-
-      // Notify all manufacturing managers across all companies
-      const approvers = await query(
-        `SELECT DISTINCT user_id, company_id FROM user_company_roles WHERE module='manufacturing'`,
-      )
-      for (const u of approvers.rows as Record<string, unknown>[]) {
-        await query(
-          `INSERT INTO notifications (company_id, user_id, type, title, body, data)
-           VALUES ($1,$2,'manufacturing_request',$3,$4,$5)`,
-          [
-            u.company_id,
-            u.user_id,
-            `New Manufacturing Request: ${String(mr.request_number)}`,
-            `${String(mr.requesting_company_name ?? 'A company')} submitted a manufacturing request for ${String(mr.product_name ?? 'a product')} × ${String(mr.qty_requested)}. Project: ${String(mr.project_name ?? '—')}.`,
-            JSON.stringify({
-              manufacturing_request_id: args.id,
-              request_number: mr.request_number,
-              link: `/manufacturing/requests/${args.id}`,
-            }),
-          ],
-        )
-      }
-
-      return mapMR(mr)
-    },
-
-    approveManufacturingRequest: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
-      if (!ctx.auth) throw new Error('Unauthorized')
-      await query(
-        `UPDATE manufacturing_requests SET status='approved', approved_by=$2, approved_at=NOW(), updated_at=NOW() WHERE id=$1 AND status='pending_approval'`,
-        [args.id, ctx.auth.userId],
-      )
-      const r = await query(MR_SELECT + ` WHERE mr.id=$1`, [args.id])
-      if (!r.rows[0]) throw new Error('Request not found')
-      const mr = r.rows[0] as Record<string, unknown>
-
-      // Notify the original requester
-      await query(
-        `INSERT INTO notifications (company_id, user_id, type, title, body, data)
-         VALUES ($1,$2,'manufacturing_request_approved',$3,$4,$5)`,
-        [
-          mr.requesting_company_id,
-          mr.requested_by,
-          `Manufacturing Request Approved: ${String(mr.request_number)}`,
-          `Your request for ${String(mr.product_name ?? 'a product')} × ${String(mr.qty_requested)} has been approved by ${String(mr.approved_by_name ?? 'a manager')}.`,
-          JSON.stringify({
-            manufacturing_request_id: args.id,
-            request_number: mr.request_number,
-            link: `/manufacturing/requests/${args.id}`,
-          }),
-        ],
-      )
-
-      return mapMR(mr)
-    },
-
-    rejectManufacturingRequest: async (
-      _: unknown,
-      args: { id: string; reason: string },
-      ctx: GQLContext,
-    ) => {
-      if (!ctx.auth) throw new Error('Unauthorized')
-      await query(
-        `UPDATE manufacturing_requests SET status='cancelled', rejection_reason=$2, updated_at=NOW() WHERE id=$1 AND status='pending_approval'`,
-        [args.id, args.reason],
-      )
-      const r = await query(MR_SELECT + ` WHERE mr.id=$1`, [args.id])
-      if (!r.rows[0]) throw new Error('Request not found')
-      const mr = r.rows[0] as Record<string, unknown>
-
-      // Notify the original requester
-      await query(
-        `INSERT INTO notifications (company_id, user_id, type, title, body, data)
-         VALUES ($1,$2,'manufacturing_request_rejected',$3,$4,$5)`,
-        [
-          mr.requesting_company_id,
-          mr.requested_by,
-          `Manufacturing Request Rejected: ${String(mr.request_number)}`,
-          `Your request for ${String(mr.product_name ?? 'a product')} × ${String(mr.qty_requested)} was rejected. Reason: ${args.reason}.`,
-          JSON.stringify({
-            manufacturing_request_id: args.id,
-            request_number: mr.request_number,
-            reason: args.reason,
-            link: `/manufacturing/requests/${args.id}`,
-          }),
-        ],
-      )
-
-      return mapMR(mr)
-    },
-
-    cancelManufacturingRequest: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
-      if (!ctx.auth) throw new Error('Unauthorized')
-      await query(
-        `UPDATE manufacturing_requests SET status='cancelled', updated_at=NOW() WHERE id=$1 AND status IN ('draft','pending_approval')`,
-        [args.id],
-      )
-      const r = await query(MR_SELECT + ` WHERE mr.id=$1`, [args.id])
-      if (!r.rows[0]) throw new Error('Request not found')
-      return mapMR(r.rows[0] as Record<string, unknown>)
-    },
-
-    createMOFromRequest: async (
-      _: unknown,
-      args: {
-        requestId: string
-        bomId: string
-        workCenterId?: string
-        scheduledStart?: string
-        scheduledEnd?: string
-      },
-      ctx: GQLContext,
-    ) => {
-      if (!ctx.auth) throw new Error('Unauthorized')
-      const auth = ctx.auth
-      return withTransaction(
-        { companyId: auth.companyId, userId: auth.userId, role: auth.role },
-        async (client) => {
-          // Load request
-          const mrRes = await client.query(`SELECT * FROM manufacturing_requests WHERE id=$1`, [
-            args.requestId,
-          ])
-          const mr = mrRes.rows[0] as Record<string, unknown>
-          if (!mr) throw new Error('Manufacturing request not found')
-          if (!['approved'].includes(String(mr.status)))
-            throw new Error('Request must be approved before creating MO')
-
-          // Load BOM — allow cross-company (MR requester may be different company than factory)
-          const bomRes = await client.query(`SELECT * FROM boms WHERE id=$1`, [args.bomId])
-          if (!bomRes.rows[0]) throw new Error('BOM not found')
-          const bom = bomRes.rows[0] as Record<string, unknown>
-          // MO belongs to the factory that owns the BOM, not necessarily the requesting company
-          const moCompanyId = bom.company_id as string
-
-          const moNum = `MO-${Date.now()}`
-          const lines = await client.query(
-            `SELECT bl.*, p.standard_cost FROM bom_lines bl JOIN products p ON p.id=bl.component_product_id WHERE bl.bom_id=$1`,
-            [args.bomId],
-          )
-          const qtyPlanned = parseFloat(String(mr.qty_requested ?? 1))
-          const bomQtyProduced = parseFloat(String(bom.qty_produced ?? 1))
-          const plannedCost = lines.rows.reduce(
-            (s: number, l: Record<string, unknown>) =>
-              s +
-              (Number(l.qty_required) * Number(l.standard_cost ?? 0) * qtyPlanned) / bomQtyProduced,
-            0,
-          )
-
-          const moInsert = await client.query(
-            `INSERT INTO manufacturing_orders (company_id, mo_number, finished_product_id, bom_id, work_center_id,
-             project_id, qty_planned, qty_produced, planned_cost, actual_cost, dispatch_type, status,
-             scheduled_start, scheduled_end, created_by)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,0,$8,0,'warehouse_first','draft',$9,$10,$11) RETURNING id`,
-            [
-              moCompanyId,
-              moNum,
-              bom.finished_product_id,
-              args.bomId,
-              args.workCenterId ?? null,
-              mr.project_id,
-              qtyPlanned,
-              plannedCost,
-              args.scheduledStart ?? null,
-              args.scheduledEnd ?? null,
-              auth.userId,
-            ],
-          )
-          const moId = moInsert.rows[0].id as string
-
-          for (const l of lines.rows as Record<string, unknown>[]) {
-            const qtyNeeded = (Number(l.qty_required) * qtyPlanned) / bomQtyProduced
-            await client.query(
-              `INSERT INTO mo_consumptions (mo_id, component_product_id, qty_planned, qty_consumed, unit_cost, total_cost)
-             VALUES ($1,$2,$3,0,$4,$5)`,
-              [
-                moId,
-                l.component_product_id,
-                qtyNeeded,
-                l.standard_cost ?? 0,
-                qtyNeeded * Number(l.standard_cost ?? 0),
-              ],
-            )
-          }
-
-          // Link MO to request and update status
-          await client.query(
-            `UPDATE manufacturing_requests SET mo_id=$1, status='in_production', updated_at=NOW() WHERE id=$2`,
-            [moId, args.requestId],
-          )
-
-          const full = await client.query(MR_SELECT + ` WHERE mr.id=$1`, [args.requestId])
-          return mapMR(full.rows[0] as Record<string, unknown>)
-        },
-      )
     },
 
     // ── HR Mutations ─────────────────────────────────────────────
@@ -37564,92 +36495,6 @@ const phase5QueryResolvers = {
     return r.rows
   },
 
-  workCenters: async (
-    _: unknown,
-    args: { isActive?: boolean; allCompanies?: boolean },
-    ctx: GQLContext,
-  ) => {
-    if (!ctx.auth) return []
-    let sql = `SELECT * FROM work_centers WHERE 1=1`
-    const params: unknown[] = []
-    let idx = 1
-    if (!args.allCompanies) {
-      sql += ` AND company_id=$${idx++}`
-      params.push(ctx.auth.companyId)
-    }
-    if (args.isActive !== undefined) {
-      sql += ` AND is_active=$${idx++}`
-      params.push(args.isActive)
-    }
-    sql += ' ORDER BY name'
-    const r = await query(sql, params)
-    return r.rows
-  },
-
-  bom: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
-    if (!ctx.auth) return null
-    const r = await query(
-      `SELECT b.*, fp.name AS product_name FROM boms b JOIN products fp ON fp.id=b.finished_product_id WHERE b.id=$1 AND b.company_id=$2`,
-      [args.id, ctx.auth.companyId],
-    )
-    if (!r.rows[0]) return null
-    const lines = await query(
-      `SELECT bl.id, bl.sequence, bl.component_product_id, bl.qty_required AS qty, bl.uom, bl.unit_cost, bl.notes,
-              p.name AS component_name
-       FROM bom_lines bl
-       JOIN products p ON p.id=bl.component_product_id
-       WHERE bl.bom_id=$1 ORDER BY bl.sequence`,
-      [args.id],
-    )
-    return { ...r.rows[0], lines: lines.rows }
-  },
-
-  manufacturingOrder: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
-    if (!ctx.auth) return null
-    const r = await query(
-      `SELECT mo.*, p.name AS product_name, wc.name AS work_center_name, proj.name AS project_name
-       FROM manufacturing_orders mo
-       LEFT JOIN products p ON p.id=mo.finished_product_id
-       LEFT JOIN work_centers wc ON wc.id=mo.work_center_id
-       LEFT JOIN projects proj ON proj.id=mo.project_id
-       WHERE mo.id=$1 AND mo.company_id=$2`,
-      [args.id, ctx.auth.companyId],
-    )
-    if (!r.rows[0]) return null
-    const lines = await query(
-      `SELECT mol.*, p.name AS component_name FROM mo_consumptions mol JOIN products p ON p.id=mol.component_product_id WHERE mol.mo_id=$1`,
-      [args.id],
-    )
-    return { ...r.rows[0], lines: lines.rows }
-  },
-
-  moCostAnalysis: async (_: unknown, args: { moId: string }, ctx: GQLContext) => {
-    if (!ctx.auth) throw new Error('Unauthorized')
-    const r = await query(
-      `SELECT mo.planned_cost, mo.actual_cost, mol.component_product_id,
-         p.name AS component_name, mol.qty_consumed, mol.unit_cost, mol.total_cost
-       FROM manufacturing_orders mo
-       LEFT JOIN mo_consumptions mol ON mol.mo_id=mo.id
-       LEFT JOIN products p ON p.id=mol.component_product_id
-       WHERE mo.id=$1 AND mo.company_id=$2`,
-      [args.moId, ctx.auth.companyId],
-    )
-    const rows = r.rows
-    if (!rows.length) throw new Error('MO not found')
-    const plannedCost = parseFloat(rows[0].planned_cost ?? '0')
-    const actualCost = parseFloat(rows[0].actual_cost ?? '0')
-    const variance = actualCost - plannedCost
-    const variancePct = plannedCost ? (variance / plannedCost) * 100 : 0
-    const componentBreakdown = rows
-      .filter((row) => row.component_product_id)
-      .map((row) => ({
-        key: row.component_product_id,
-        label: row.component_name ?? row.component_product_id,
-        amount: parseFloat(row.total_cost ?? '0'),
-      }))
-    return { plannedCost, actualCost, variance, variancePct, componentBreakdown }
-  },
-
   // ── Phase 4: Equipment Rental (moved from Mutation block) ────────────────
 
   equipmentAsset: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
@@ -38582,7 +37427,6 @@ const phase5MutationResolvers = {
         // why the requisition is needed (migration 342): required for General Stock and Project Supply
         reason?: string
         expected_delivery_date?: string
-        linked_mo_id?: string
         lines: {
           product_id?: string
           description?: string
@@ -38607,6 +37451,22 @@ const phase5MutationResolvers = {
     const directSupply = isDirectSupply(i.purpose)
     if (directSupply) {
       const problem = directSupplyCreateProblem(i)
+      if (problem) throw new Error(problem)
+    }
+    // Factory job (lib/factoryJob.ts): asked of the factory (the central-warehouse company) by another company, for one
+    // of the requester's own projects. The factory is recorded on the requisition (fulfilling_company_id).
+    const factoryJob = isFactoryJob(i.purpose)
+    let factoryCompanyId: string | null = null
+    if (factoryJob) {
+      const central = await query<{ id: string }>(
+        `SELECT id FROM companies WHERE is_central_warehouse = true LIMIT 1`,
+      )
+      factoryCompanyId = central.rows[0]?.id ?? null
+      const problem = factoryJobCreateProblem({
+        project_id: i.project_id,
+        requesterIsCentral: factoryCompanyId === ctx.auth.companyId,
+        factoryCompanyId,
+      })
       if (problem) throw new Error(problem)
     }
     if (i.assigned_receiver_id) {
@@ -38651,7 +37511,9 @@ const phase5MutationResolvers = {
     if (i.branch_id && !branchRow.rows[0]) throw new Error('Branch not found')
     // The project's own cost center is used for Project Supply only, as before; every other purpose uses the branch's.
     const projectCostCenterId =
-      i.purpose === 'project' || directSupply ? (projectRow.rows[0]?.cost_center_id ?? null) : null
+      i.purpose === 'project' || directSupply || factoryJob
+        ? (projectRow.rows[0]?.cost_center_id ?? null)
+        : null
     const defaultCostCenterId =
       projectCostCenterId ?? branchRow.rows[0]?.default_cost_center_id ?? null
     const defaultAccountId = sysConfigRow.rows[0]?.default_unallocated_purchase_account_id ?? null
@@ -38663,6 +37525,8 @@ const phase5MutationResolvers = {
       directSupply || companyRow.rows[0]?.requires_jobsite_delivery
         ? DIRECT_SUPPLY_DESTINATION
         : (i.delivery_destination ?? null)
+    if (i.purpose === 'manufacturing')
+      throw new Error('The manufacturing purpose has been retired. Use General Stock, Project Supply or Direct Supply.')
     const createdReq = await withTransaction(
       { companyId: ctx.auth.companyId, userId: ctx.auth.userId, role: ctx.auth.role },
       async (client) => {
@@ -38671,7 +37535,7 @@ const phase5MutationResolvers = {
           ? i.priority
           : 'low'
         const req = await client.query(
-          `INSERT INTO requisitions (company_id, branch_id, requisition_number, project_id, purpose, delivery_destination, priority, organizer_id, assigned_receiver_id, notes, expected_delivery_date, linked_mo_id, reason, status)
+          `INSERT INTO requisitions (company_id, branch_id, requisition_number, project_id, purpose, delivery_destination, priority, organizer_id, assigned_receiver_id, notes, expected_delivery_date, reason, fulfilling_company_id, status)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'draft') RETURNING *`,
           [
             requireAuth(ctx).companyId,
@@ -38685,8 +37549,8 @@ const phase5MutationResolvers = {
             i.assigned_receiver_id ?? null,
             i.notes ?? null,
             i.expected_delivery_date ?? null,
-            i.purpose === 'manufacturing' ? (i.linked_mo_id ?? null) : null,
             reasonCheck.value,
+            factoryCompanyId,
           ],
         )
         const reqRow = req.rows[0] as Record<string, unknown>
@@ -38819,6 +37683,43 @@ const phase5MutationResolvers = {
     return getRequisitionForReturn(args.id)
   },
 
+  // Factory job (lib/factoryJob.ts): the organizer, or an admin, sends it for approval. There is no inventory check and no pricing
+  // step on the requester's side: the requester says what is to be made and the factory prices and buys on its own requisition.
+  submitRequisitionFactoryJob: async (_: unknown, args: { id: string; notes?: string }, ctx: GQLContext) => {
+    if (!ctx.auth) throw new Error('Unauthorized')
+    const auth = ctx.auth as GWAuth
+    const isAdmin = await hasProcurementAuthorityGW(auth)
+    const isOrganizer = await userIsOrganizerForRequisitionGW(auth.userId, args.id, auth.companyId)
+    if (!isAdmin && !isOrganizer)
+      throw new Error('Only the requisition organizer or an admin can submit a requisition for approval')
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN')
+      const reqRes = await client.query<{ purpose: string | null; project_id: string | null }>(
+        `SELECT purpose, project_id FROM requisitions WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+        [args.id, auth.companyId],
+      )
+      if (!reqRes.rows[0])
+        throw Object.assign(new Error('Requisition not found'), { extensions: { code: 'NOT_FOUND' } })
+      const linesRes = await client.query<{ description: string | null; qty_ordered: string }>(
+        `SELECT description, qty_ordered FROM po_lines WHERE requisition_id=$1 ORDER BY line_number`,
+        [args.id],
+      )
+      const problem = factoryJobSubmitProblem(reqRes.rows[0], linesRes.rows)
+      if (problem) throw new Error(problem)
+      await markAllOpenFlagsAddressed(client, args.id, 'requisition_id')
+      await reqTransition(client, args.id, 'draft', 'pending_approval', 'submit_factory_job', auth, args.notes)
+      await client.query('COMMIT')
+    } catch (e) {
+      await client.query('ROLLBACK')
+      throw e
+    } finally {
+      client.release()
+    }
+    void publishEntityChanged(auth.companyId, 'requisition', args.id, 'updated')
+    return getRequisitionForReturn(args.id)
+  },
+
   confirmRequisitionInventoryCheck: async (
     _: unknown,
     args: {
@@ -38834,6 +37735,7 @@ const phase5MutationResolvers = {
     ctx: GQLContext,
   ) => {
     if (!ctx.auth) throw new Error('Unauthorized')
+    await assertOwnRequisitionGW(ctx.auth as GWAuth, args.id)
     const auth = ctx.auth as GWAuth
     const isAdmin = await hasProcurementAuthorityGW(auth)
     // Deliberately NOT including the organizer — only a Store Keeper (or
@@ -39251,6 +38153,7 @@ const phase5MutationResolvers = {
     ctx: GQLContext,
   ) => {
     if (!ctx.auth) throw new Error('Unauthorized')
+    await assertOwnRequisitionGW(ctx.auth as GWAuth, args.id)
     const auth = ctx.auth as GWAuth
     const isAdmin = await hasProcurementAuthorityGW(auth)
     const hasPos = await userHasPositionForRequisitionGW(
@@ -39321,6 +38224,7 @@ const phase5MutationResolvers = {
     ctx: GQLContext,
   ) => {
     if (!ctx.auth) throw new Error('Unauthorized')
+    await assertOwnRequisitionGW(ctx.auth as GWAuth, args.id)
     const auth = ctx.auth as GWAuth
     // Whose part of Market pricing this is (migration 315). Omitted = procurement's, the single submit it always was.
     const side = args.side ?? 'PROCUREMENT'
@@ -39505,14 +38409,18 @@ const phase5MutationResolvers = {
       market_price: string | null
       owner_handles: boolean
       po_id: string | null
+      purpose: string | null
     }>(
-      `SELECT pl.requisition_id, req.company_id, req.status, req.organizer_id, pl.market_price, pl.owner_handles, pl.po_id
+      `SELECT pl.requisition_id, req.company_id, req.status, req.organizer_id, pl.market_price, pl.owner_handles, pl.po_id, req.purpose
        FROM po_lines pl JOIN requisitions req ON req.id=pl.requisition_id
        WHERE pl.id=$1`,
       [args.lineId],
     )
     const line = lineRow.rows[0]
     if (!line || line.company_id !== auth.companyId) throw new Error('Requisition line not found')
+    // A factory job is priced and bought by the factory alone: the requester's organizer takes no lines.
+    if (isFactoryJob(line.purpose))
+      throw new Error('The factory buys every line of a factory job, so the requesting company takes none of them')
     if (line.status !== 'market_pricing' || line.po_id)
       throw new Error(
         'Lines can only be taken or handed back while the requisition is in market pricing',
@@ -39581,6 +38489,7 @@ const phase5MutationResolvers = {
     ctx: GQLContext,
   ) => {
     if (!ctx.auth) throw new Error('Unauthorized')
+    await assertOwnRequisitionGW(ctx.auth as GWAuth, args.id)
     const auth = ctx.auth as GWAuth
     const isAdmin = await hasProcurementAuthorityGW(auth)
     const hasProcurement2ndPos = await userHasPositionForRequisitionGW(
@@ -39647,6 +38556,7 @@ const phase5MutationResolvers = {
     ctx: GQLContext,
   ) => {
     if (!ctx.auth) throw new Error('Unauthorized')
+    await assertOwnRequisitionGW(ctx.auth as GWAuth, args.id)
     const auth = ctx.auth as GWAuth
     const isAdmin = await hasProcurementAuthorityGW(auth)
     const hasProcurement2ndPos = await userHasPositionForRequisitionGW(
@@ -39700,6 +38610,7 @@ const phase5MutationResolvers = {
     ctx: GQLContext,
   ) => {
     if (!ctx.auth) throw new Error('Unauthorized')
+    await assertOwnRequisitionGW(ctx.auth as GWAuth, args.id)
     const auth = ctx.auth as GWAuth
     const isAdmin = await hasProcurementAuthorityGW(auth)
     const hasProcurement2ndPos = await userHasPositionForRequisitionGW(
@@ -39802,6 +38713,7 @@ const phase5MutationResolvers = {
     ctx: GQLContext,
   ) => {
     if (!ctx.auth) throw new Error('Unauthorized')
+    await assertOwnRequisitionGW(ctx.auth as GWAuth, args.id)
     const auth = ctx.auth as GWAuth
     const isAdmin = await hasProcurementAuthorityGW(auth)
     const hasProcurement2ndPos = await userHasPositionForRequisitionGW(
@@ -39867,27 +38779,47 @@ const phase5MutationResolvers = {
     // Approval notes (migration 348): a note that is too long is refused before anything changes
     const approvalNote = requireApprovalNote(args.note)
     const isAdmin = await hasProcurementAuthorityGW(auth)
-    const isDeptHead = await userIsDeptHeadForRequisitionGW(auth.userId, args.id)
-    const isApprover = await userIsAssignedApproverForRequisitionGW(auth.userId, args.id)
-    const isReqAdmin = await callerHasPOAdmin(auth.userId, auth.companyId)
-    if (!isAdmin && !isDeptHead && !isApprover && !isReqAdmin)
+    // A FACTORY JOB is approved by its owner (the organizer) or an administrator, not by the department head, the assigned approver
+    // or a PO Admin: it only says what is to be made, the factory prices it and the invoice is the financial check.
+    const ownerRow = await query<{ purpose: string | null; organizer_id: string | null }>(
+      `SELECT purpose, organizer_id FROM requisitions WHERE id=$1 AND company_id=$2`,
+      [args.id, auth.companyId],
+    )
+    const factoryJobGate = isFactoryJob(ownerRow.rows[0]?.purpose)
+    const isOwner = factoryJobGate && ownerRow.rows[0]?.organizer_id === auth.userId
+    const isDeptHead = factoryJobGate ? false : await userIsDeptHeadForRequisitionGW(auth.userId, args.id)
+    const isApprover = factoryJobGate ? false : await userIsAssignedApproverForRequisitionGW(auth.userId, args.id)
+    const isReqAdmin = factoryJobGate ? false : await callerHasPOAdmin(auth.userId, auth.companyId)
+    if (!isAdmin && !isOwner && !isDeptHead && !isApprover && !isReqAdmin)
       throw new Error('Not authorized to approve this requisition')
     const actorPosition = isAdmin
       ? 'admin'
-      : isDeptHead
-        ? 'dept_head'
-        : isApprover
-          ? 'assigned_approver'
-          : 'po_admin'
+      : isOwner
+        ? 'owner'
+        : isDeptHead
+          ? 'dept_head'
+          : isApprover
+            ? 'assigned_approver'
+            : 'po_admin'
 
     const reqRow = await query(
-      `SELECT status, organizer_id, requisition_number FROM requisitions WHERE id=$1`,
+      `SELECT status, organizer_id, requisition_number, company_id, purpose, fulfilling_company_id FROM requisitions WHERE id=$1`,
       [args.id],
     )
-    if (!reqRow.rows[0]) throw new Error('Requisition not found')
+    // A requisition is approved by its own company's people only (a factory job's requester, never the factory that
+    // will fulfil it): the gate above looks at the caller, so the document's company has to be checked here.
+    if (!reqRow.rows[0] || reqRow.rows[0].company_id !== auth.companyId)
+      throw new Error('Requisition not found')
     if (reqRow.rows[0].status !== 'pending_approval')
       throw new Error(`Cannot approve requisition in status '${reqRow.rows[0].status as string}'`)
     await assertNotReturnedPOApprovalGW(args.id)
+    // Factory job: the approval hands the job to the factory, it does not issue stock or start buying on the requester's
+    // side. The requisition rests at 'approved' until the factory takes it over (lib/factoryJob.ts).
+    const factoryJobReq = isFactoryJob(reqRow.rows[0].purpose as string | null)
+    const factoryCompanyId = (reqRow.rows[0].fulfilling_company_id as string | null) ?? null
+    // its number is taken before the transaction (a sequence); an approval that fails after it leaves a gap, as everywhere
+    const factoryJobNumber =
+      factoryJobReq && factoryCompanyId ? await nextDocumentNumber(factoryCompanyId, 'factory_job', 'FJ') : null
 
     const client = await pool.connect()
     let issued: { issueId: string; issueNumber: string }[] = []
@@ -39914,7 +38846,8 @@ const phase5MutationResolvers = {
         throw new Error(departmentReviewPendingMessage(lockedReview.assignee_name))
       const fullReqRes = await client.query(`SELECT * FROM requisitions WHERE id=$1`, [args.id])
       const fullReq = fullReqRes.rows[0] as Record<string, unknown>
-      issued = await issueStockForRequisitionLines(client, fullReq, auth.companyId, auth.userId)
+      if (!factoryJobReq)
+        issued = await issueStockForRequisitionLines(client, fullReq, auth.companyId, auth.userId)
 
       // Snapshot per-line approved prices before anything else touches
       // status — PR 3's tolerance check compares an actual bought price
@@ -39979,7 +38912,14 @@ const phase5MutationResolvers = {
          FROM po_lines WHERE requisition_id=$1`,
         [args.id],
       )
-      if (parseInt(needsPurchase.rows[0]?.needs_purchase ?? '0', 10) > 0) {
+      if (factoryJobReq) {
+        // The requisition stays at 'approved'; the factory takes the job over on its own page (factory_jobs, migration 353).
+        await client.query(
+          `INSERT INTO factory_jobs (job_number, requisition_id, requester_company_id, factory_company_id, status)
+           VALUES ($1,$2,$3,$4,'pending_approval')`,
+          [factoryJobNumber, args.id, auth.companyId, factoryCompanyId],
+        )
+      } else if (parseInt(needsPurchase.rows[0]?.needs_purchase ?? '0', 10) > 0) {
         await reqTransition(
           client,
           args.id,
@@ -40010,6 +38950,12 @@ const phase5MutationResolvers = {
       client.release()
     }
     void issued // Phase 4: notify store_keeper position holders a Store Out was created
+    if (factoryJobReq && factoryCompanyId)
+      void notifyFactoryJobManagersGW(factoryCompanyId, args.id, {
+        type: 'REQ_FACTORY_JOB_APPROVAL_REQUIRED',
+        title: 'Factory job waiting for your approval',
+        body: `${(reqRow.rows[0].requisition_number as string | null) ?? 'A requisition'} was approved by the requester and is waiting for the factory.`,
+      })
     void publishEntityChanged(auth.companyId, 'requisition', args.id, 'updated')
     return getRequisitionForReturn(args.id)
   },
@@ -40030,6 +38976,14 @@ const phase5MutationResolvers = {
     if (!mayAssign)
       throw new Error('Only a PO Admin or an administrator can assign a requisition to a department')
     await assertNotReturnedPOApprovalGW(args.requisitionId)
+    {
+      const own = await query<{ purpose: string | null }>(`SELECT purpose FROM requisitions WHERE id=$1 AND company_id=$2`, [
+        args.requisitionId,
+        auth.companyId,
+      ])
+      if (isFactoryJob(own.rows[0]?.purpose))
+        throw new Error('A factory job is approved by its owner: it is not assigned to a department')
+    }
     const client = await pool.connect()
     let assigneeUserId: string | null = null
     let assigneeName = ''
@@ -40233,24 +39187,33 @@ const phase5MutationResolvers = {
     if (!ctx.auth) throw new Error('Unauthorized')
     const auth = ctx.auth as GWAuth
     const isAdmin = await hasProcurementAuthorityGW(auth)
-    const isDeptHead = await userIsDeptHeadForRequisitionGW(auth.userId, args.id)
-    const isApprover = await userIsAssignedApproverForRequisitionGW(auth.userId, args.id)
-    const isReqAdmin = await callerHasPOAdmin(auth.userId, auth.companyId)
+    // a factory job is decided by its owner or an administrator (see approveRequisition)
+    const ownerRow = await query<{ purpose: string | null; organizer_id: string | null }>(
+      `SELECT purpose, organizer_id FROM requisitions WHERE id=$1 AND company_id=$2`,
+      [args.id, auth.companyId],
+    )
+    const factoryJobGate = isFactoryJob(ownerRow.rows[0]?.purpose)
+    const isOwner = factoryJobGate && ownerRow.rows[0]?.organizer_id === auth.userId
+    const isDeptHead = factoryJobGate ? false : await userIsDeptHeadForRequisitionGW(auth.userId, args.id)
+    const isApprover = factoryJobGate ? false : await userIsAssignedApproverForRequisitionGW(auth.userId, args.id)
+    const isReqAdmin = factoryJobGate ? false : await callerHasPOAdmin(auth.userId, auth.companyId)
     // The employee a requisition was assigned to for a department review may reject it outright (migration 339); only
     // this mutation, not the send-back-to-an-earlier-step ones, which stay with the approvers.
-    const isDeptReviewer = await userIsDeptReviewerForRequisitionGW(auth.userId, args.id)
-    if (!isAdmin && !isDeptHead && !isApprover && !isReqAdmin && !isDeptReviewer)
+    const isDeptReviewer = factoryJobGate ? false : await userIsDeptReviewerForRequisitionGW(auth.userId, args.id)
+    if (!isAdmin && !isOwner && !isDeptHead && !isApprover && !isReqAdmin && !isDeptReviewer)
       throw new Error('Not authorized to reject this requisition')
     if (!args.reason.trim()) throw new Error('reason is required')
     const actorPosition = isAdmin
       ? 'admin'
-      : isDeptHead
-        ? 'dept_head'
-        : isApprover
-          ? 'assigned_approver'
-          : isReqAdmin
-            ? 'po_admin'
-            : 'dept_reviewer'
+      : isOwner
+        ? 'owner'
+        : isDeptHead
+          ? 'dept_head'
+          : isApprover
+            ? 'assigned_approver'
+            : isReqAdmin
+              ? 'po_admin'
+              : 'dept_reviewer'
 
     const reqRow = await query(`SELECT status FROM requisitions WHERE id=$1`, [args.id])
     if (!reqRow.rows[0]) throw new Error('Requisition not found')
@@ -45811,6 +44774,37 @@ const phase5MutationResolvers = {
     ctx: GQLContext,
   ) => {
     if (!ctx.auth) throw new Error('Unauthorized')
+    await requirePermGW(ctx.auth, 'interco.transactions.edit', 'edit')
+    // A transaction is between two real, different companies, and the caller's own company must be one
+    // of them (a system admin may file one between any two). The posting accounts, when given, must be
+    // each side's own: they were never checked, so one company could be pointed at another's account.
+    const fromCompanyId = String(args.input.fromCompanyId ?? '')
+    const toCompanyId = String(args.input.toCompanyId ?? '')
+    if (!fromCompanyId || !toCompanyId || fromCompanyId === toCompanyId)
+      throw new Error('An inter-company transaction needs two different companies')
+    if (
+      ctx.auth.role !== 'system_admin' &&
+      ctx.auth.companyId !== fromCompanyId &&
+      ctx.auth.companyId !== toCompanyId
+    )
+      throw new Error('You can only create an inter-company transaction that involves your own company')
+    if (!(Number(args.input.amount) > 0)) throw new Error('The amount must be above zero')
+    const bothExist = await query<{ n: string }>(
+      `SELECT COUNT(*)::text AS n FROM companies WHERE id = ANY($1::uuid[])`,
+      [[fromCompanyId, toCompanyId]],
+    )
+    if (bothExist.rows[0]?.n !== '2') throw new Error('Company not found')
+    for (const [accountId, companyId, label] of [
+      [args.input.fromAccountId, fromCompanyId, 'from'],
+      [args.input.toAccountId, toCompanyId, 'to'],
+    ] as const) {
+      if (!accountId) continue
+      const own = await query(`SELECT 1 FROM chart_of_accounts WHERE id=$1 AND company_id=$2`, [
+        accountId,
+        companyId,
+      ])
+      if (!own.rows[0]) throw new Error(`The ${label} account does not belong to that company`)
+    }
     const ref = `IT-${Date.now()}`
     const r = await query(
       `INSERT INTO interco_transactions (from_company_id, to_company_id, transaction_type, amount, currency_code, description, reference, from_account_id, to_account_id, status, created_by)
@@ -45846,6 +44840,7 @@ const phase5MutationResolvers = {
 
   postIntercoTransaction: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
     if (!ctx.auth) throw new Error('Unauthorized')
+    await requirePermGW(ctx.auth, 'interco.transactions.approve', 'approve')
     const auth = ctx.auth
     return withTransaction(
       { companyId: auth.companyId, userId: auth.userId, role: auth.role },
@@ -45855,10 +44850,14 @@ const phase5MutationResolvers = {
           [args.id],
         )
         const tx = txRes.rows[0] as Record<string, unknown> | undefined
-        if (!tx) throw new Error('Transaction not found')
+        // Only a party to the transaction may post it. A transaction of two other companies is reported
+        // as not found, the same answer as for an id that does not exist.
+        if (!tx || (tx.from_company_id !== auth.companyId && tx.to_company_id !== auth.companyId))
+          throw new Error('Transaction not found')
         if (tx.status !== 'pending') throw new Error('Only pending transactions can be posted')
-        if (!tx.from_company_approved_by && !tx.to_company_approved_by)
-          throw new Error('At least one company must approve before posting')
+        // Both companies must approve (migration 053): one side cannot book the other's books alone.
+        if (!tx.from_company_approved_by || !tx.to_company_approved_by)
+          throw new Error('Both companies must approve before posting')
         if (!tx.from_account_id || !tx.to_account_id)
           throw new Error('Both companies must select a posting account before posting')
 
@@ -45889,21 +44888,18 @@ const phase5MutationResolvers = {
         const fromAmountCompanyCurrency = amount * fromRate
         const toAmountCompanyCurrency = amount * toRate
 
-        // tx.from_account_id/to_account_id are each company's own explicitly
-        // selected posting account, already required non-null above — the
-        // previous code ignored them in favour of a second, independent
-        // (and fragile — matching the account NAME verbatim) guess. Now the
-        // already-validated selection is passed straight through as the
-        // resolver's override, with the company's configured default only
-        // as a fallback if that per-transaction selection ever becomes
-        // optional (G1/G2).
+        // tx.from_account_id / tx.to_account_id are the discretionary accounts each company chose:
+        // the from-company's REVENUE account and the to-company's EXPENSE account. The receivable and the
+        // payable are a different pair of accounts, each company's configured 'interco_receivable' /
+        // 'interco_payable' posting account. This used to pass the chosen account as the receivable
+        // override, so both lines of each journal hit the same account (Dr Revenue / Cr Revenue) and
+        // nothing was ever booked to a receivable or payable. A missing posting account now stops the
+        // post with POSTING_ACCOUNT_NOT_CONFIGURED instead of booking a journal that nets to zero.
         const receivableAccountId = await resolvePostingAccount(fromCompanyId, 'interco_receivable', {
           currencyCode: fromCompanyCurrency,
-          lineOverrideAccountId: tx.from_account_id as string | null,
         })
         const payableAccountId = await resolvePostingAccount(toCompanyId, 'interco_payable', {
           currencyCode: toCompanyCurrency,
-          lineOverrideAccountId: tx.to_account_id as string | null,
         })
 
         const fromJe = await client.query(
@@ -45957,14 +44953,19 @@ const phase5MutationResolvers = {
           ],
         )
         const toJeId = toJe.rows[0].id as string
-        const linkedMrRes = await client.query(
-          `SELECT p.analytic_account_id FROM manufacturing_requests mr
-         JOIN projects p ON p.id = mr.project_id
-         WHERE mr.interco_transaction_id = $1`,
-          [args.id],
-        )
-        const projectAnalyticAccountId =
-          (linkedMrRes.rows[0]?.analytic_account_id as string | undefined) ?? null
+        // An inter-company transaction made by a factory job invoice names the requester's project (migration 354): its expense line
+        // is tagged with the project's analytic account, so the cost reaches the project's cost ledger once Finance posts the journal.
+        let projectAnalyticAccountId: string | null = null
+        const txProjectId = (tx as { project_id?: string | null }).project_id ?? null
+        if (txProjectId) {
+          const pr = await client.query<{ analytic_account_id: string | null }>(
+            `SELECT analytic_account_id FROM projects WHERE id=$1 AND company_id=$2`,
+            [txProjectId, toCompanyId],
+          )
+          projectAnalyticAccountId = pr.rows[0]?.analytic_account_id ?? null
+          if (!projectAnalyticAccountId)
+            throw new Error('The project has no analytic account, so its cost cannot be tagged to it: nothing was booked')
+        }
         await client.query(
           `INSERT INTO journal_lines (journal_entry_id,account_id,analytic_account_id,description,debit,credit,currency_code,fx_rate,amount_company_currency)
          VALUES ($1,$2,$3,$4,$5,0,$6,$7,$8)`,
@@ -46031,6 +45032,7 @@ const phase5MutationResolvers = {
     ctx: GQLContext,
   ) => {
     if (!ctx.auth) throw new Error('Unauthorized')
+    await requirePermGW(ctx.auth, 'interco.transactions.edit', 'edit')
     const txResult = await query(
       `SELECT * FROM interco_transactions WHERE id=$1 AND (from_company_id=$2 OR to_company_id=$2)`,
       [args.id, ctx.auth.companyId],
@@ -46088,9 +45090,13 @@ const phase5MutationResolvers = {
 
   cancelIntercoTransaction: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
     if (!ctx.auth) throw new Error('Unauthorized')
+    await requirePermGW(ctx.auth, 'interco.transactions.edit', 'edit')
+    // Only a company that is a party to the transaction may cancel it: this used to update by id alone,
+    // so any signed-in user could cancel any company's pending transaction.
     const r = await query(
-      `UPDATE interco_transactions SET status='cancelled' WHERE id=$1 AND status='pending' RETURNING *`,
-      [args.id],
+      `UPDATE interco_transactions SET status='cancelled'
+       WHERE id=$1 AND status='pending' AND (from_company_id=$2 OR to_company_id=$2) RETURNING *`,
+      [args.id, ctx.auth.companyId],
     )
     if (!r.rows[0]) throw new Error('Cannot cancel: not found or already posted')
     const row = r.rows[0] as Record<string, unknown>
@@ -46116,6 +45122,7 @@ const phase5MutationResolvers = {
 
   approveIntercoCompany: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
     if (!ctx.auth) throw new Error('Unauthorized')
+    await requirePermGW(ctx.auth, 'interco.transactions.approve', 'approve')
     const txResult = await query(
       `SELECT * FROM interco_transactions WHERE id=$1 AND (from_company_id=$2 OR to_company_id=$2)`,
       [args.id, ctx.auth.companyId],
@@ -47053,6 +46060,14 @@ Object.assign(resolvers, {
     // Approval notes (migration 348): every builder that returns a requisition shows them, oldest first (playbook #34).
     approval_notes: async (parent: { id: string }, _args: unknown, ctx: GQLContext) =>
       ctx.auth ? listApprovalNotes(ctx.auth.companyId, 'requisition', parent.id) : [],
+    // The factory a factory job was asked of (lib/factoryJob.ts); null for every other requisition.
+    fulfilling_company_name: async (parent: { fulfilling_company_id?: string | null }) => {
+      if (!parent.fulfilling_company_id) return null
+      const r = await query<{ name: string }>(`SELECT name FROM companies WHERE id=$1`, [
+        parent.fulfilling_company_id,
+      ])
+      return r.rows.at(0)?.name ?? null
+    },
     department_review: async (
       parent: {
         company_id?: string
@@ -48510,5 +47525,806 @@ Object.assign(resolvers.Mutation, {
       [ctx.auth.userId, ctx.auth.companyId],
     )
     return res.rowCount ?? 0
+  },
+})
+
+// ── Factory jobs (migration 353, playbook #169, slice 3) ───────────────────────────────────────────────────────────────
+// A factory_job requisition the requester approved becomes a job the FACTORY approves (or returns) on its own page. The
+// requisition stays at 'approved' while the factory works; marking the job done completes it. Everything the factory does
+// writes to the requester's requisition through a GWAuth inside the REQUESTER's company with an administrator role and the
+// caller's real userId (the pattern of factoryStageAuthGW).
+
+interface FactoryJobRow {
+  id: string
+  job_number: string
+  status: string
+  requisition_id: string
+  requester_company_id: string
+  factory_company_id: string
+  decided_by: string | null
+  decided_at: string | null
+  returned_reason: string | null
+  mirror_requisition_id: string | null
+  done_by: string | null
+  done_at: string | null
+  created_at: string
+}
+
+async function loadFactoryJobRowGW(id: string): Promise<FactoryJobRow | null> {
+  if (!UUID_PATTERN.test(id)) return null
+  const r = await query<FactoryJobRow>(`SELECT * FROM factory_jobs WHERE id=$1`, [id])
+  return r.rows[0] ?? null
+}
+
+// Who decides a job: only in the factory's own session, an administrator there or a factory_job_manager held company-wide.
+// One function for the three mutations and for `caller_can_manage`.
+async function callerManagesFactoryJobGW(auth: GWAuth, job: FactoryJobRow): Promise<boolean> {
+  if (auth.companyId !== job.factory_company_id) return false
+  if (isPermissionBypassGW(auth.role) || (await hasProcurementAuthorityGW(auth))) return true
+  const empId = await getEmployeeIdGW(auth.userId, auth.companyId)
+  if (!empId) return false
+  const pos = await query(
+    `SELECT 1 FROM po_position_assignments
+      WHERE employee_id=$1 AND position='factory_job_manager' AND is_active=true AND company_id=$2
+        AND project_id IS NULL AND department_id IS NULL AND branch_id IS NULL LIMIT 1`,
+    [empId, auth.companyId],
+  )
+  return pos.rows.length > 0
+}
+
+// The factory's people and, read only, the requester's, see a job; nobody else does ("not found", never "not allowed").
+function callerSeesFactoryJobGW(auth: GWAuth, job: FactoryJobRow): boolean {
+  return auth.companyId === job.factory_company_id || auth.companyId === job.requester_company_id
+}
+
+async function loadManagedFactoryJobGW(
+  ctx: GQLContext,
+  id: string,
+): Promise<{ auth: GWAuth; job: FactoryJobRow; scoped: GWAuth }> {
+  if (!ctx.auth) throw new Error('Unauthorized')
+  const auth = ctx.auth as GWAuth
+  const job = await loadFactoryJobRowGW(id)
+  if (!job || !callerSeesFactoryJobGW(auth, job)) throw new Error('Factory job not found')
+  if (!(await callerManagesFactoryJobGW(auth, job)))
+    throw new Error('Only a factory job manager or an administrator of the factory can do this')
+  return {
+    auth,
+    job,
+    scoped: { userId: auth.userId, companyId: job.requester_company_id, role: 'company_admin' },
+  }
+}
+
+const FACTORY_JOB_SELECT = `
+  SELECT fj.*, req.requisition_number, req.reason, p.code AS project_code, p.name AS project_name,
+         rc.name AS requester_company_name,
+         COALESCE(NULLIF(TRIM(ou.first_name || ' ' || ou.last_name), ''), ou.email) AS organizer_name,
+         COALESCE(NULLIF(TRIM(du.first_name || ' ' || du.last_name), ''), du.email) AS decided_by_name,
+         COALESCE(NULLIF(TRIM(xu.first_name || ' ' || xu.last_name), ''), xu.email) AS done_by_name,
+         mr.requisition_number AS mirror_requisition_number, mr.status AS mirror_requisition_status
+    FROM factory_jobs fj
+    JOIN requisitions req ON req.id = fj.requisition_id
+    LEFT JOIN projects p ON p.id = req.project_id
+    LEFT JOIN companies rc ON rc.id = fj.requester_company_id
+    LEFT JOIN users ou ON ou.id = req.organizer_id
+    LEFT JOIN users du ON du.id = fj.decided_by
+    LEFT JOIN users xu ON xu.id = fj.done_by
+    LEFT JOIN requisitions mr ON mr.id = fj.mirror_requisition_id`
+
+async function factoryJobForReturnGW(auth: GWAuth, id: string) {
+  const r = await query<Record<string, unknown> & FactoryJobRow>(`${FACTORY_JOB_SELECT} WHERE fj.id=$1`, [id])
+  const row = r.rows[0]
+  if (!row) return null
+  return { ...row, caller_can_manage: await callerManagesFactoryJobGW(auth, row) }
+}
+
+// Tells the requester's organizer (or the approvers when there is none) about a decision. Best effort.
+async function notifyRequesterOfFactoryJobGW(
+  reqId: string,
+  notification: POAuthGWNotification,
+): Promise<void> {
+  try {
+    const r = await query<{ organizer_id: string | null }>(`SELECT organizer_id FROM requisitions WHERE id=$1`, [reqId])
+    const organizer = r.rows[0]?.organizer_id
+    if (organizer) await notifyUserForRequisitionGW(organizer, reqId, notification)
+  } catch (e) {
+    console.error('[factory job] could not notify the requester', reqId, e)
+  }
+}
+
+Object.assign(resolvers.Query, {
+  factoryJobs: async (_: unknown, args: { status?: string | null }, ctx: GQLContext) => {
+    if (!ctx.auth) return []
+    const auth = ctx.auth as GWAuth
+    const params: unknown[] = [auth.companyId]
+    let where = `WHERE fj.factory_company_id = $1`
+    if (args.status) {
+      params.push(args.status)
+      where += ` AND fj.status = $2`
+    }
+    const r = await query<Record<string, unknown> & FactoryJobRow>(
+      `${FACTORY_JOB_SELECT} ${where} ORDER BY fj.created_at DESC LIMIT 500`,
+      params,
+    )
+    const out = []
+    for (const row of r.rows) out.push({ ...row, caller_can_manage: await callerManagesFactoryJobGW(auth, row) })
+    return out
+  },
+
+  factoryJob: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
+    if (!ctx.auth) return null
+    const auth = ctx.auth as GWAuth
+    const job = await loadFactoryJobRowGW(args.id)
+    if (!job || !callerSeesFactoryJobGW(auth, job)) return null
+    return factoryJobForReturnGW(auth, job.id)
+  },
+
+  factoryJobForRequisition: async (_: unknown, args: { requisitionId: string }, ctx: GQLContext) => {
+    if (!ctx.auth) return null
+    const auth = ctx.auth as GWAuth
+    if (!UUID_PATTERN.test(args.requisitionId)) return null
+    // the live job, else the latest returned one
+    const r = await query<FactoryJobRow>(
+      `SELECT * FROM factory_jobs WHERE requisition_id=$1 AND (requester_company_id=$2 OR factory_company_id=$2)
+        ORDER BY (status <> 'returned') DESC, created_at DESC LIMIT 1`,
+      [args.requisitionId, auth.companyId],
+    )
+    const job = r.rows[0]
+    return job ? factoryJobForReturnGW(auth, job.id) : null
+  },
+})
+
+Object.assign(resolvers, {
+  FactoryJob: {
+    lines: async (parent: { id: string; requisition_id: string }) => {
+      const r = await query(
+        `SELECT pl.id, pl.line_number, pl.description, p.name AS product_name, p.sku, pl.uom, pl.qty_ordered AS qty
+           FROM po_lines pl LEFT JOIN products p ON p.id = pl.product_id
+          WHERE pl.requisition_id = $1 ORDER BY pl.line_number`,
+        [parent.requisition_id],
+      )
+      return r.rows
+    },
+    stock_use: async (parent: { id: string }) => {
+      const r = await query(
+        `SELECT u.id, u.description, u.uom, u.qty, u.unit_cost, u.currency_code, sl.name AS source_location_name
+           FROM factory_job_stock_use u LEFT JOIN stock_locations sl ON sl.id = u.source_location_id
+          WHERE u.job_id = $1 ORDER BY u.created_at, u.id`,
+        [parent.id],
+      )
+      return r.rows
+    },
+  },
+})
+
+Object.assign(resolvers.Mutation, {
+  // The factory accepts the job. What must be bought (ordered minus what stock covers) becomes the factory's OWN General Stock
+  // requisition, organized by the person approving and delivered to the factory's inventory, which then runs the standard
+  // pipeline in the factory's books. A requester's product that is not in the factory's catalog is bought as a described item.
+  approveFactoryJob: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
+    const { auth, job } = await loadManagedFactoryJobGW(ctx, args.id)
+    const jobBefore = job
+    const client = await pool.connect()
+    let mirrorId: string | null = null
+    let requisitionNumber = ''
+    try {
+      await client.query('BEGIN')
+      const locked = await client.query<{ status: string }>(`SELECT status FROM factory_jobs WHERE id=$1 FOR UPDATE`, [args.id])
+      if (locked.rows[0]?.status !== 'pending_approval')
+        throw new Error(`This job is already ${locked.rows[0]?.status ?? 'gone'}: it cannot be approved`)
+      const req = await client.query<{ requisition_number: string; priority: string | null; status: string }>(
+        `SELECT requisition_number, priority, status FROM requisitions WHERE id=$1 AND company_id=$2 AND purpose='factory_job'`,
+        [jobBefore.requisition_id, jobBefore.requester_company_id],
+      )
+      if (req.rows[0]?.status !== 'approved') throw new Error('The requisition is no longer approved: the job cannot be approved')
+      requisitionNumber = req.rows[0].requisition_number
+      // The factory's OWN requisition for the job gets every line: the factory checks its stock, prices and buys there, on its own
+      // pipeline (the requester priced nothing). A product of the requester's own catalog is not the factory's: it is bought as described.
+      const lineCount = await client.query<{ c: string }>(
+        `SELECT COUNT(*) AS c FROM po_lines WHERE requisition_id=$1 AND closed_at IS NULL AND qty_ordered > 0`,
+        [jobBefore.requisition_id],
+      )
+      if (parseInt(lineCount.rows[0]?.c ?? '0', 10) > 0) {
+        const reqNum = await nextDocumentNumber(jobBefore.factory_company_id, 'requisition', 'REQ')
+        const account = await client.query<{ a: string | null }>(
+          `SELECT default_unallocated_purchase_account_id AS a FROM system_configuration WHERE company_id=$1`,
+          [jobBefore.factory_company_id],
+        )
+        const priority = ['low', 'high', 'emergency'].includes(req.rows[0].priority ?? '') ? req.rows[0].priority : 'low'
+        const ins = await client.query<{ id: string }>(
+          `INSERT INTO requisitions (company_id, requisition_number, purpose, priority, organizer_id, notes, reason, status)
+           VALUES ($1,$2,'stock',$3,$4,$5,$6,'draft') RETURNING id`,
+          [
+            jobBefore.factory_company_id,
+            reqNum,
+            priority,
+            auth.userId,
+            `Materials for factory job ${jobBefore.job_number}`,
+            `For factory job ${jobBefore.job_number} (${requisitionNumber})`,
+          ],
+        )
+        mirrorId = ins.rows[0]!.id
+        await client.query(
+          `INSERT INTO po_lines (requisition_id, description, line_number, qty_ordered, unit_price, initial_unit_price, total_price,
+                                 uom, product_id, account_id)
+           SELECT $1, COALESCE(NULLIF(x.description, ''), x.product_name, ''), ROW_NUMBER() OVER (ORDER BY x.line_number),
+                  x.qty, 0, 0, 0, x.uom, x.product_id, $3
+             FROM (
+               SELECT pl.line_number, pl.description, p.name AS product_name, pl.qty_ordered AS qty,
+                      COALESCE(pl.uom, 'unit') AS uom, CASE WHEN p.company_id = $2 THEN pl.product_id END AS product_id
+                 FROM po_lines pl LEFT JOIN products p ON p.id = pl.product_id
+                WHERE pl.requisition_id = $4 AND pl.closed_at IS NULL AND pl.qty_ordered > 0
+             ) x`,
+          [mirrorId, jobBefore.factory_company_id, account.rows[0]?.a ?? null, jobBefore.requisition_id],
+        )
+      }
+      await client.query(
+        `UPDATE factory_jobs SET status='approved', decided_by=$2, decided_at=NOW(), mirror_requisition_id=$3, updated_at=NOW() WHERE id=$1`,
+        [args.id, auth.userId, mirrorId],
+      )
+      await client.query(
+        `INSERT INTO requisition_approval_log (requisition_id, from_status, to_status, action, actor_id, notes)
+         VALUES ($1,'approved','approved','factory_approve',$2,$3)`,
+        [jobBefore.requisition_id, auth.userId, mirrorId ? 'The factory accepted the job and made its own requisition for it' : 'The factory accepted the job'],
+      )
+      await client.query('COMMIT')
+    } catch (e) {
+      await client.query('ROLLBACK')
+      throw e
+    } finally {
+      client.release()
+    }
+    await notifyRequesterOfFactoryJobGW(jobBefore.requisition_id, {
+      type: 'REQ_FACTORY_JOB_DECIDED',
+      title: 'The factory accepted your job',
+      body: `${jobBefore.job_number} for ${requisitionNumber} was accepted.`,
+    })
+    void publishEntityChanged(jobBefore.requester_company_id, 'requisition', jobBefore.requisition_id, 'updated')
+    return factoryJobForReturnGW(auth, args.id)
+  },
+
+  // The factory refuses a job it has not accepted. The requisition goes back to the requester as a DRAFT with the reason in its
+  // log and conversation; they correct it and submit it again, which makes a new job.
+  returnFactoryJob: async (_: unknown, args: { id: string; reason: string }, ctx: GQLContext) => {
+    const { auth, job, scoped } = await loadManagedFactoryJobGW(ctx, args.id)
+    const reason = (args.reason ?? '').trim()
+    if (!reason) throw new Error('Write the reason the factory is returning this job')
+    if (reason.length > 1000) throw new Error('The reason is too long: at most 1000 characters')
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN')
+      const locked = await client.query<{ status: string }>(`SELECT status FROM factory_jobs WHERE id=$1 FOR UPDATE`, [args.id])
+      if (locked.rows[0]?.status !== 'pending_approval')
+        throw new Error(`This job is already ${locked.rows[0]?.status ?? 'gone'}: it can only be returned before the factory accepts it`)
+      await reqTransition(client, job.requisition_id, 'approved', 'draft', 'factory_return', scoped, `Returned by the factory: ${reason}`)
+      await client.query(
+        `UPDATE factory_jobs SET status='returned', returned_reason=$2, decided_by=$3, decided_at=NOW(), updated_at=NOW() WHERE id=$1`,
+        [args.id, reason, auth.userId],
+      )
+      await client.query('COMMIT')
+    } catch (e) {
+      await client.query('ROLLBACK')
+      throw e
+    } finally {
+      client.release()
+    }
+    await notifyRequesterOfFactoryJobGW(job.requisition_id, {
+      type: 'REQ_FACTORY_JOB_DECIDED',
+      title: 'The factory returned your job',
+      body: `${job.job_number} was returned: ${conversationPreview(reason)}`,
+    })
+    void publishEntityChanged(job.requester_company_id, 'requisition', job.requisition_id, 'updated')
+    return factoryJobForReturnGW(auth, args.id)
+  },
+
+  // The factory finishes the work. The stock it used is what its own requisition took through CONFIRMED Store Outs (the factory's store
+  // keeper confirms them, as for any requisition), at the cost each Store Out charged; the purchases are those recorded on that
+  // requisition. The requisition must have reached Sourcing first (its purchase orders exist) and every stock line must be issued.
+  completeFactoryJob: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
+    const { auth, job, scoped } = await loadManagedFactoryJobGW(ctx, args.id)
+    // the invoice's number is taken before the transaction (a sequence); a refusal after it leaves a gap, as everywhere
+    const invoiceNumber = await nextDocumentNumber(job.factory_company_id, 'factory_job_invoice', 'FJI')
+    const client = await pool.connect()
+    let requisitionNumber = ''
+    try {
+      await client.query('BEGIN')
+      const locked = await client.query<{ status: string; mirror_requisition_id: string | null }>(
+        `SELECT status, mirror_requisition_id FROM factory_jobs WHERE id=$1 FOR UPDATE`,
+        [args.id],
+      )
+      if (locked.rows[0]?.status !== 'approved')
+        throw new Error(`This job is ${locked.rows[0]?.status ?? 'gone'}: only an accepted job can be marked done`)
+      const mirror = locked.rows[0].mirror_requisition_id
+      if (mirror) {
+        const m = await client.query<{ requisition_number: string; status: string }>(
+          `SELECT requisition_number, status FROM requisitions WHERE id=$1`,
+          [mirror],
+        )
+        if (!m.rows[0] || !['sourcing', 'completed'].includes(m.rows[0].status))
+          throw new Error(
+            `The factory's buying requisition ${m.rows[0]?.requisition_number ?? ''} is still ${m.rows[0]?.status ?? 'missing'}: finish the purchases before marking the job done`,
+          )
+      }
+      const reqRow = await client.query<{ requisition_number: string; status: string }>(
+        `SELECT requisition_number, status FROM requisitions WHERE id=$1 AND company_id=$2`,
+        [job.requisition_id, job.requester_company_id],
+      )
+      if (reqRow.rows[0]?.status !== 'approved') throw new Error('The requisition is no longer approved: the job cannot be completed')
+      requisitionNumber = reqRow.rows[0].requisition_number
+      if (mirror) {
+        const waiting = await client.query<{ label: string; need: string; got: string }>(
+          `SELECT COALESCE(NULLIF(pl.description, ''), p.name, '') AS label, pl.qty_from_stock AS need,
+                  COALESCE(SUM(il.qty_issued) FILTER (WHERE h.status = 'issued'), 0) AS got
+             FROM po_lines pl
+             LEFT JOIN products p ON p.id = pl.product_id
+             LEFT JOIN project_material_issue_lines il ON il.po_line_id = pl.id
+             LEFT JOIN project_material_issues h ON h.id = il.issue_id
+            WHERE pl.requisition_id = $1 AND pl.closed_at IS NULL AND pl.qty_from_stock > 0
+            GROUP BY pl.id, p.name
+           HAVING COALESCE(SUM(il.qty_issued) FILTER (WHERE h.status = 'issued'), 0) < pl.qty_from_stock
+            ORDER BY pl.line_number
+            -- currency-safe: a sum of units issued, not money
+          `,
+          [mirror],
+        )
+        if (waiting.rows.length > 0)
+          throw new Error(
+            `Confirm the Store Out for ${waiting.rows[0].label} before marking the job done (${waiting.rows[0].got} of ${waiting.rows[0].need} issued)`,
+          )
+        await client.query(
+          `INSERT INTO factory_job_stock_use (job_id, po_line_id, product_id, description, uom, qty, unit_cost, currency_code, source_location_id, stock_move_id)
+           SELECT $1, il.po_line_id, il.product_id, COALESCE(NULLIF(pl.description, ''), p.name), pl.uom, il.qty_issued, il.unit_cost,
+                  ${stockCostCurrencySql('p')}, il.from_location_id, il.stock_move_id
+             FROM project_material_issue_lines il
+             JOIN project_material_issues h ON h.id = il.issue_id AND h.status = 'issued'
+             JOIN po_lines pl ON pl.id = il.po_line_id
+             LEFT JOIN products p ON p.id = il.product_id
+            WHERE pl.requisition_id = $2 AND il.qty_issued > 0 AND NOT il.is_returnable
+            ORDER BY pl.line_number, il.created_at`,
+          [args.id, mirror],
+        )
+      }
+      // The draft invoice to the requester (migration 354): the stock just taken, at the shelf's cost, and every purchase the
+      // factory made for the job, at what was actually paid (the price that counts, or the typed total). Each line keeps its own
+      // currency; factory finance sets the markup and issues it.
+      const inv = await client.query<{ id: string }>(
+        `INSERT INTO factory_job_invoices (invoice_number, job_id, factory_company_id, requester_company_id)
+         VALUES ($1,$2,$3,$4) RETURNING id`,
+        [invoiceNumber, args.id, job.factory_company_id, job.requester_company_id],
+      )
+      await client.query(
+        `INSERT INTO factory_job_invoice_lines (invoice_id, kind, description, uom, qty, unit_cost, cost_amount, currency_code, stock_use_id)
+         SELECT $1, 'stock', description, uom, qty, unit_cost, ROUND(qty * unit_cost, 4), currency_code, id
+           FROM factory_job_stock_use WHERE job_id = $2`,
+        [inv.rows[0]!.id, args.id],
+      )
+      if (mirror)
+        await client.query(
+          `INSERT INTO factory_job_invoice_lines (invoice_id, kind, description, uom, qty, unit_cost, cost_amount, currency_code, purchase_id)
+           SELECT $1, 'purchase', COALESCE(NULLIF(pl.description, ''), '—'), pl.uom, plp.qty,
+                  ${effectivePriceSql('plp')}, ROUND(${purchaseMoneySql('plp')}, 4), plp.currency_code, plp.id
+             FROM po_line_purchases plp JOIN po_lines pl ON pl.id = plp.po_line_id
+            WHERE pl.requisition_id = $2
+            ORDER BY pl.line_number, plp.bought_at`,
+          [inv.rows[0]!.id, mirror],
+        )
+      await reqTransition(client, job.requisition_id, 'approved', 'completed', 'complete_factory_job', scoped, 'The factory finished the job')
+      await client.query(
+        `UPDATE factory_jobs SET status='done', done_by=$2, done_at=NOW(), updated_at=NOW() WHERE id=$1`,
+        [args.id, auth.userId],
+      )
+      await client.query('COMMIT')
+    } catch (e) {
+      await client.query('ROLLBACK')
+      throw e
+    } finally {
+      client.release()
+    }
+    await notifyRequesterOfFactoryJobGW(job.requisition_id, {
+      type: 'REQ_FACTORY_JOB_DONE',
+      title: 'The factory finished your job',
+      body: `${job.job_number} for ${requisitionNumber} is done.`,
+    })
+    void publishEntityChanged(job.requester_company_id, 'requisition', job.requisition_id, 'updated')
+    return factoryJobForReturnGW(auth, args.id)
+  },
+})
+
+// ── Factory job invoices (migration 354, playbook #171, slice 4) ───────────────────────────────────────────────────────
+// Made as a draft when the factory marks a job done. Factory finance sets ONE markup percent on the whole invoice and issues it;
+// the requester's finance accepts it (one inter-company transaction per currency, both approvals given, tagged to the requester's
+// project, drafts Finance posts) or rejects it with a reason (it returns to draft). Nothing is converted between currencies.
+
+interface FactoryInvoiceRow {
+  id: string
+  invoice_number: string
+  job_id: string
+  factory_company_id: string
+  requester_company_id: string
+  status: 'draft' | 'issued' | 'accepted'
+  markup_pct: string | null
+  // 'percent' = one percentage on everything; 'total' = a final total typed per currency (migration 355)
+  markup_mode: 'percent' | 'total'
+  rejected_reason: string | null
+  rejected_by: string | null
+  rejected_at: string | null
+  issued_by: string | null
+  issued_at: string | null
+  accepted_by: string | null
+  accepted_at: string | null
+}
+
+async function callerHasPermGW(auth: GWAuth, key: string, level: 'view' | 'edit' | 'approve' | 'admin'): Promise<boolean> {
+  if (isPermissionBypassGW(auth.role)) return true
+  const perms = await loadPermissions(auth.userId, auth.companyId)
+  return meetsLevel(perms[key], level)
+}
+
+// What the caller may do with an invoice, decided in one place for the reads and the mutations. The factory sees every invoice of
+// its own jobs; the requester sees one only once it is issued (a draft is the factory's working copy, its markup undecided).
+async function factoryInvoiceAccessGW(
+  auth: GWAuth,
+  inv: FactoryInvoiceRow,
+): Promise<{ canView: boolean; canEdit: boolean; canDecide: boolean }> {
+  const isFactory = auth.companyId === inv.factory_company_id
+  const isRequester = auth.companyId === inv.requester_company_id
+  const canView = isFactory || (isRequester && inv.status !== 'draft')
+  const canEdit = isFactory && inv.status === 'draft' && (await callerHasPermGW(auth, 'finance.ar.edit', 'edit'))
+  const canDecide = isRequester && inv.status === 'issued' && (await callerHasPermGW(auth, 'finance.ap.approve', 'approve'))
+  return { canView, canEdit, canDecide }
+}
+
+const MARKUP_PATTERN = /^\d{1,3}(\.\d{1,4})?$/
+
+type FactorySqlRunner = (text: string, params: unknown[]) => Promise<{ rows: Record<string, string>[] }>
+const factorySqlOnPool: FactorySqlRunner = (text, params) => query<Record<string, string>>(text, params)
+
+// The money of an invoice per currency, in SQL: cost, the markup (rounded to four decimals like every amount) and the total. With no
+// markup set yet it reads as 0, so a draft shows what the cost alone is. In 'percent' mode the markup is the percentage of the cost;
+// in 'total' mode it is the typed final total minus the cost (a currency with no total typed yet reads as no markup). markup_pct is
+// the effective percentage of each currency, for display only. ONE statement shared by the reads and by accepting the invoice.
+async function factoryInvoiceTotalsGW(
+  invoiceId: string,
+  markup: string | null,
+  mode: 'percent' | 'total' = 'percent',
+  run: FactorySqlRunner = factorySqlOnPool,
+) {
+  const r = await run(
+    `WITH c AS (
+        SELECT currency_code, SUM(cost_amount) AS cost FROM factory_job_invoice_lines WHERE invoice_id = $1 GROUP BY currency_code
+      ), m AS (
+        SELECT c.currency_code, c.cost, s.total_amount AS set_total,
+               CASE WHEN $3::text = 'total' THEN COALESCE(s.total_amount, c.cost) - c.cost
+                    ELSE ROUND(c.cost * COALESCE($2::numeric, 0) / 100, 4) END AS markup
+          FROM c LEFT JOIN factory_job_invoice_set_totals s ON s.invoice_id = $1 AND s.currency_code = c.currency_code
+      )
+      SELECT currency_code, cost, markup, cost + markup AS total,
+             CASE WHEN cost > 0 THEN ROUND(markup * 100 / cost, 4) END AS markup_pct,
+             CASE WHEN $3::text = 'total' THEN set_total END AS set_total
+        FROM m ORDER BY currency_code`,
+    [invoiceId, markup, mode],
+  )
+  return r.rows
+}
+
+// Whether the markup is decided: a percentage is set (0 counts), or, in 'total' mode, every currency of the invoice has a total typed.
+async function factoryInvoiceMarkupSetGW(invoiceId: string, run: FactorySqlRunner = factorySqlOnPool): Promise<boolean> {
+  const r = await run(
+    `SELECT CASE WHEN fi.markup_mode = 'total'
+                 THEN NOT EXISTS (SELECT 1 FROM (SELECT DISTINCT currency_code FROM factory_job_invoice_lines WHERE invoice_id = fi.id) c
+                                   LEFT JOIN factory_job_invoice_set_totals s ON s.invoice_id = fi.id AND s.currency_code = c.currency_code
+                                  WHERE s.currency_code IS NULL)
+                 ELSE fi.markup_pct IS NOT NULL END AS ready
+       FROM factory_job_invoices fi WHERE fi.id = $1`,
+    [invoiceId],
+  )
+  return String(r.rows[0]?.ready) === 'true'
+}
+
+async function factoryInvoiceForReturnGW(auth: GWAuth, id: string) {
+  const r = await query<FactoryInvoiceRow & { job_number: string | null }>(
+    `SELECT fi.*, fj.job_number FROM factory_job_invoices fi JOIN factory_jobs fj ON fj.id = fi.job_id WHERE fi.id = $1`,
+    [id],
+  )
+  const inv = r.rows[0]
+  if (!inv) return null
+  const access = await factoryInvoiceAccessGW(auth, inv)
+  if (!access.canView) return null
+  const [lines, totals, txs, markupSet] = await Promise.all([
+    query(
+      `SELECT id, kind, description, uom, qty, unit_cost, cost_amount, currency_code
+         FROM factory_job_invoice_lines WHERE invoice_id = $1 ORDER BY kind DESC, created_at, id`,
+      [id],
+    ),
+    factoryInvoiceTotalsGW(id, inv.markup_pct, inv.markup_mode),
+    query(
+      `SELECT id, reference, currency_code, amount, status FROM interco_transactions WHERE factory_job_invoice_id = $1 ORDER BY currency_code`,
+      [id],
+    ),
+    factoryInvoiceMarkupSetGW(id),
+  ])
+  return {
+    ...inv,
+    markup_set: markupSet,
+    caller_can_edit: access.canEdit,
+    caller_can_decide: access.canDecide,
+    lines: lines.rows,
+    totals,
+    transactions: txs.rows,
+  }
+}
+
+async function loadFactoryInvoiceRowGW(id: string): Promise<(FactoryInvoiceRow & { requisition_id: string; project_id: string | null; job_number: string }) | null> {
+  if (!UUID_PATTERN.test(id)) return null
+  const r = await query<FactoryInvoiceRow & { requisition_id: string; project_id: string | null; job_number: string }>(
+    `SELECT fi.*, fj.requisition_id, fj.job_number, req.project_id
+       FROM factory_job_invoices fi JOIN factory_jobs fj ON fj.id = fi.job_id JOIN requisitions req ON req.id = fj.requisition_id
+      WHERE fi.id = $1`,
+    [id],
+  )
+  return r.rows[0] ?? null
+}
+
+// A caller who may act as factory finance (side 'factory') or as the requester's finance (side 'requester') on this invoice; anyone
+// else gets "not found" when they cannot see it and a plain refusal when they can see it but may not act.
+async function loadInvoiceForActionGW(ctx: GQLContext, id: string, side: 'factory' | 'requester') {
+  if (!ctx.auth) throw new Error('Unauthorized')
+  const auth = ctx.auth as GWAuth
+  const inv = await loadFactoryInvoiceRowGW(id)
+  if (!inv) throw new Error('Factory job invoice not found')
+  const access = await factoryInvoiceAccessGW(auth, inv)
+  if (!access.canView) throw new Error('Factory job invoice not found')
+  if (side === 'factory') {
+    if (auth.companyId !== inv.factory_company_id || !(await callerHasPermGW(auth, 'finance.ar.edit', 'edit')))
+      throw new Error("Only the factory's finance team can do this")
+  } else if (auth.companyId !== inv.requester_company_id || !(await callerHasPermGW(auth, 'finance.ap.approve', 'approve'))) {
+    throw new Error("Only the requesting company's finance team can do this")
+  }
+  return { auth, inv }
+}
+
+// Tells the people on the other side: the organizer (requester) and the administrators and managers of the company.
+async function notifyFactoryInvoiceGW(
+  companyId: string,
+  requisitionId: string,
+  alsoOrganizer: boolean,
+  notification: POAuthGWNotification,
+): Promise<void> {
+  try {
+    const ids = new Set(await factoryJobManagerUserIdsGW(companyId))
+    if (alsoOrganizer) {
+      const r = await query<{ organizer_id: string | null }>(`SELECT organizer_id FROM requisitions WHERE id=$1`, [requisitionId])
+      if (r.rows[0]?.organizer_id) ids.add(r.rows[0].organizer_id)
+    }
+    for (const userId of ids) await notifyUserForRequisitionGW(userId, requisitionId, notification)
+  } catch (e) {
+    console.error('[factory job invoice] could not notify', requisitionId, e)
+  }
+}
+
+Object.assign(resolvers.Query, {
+  factoryJobInvoice: async (_: unknown, args: { jobId: string }, ctx: GQLContext) => {
+    if (!ctx.auth) return null
+    const auth = ctx.auth as GWAuth
+    if (!UUID_PATTERN.test(args.jobId)) return null
+    const r = await query<{ id: string }>(`SELECT id FROM factory_job_invoices WHERE job_id = $1`, [args.jobId])
+    return r.rows[0] ? factoryInvoiceForReturnGW(auth, r.rows[0].id) : null
+  },
+})
+
+Object.assign(resolvers, {
+  FactoryJob: {
+    ...(resolvers as unknown as { FactoryJob: Record<string, unknown> }).FactoryJob,
+    // the invoice, with the visibility rule above (null for the requester while it is a draft)
+    invoice: async (parent: { id: string }, _args: unknown, ctx: GQLContext) => {
+      if (!ctx.auth) return null
+      const r = await query<{ id: string }>(`SELECT id FROM factory_job_invoices WHERE job_id = $1`, [parent.id])
+      return r.rows[0] ? factoryInvoiceForReturnGW(ctx.auth as GWAuth, r.rows[0].id) : null
+    },
+  },
+})
+
+Object.assign(resolvers.Mutation, {
+  setFactoryJobInvoiceMarkup: async (_: unknown, args: { id: string; markupPct: string }, ctx: GQLContext) => {
+    const { auth, inv } = await loadInvoiceForActionGW(ctx, args.id, 'factory')
+    const text = (args.markupPct ?? '').trim()
+    if (!MARKUP_PATTERN.test(text) || Number(text) > 100)
+      throw new Error('The markup must be a percentage from 0 to 100 with at most four decimals')
+    // a percentage replaces any totals typed before, in one transaction
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN')
+      const r = await client.query(
+        `UPDATE factory_job_invoices SET markup_pct = $2::numeric, markup_mode = 'percent', updated_at = NOW()
+          WHERE id = $1 AND status = 'draft' RETURNING id`,
+        [inv.id, text],
+      )
+      if (r.rows.length === 0) throw new Error('Only a draft invoice can be changed')
+      await client.query(`DELETE FROM factory_job_invoice_set_totals WHERE invoice_id = $1`, [inv.id])
+      await client.query('COMMIT')
+    } catch (e) {
+      await client.query('ROLLBACK')
+      throw e
+    } finally {
+      client.release()
+    }
+    return factoryInvoiceForReturnGW(auth, inv.id)
+  },
+
+  // The other way to set the markup (playbook #175): type the FINAL TOTAL of each currency. Every currency of the invoice needs one,
+  // none may be below its cost (the markup is the difference, so it can be zero but never negative), nothing is converted. It
+  // replaces a percentage set before.
+  setFactoryJobInvoiceTotals: async (
+    _: unknown,
+    args: { id: string; totals: { currencyCode: string; total: string }[] },
+    ctx: GQLContext,
+  ) => {
+    const { auth, inv } = await loadInvoiceForActionGW(ctx, args.id, 'factory')
+    const given = new Map<string, string>()
+    for (const t of args.totals ?? []) {
+      const code = (t.currencyCode ?? '').trim().toUpperCase()
+      const total = (t.total ?? '').trim()
+      if (!/^[A-Z]{3}$/.test(code)) throw new Error('Each total needs a three-letter currency')
+      if (!/^\d{1,16}(\.\d{1,4})?$/.test(total))
+        throw new Error(`The total for ${code} must be a number with at most four decimals`)
+      if (given.has(code)) throw new Error(`The total for ${code} is given twice`)
+      given.set(code, total)
+    }
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN')
+      const locked = await client.query<{ status: string }>(`SELECT status FROM factory_job_invoices WHERE id = $1 FOR UPDATE`, [inv.id])
+      if (locked.rows[0]?.status !== 'draft') throw new Error('Only a draft invoice can be changed')
+      const costs = await client.query<{ currency_code: string; cost: string }>(
+        `SELECT currency_code, SUM(cost_amount) AS cost FROM factory_job_invoice_lines WHERE invoice_id = $1 GROUP BY currency_code ORDER BY currency_code`,
+        [inv.id],
+      )
+      if (costs.rows.length === 0) throw new Error('The invoice bills nothing yet: there is nothing to set')
+      for (const code of given.keys()) {
+        if (!costs.rows.some((c) => c.currency_code === code)) throw new Error(`The invoice has nothing in ${code}`)
+      }
+      for (const c of costs.rows) {
+        const total = given.get(c.currency_code)
+        if (total === undefined) throw new Error(`Type the total for ${c.currency_code} too (at least its cost of ${Number(c.cost)})`)
+        const ok = await client.query<{ ok: boolean }>(`SELECT $1::numeric >= $2::numeric AS ok`, [total, c.cost])
+        if (!ok.rows[0]?.ok) throw new Error(`The total for ${c.currency_code} cannot be below its cost of ${Number(c.cost)}`)
+      }
+      await client.query(`DELETE FROM factory_job_invoice_set_totals WHERE invoice_id = $1`, [inv.id])
+      for (const [code, total] of given) {
+        await client.query(
+          `INSERT INTO factory_job_invoice_set_totals (invoice_id, currency_code, total_amount) VALUES ($1, $2, $3::numeric)`,
+          [inv.id, code, total],
+        )
+      }
+      await client.query(`UPDATE factory_job_invoices SET markup_mode = 'total', markup_pct = NULL, updated_at = NOW() WHERE id = $1`, [inv.id])
+      await client.query('COMMIT')
+    } catch (e) {
+      await client.query('ROLLBACK')
+      throw e
+    } finally {
+      client.release()
+    }
+    return factoryInvoiceForReturnGW(auth, inv.id)
+  },
+
+  issueFactoryJobInvoice: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
+    const { auth, inv } = await loadInvoiceForActionGW(ctx, args.id, 'factory')
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN')
+      const locked = await client.query<{ status: string }>(`SELECT status FROM factory_job_invoices WHERE id = $1 FOR UPDATE`, [inv.id])
+      const row = locked.rows[0]
+      if (row?.status !== 'draft') throw new Error('Only a draft invoice can be issued')
+      if (!(await factoryInvoiceMarkupSetGW(inv.id, (s, p) => client.query(s, p)))) throw new Error('Set the markup first (0 for none)')
+      const lines = await client.query<{ c: string }>(`SELECT COUNT(*) AS c FROM factory_job_invoice_lines WHERE invoice_id = $1`, [inv.id])
+      if (parseInt(lines.rows[0]?.c ?? '0', 10) === 0) throw new Error('The invoice bills nothing yet: there is nothing to issue')
+      await client.query(
+        `UPDATE factory_job_invoices SET status='issued', issued_by=$2, issued_at=NOW(),
+                rejected_reason=NULL, rejected_by=NULL, rejected_at=NULL, updated_at=NOW() WHERE id=$1`,
+        [inv.id, auth.userId],
+      )
+      await client.query('COMMIT')
+    } catch (e) {
+      await client.query('ROLLBACK')
+      throw e
+    } finally {
+      client.release()
+    }
+    await notifyFactoryInvoiceGW(inv.requester_company_id, inv.requisition_id, true, {
+      type: 'REQ_FACTORY_INVOICE_ISSUED',
+      title: 'The factory sent you an invoice',
+      body: `${inv.invoice_number} for ${inv.job_number} is waiting for your acceptance.`,
+    })
+    return factoryInvoiceForReturnGW(auth, inv.id)
+  },
+
+  // Accepting makes one inter-company transaction per currency of the invoice: the factory lends (from), the requester owes (to),
+  // both companies' approvals already given (the factory's by issuing, the requester's by accepting), the requester's project on it.
+  // The revenue and expense accounts are chosen by each company's finance on the transaction, as for any inter-company transaction,
+  // and posting still needs both posting accounts configured: nothing is booked here.
+  acceptFactoryJobInvoice: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
+    const { auth, inv } = await loadInvoiceForActionGW(ctx, args.id, 'requester')
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN')
+      const locked = await client.query<{
+        status: string
+        markup_pct: string | null
+        markup_mode: 'percent' | 'total'
+        issued_by: string | null
+        issued_at: string | null
+      }>(`SELECT status, markup_pct, markup_mode, issued_by, issued_at FROM factory_job_invoices WHERE id = $1 FOR UPDATE`, [inv.id])
+      const row = locked.rows[0]
+      if (row?.status !== 'issued') throw new Error('Only an issued invoice can be accepted')
+      // the very same statement the invoice page reads its totals with, so the amount accepted is the amount shown
+      const totals = {
+        rows: await factoryInvoiceTotalsGW(inv.id, row.markup_pct, row.markup_mode, (s, p) => client.query(s, p)),
+      }
+      const cur = await client.query<{ id: string; currency_code: string | null }>(
+        `SELECT id, currency_code FROM companies WHERE id = ANY($1::uuid[])`,
+        [[inv.factory_company_id, inv.requester_company_id]],
+      )
+      const fromCurrency = cur.rows.find((c) => c.id === inv.factory_company_id)?.currency_code ?? 'IQD'
+      const toCurrency = cur.rows.find((c) => c.id === inv.requester_company_id)?.currency_code ?? 'IQD'
+      const fxRate = await resolveInterCompanyFxRate(client, fromCurrency, toCurrency)
+      for (const t of totals.rows) {
+        if (!(parseFloat(t.total) > 0)) continue
+        await client.query(
+          `INSERT INTO interco_transactions
+             (from_company_id, to_company_id, transaction_type, amount, currency_code, fx_rate, description, reference, status, created_by,
+              from_company_approved_by, from_company_approved_at, to_company_approved_by, to_company_approved_at, project_id, factory_job_invoice_id)
+           VALUES ($1,$2,'service_charge',$3,$4,$5,$6,$7,'pending',$8,$9,$10,$8,NOW(),$11,$12)`,
+          [
+            inv.factory_company_id,
+            inv.requester_company_id,
+            t.total,
+            t.currency_code,
+            fxRate,
+            `Factory job ${inv.job_number} (${inv.invoice_number})`,
+            `${inv.invoice_number}-${t.currency_code}`,
+            auth.userId,
+            row.issued_by,
+            row.issued_at,
+            inv.project_id,
+            inv.id,
+          ],
+        )
+      }
+      await client.query(`UPDATE factory_job_invoices SET status='accepted', accepted_by=$2, accepted_at=NOW(), updated_at=NOW() WHERE id=$1`, [
+        inv.id,
+        auth.userId,
+      ])
+      await client.query('COMMIT')
+    } catch (e) {
+      await client.query('ROLLBACK')
+      throw e
+    } finally {
+      client.release()
+    }
+    await notifyFactoryInvoiceGW(inv.factory_company_id, inv.requisition_id, false, {
+      type: 'REQ_FACTORY_INVOICE_ACCEPTED',
+      title: 'Your invoice was accepted',
+      body: `${inv.invoice_number} for ${inv.job_number} was accepted.`,
+    })
+    return factoryInvoiceForReturnGW(auth, inv.id)
+  },
+
+  rejectFactoryJobInvoice: async (_: unknown, args: { id: string; reason: string }, ctx: GQLContext) => {
+    const { auth, inv } = await loadInvoiceForActionGW(ctx, args.id, 'requester')
+    const reason = (args.reason ?? '').trim()
+    if (!reason) throw new Error('Write the reason for rejecting this invoice')
+    if (reason.length > 1000) throw new Error('The reason is too long: at most 1000 characters')
+    const r = await query(
+      `UPDATE factory_job_invoices SET status='draft', rejected_reason=$2, rejected_by=$3, rejected_at=NOW(), updated_at=NOW()
+        WHERE id=$1 AND status='issued' RETURNING id`,
+      [inv.id, reason, auth.userId],
+    )
+    if (r.rows.length === 0) throw new Error('Only an issued invoice can be rejected')
+    await notifyFactoryInvoiceGW(inv.factory_company_id, inv.requisition_id, false, {
+      type: 'REQ_FACTORY_INVOICE_REJECTED',
+      title: 'Your invoice was rejected',
+      body: `${inv.invoice_number} for ${inv.job_number} was rejected: ${conversationPreview(reason)}`,
+    })
+    // the requester can no longer see a draft: the answer is the invoice as THEY may see it (null), which the page treats as done
+    return factoryInvoiceForReturnGW({ ...auth, companyId: inv.factory_company_id }, inv.id)
   },
 })

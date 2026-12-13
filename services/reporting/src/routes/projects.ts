@@ -49,7 +49,7 @@ projectsReportRouter.get(
       // budgetVsActual and costTimeline both grouped by currency_code now
       // (previously one blind SUM(pca.amount) each); project is no longer
       // assumed to be exactly one row (migration 305 -- one per currency).
-      const [project, budgetVsActual, costTimeline, mos, rentalContracts] = await Promise.all([
+      const [project, budgetVsActual, costTimeline, rentalContracts] = await Promise.all([
         query('SELECT * FROM v_project_profitability WHERE project_id=$1 AND company_id=$2', [
           id,
           companyId,
@@ -70,10 +70,6 @@ projectsReportRouter.get(
           [id],
         ),
         query(
-          'SELECT mo_number, status, planned_cost, actual_cost, qty_planned, qty_produced FROM manufacturing_orders WHERE project_id=$1',
-          [id],
-        ),
-        query(
           'SELECT contract_number, rental_type, status, rate_amount, billing_cycle FROM rental_contracts WHERE project_id=$1',
           [id],
         ),
@@ -84,7 +80,6 @@ projectsReportRouter.get(
         profitability: project.rows,
         budget_vs_actual: budgetVsActual.rows,
         cost_timeline: costTimeline.rows,
-        manufacturing_orders: mos.rows,
         rental_contracts: rentalContracts.rows,
       })
     } catch (err) {

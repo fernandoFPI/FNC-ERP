@@ -6,7 +6,7 @@
 // silently moving value between companies with nothing to charge it through.
 // Real-Postgres pattern, same as cancel-material-issue-reservation.test.ts.
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { pool } from '@fnc-erp/db'
+import { pool, upsertCompanyPostingAccount } from '@fnc-erp/db'
 import { resolvers } from '../src/graphql/resolvers.js'
 
 const FACTORY_COMPANY_ID = 'f0000000-0000-0000-0000-000000000010'
@@ -520,22 +520,24 @@ describe('postIntercoTransaction resolves each company\'s own FX conversion inde
     // To = Yakam (IQD) — this side genuinely needs the USD->IQD rate.
     // chart_of_accounts.company_id cascades on company delete, so these
     // throwaway accounts need no cleanup of their own beyond the company's.
+    // Both sides are throwaway companies now: posting needs each side's own receivable / payable posting
+    // account, which a throwaway company can be given without touching the shared fixture companies.
     const foreign = await makeForeignCurrencyCompany('USD')
-    const receivableRes = await pool.query<{ id: string }>(
-      `INSERT INTO chart_of_accounts (company_id, code, name, account_type, is_active)
-       VALUES ($1, '9701', 'Intercompany Receivable', 'asset', true) RETURNING id`,
-      [foreign.companyId],
-    )
-    const revenueRes = await pool.query<{ id: string }>(
-      `INSERT INTO chart_of_accounts (company_id, code, name, account_type, is_active)
-       VALUES ($1, '9702', 'Test Revenue', 'revenue', true) RETURNING id`,
-      [foreign.companyId],
-    )
-    const yakamExpenseRes = await pool.query<{ id: string }>(
-      `SELECT id FROM chart_of_accounts WHERE company_id=$1 AND account_type='expense' AND is_active=true AND is_postable=true ORDER BY code ASC LIMIT 1`,
-      [YAKAM_COMPANY_ID],
-    )
-    expect(yakamExpenseRes.rows[0]).toBeTruthy()
+    const toCo = await makeForeignCurrencyCompany('IQD')
+    const account = async (companyId: string, code: string, name: string, type: string) =>
+      (
+        await pool.query<{ id: string }>(
+          `INSERT INTO chart_of_accounts (company_id, code, name, account_type, is_active, is_postable)
+           VALUES ($1,$2,$3,$4,true,true) RETURNING id`,
+          [companyId, code, name, type],
+        )
+      ).rows[0]!.id
+    const receivableId = await account(foreign.companyId, '9701', 'Intercompany Receivable', 'asset')
+    const revenueId = await account(foreign.companyId, '9702', 'Test Revenue', 'revenue')
+    const payableId = await account(toCo.companyId, '9711', 'Intercompany Payable', 'liability')
+    const expenseId = await account(toCo.companyId, '9712', 'Test Expense', 'expense')
+    await upsertCompanyPostingAccount(foreign.companyId, 'interco_receivable', null, receivableId, userId)
+    await upsertCompanyPostingAccount(toCo.companyId, 'interco_payable', null, payableId, userId)
 
     const txRes = await pool.query<{ id: string }>(
       `INSERT INTO interco_transactions
@@ -546,16 +548,18 @@ describe('postIntercoTransaction resolves each company\'s own FX conversion inde
        RETURNING id`,
       [
         foreign.companyId,
-        YAKAM_COMPANY_ID,
-        revenueRes.rows[0]!.id,
-        yakamExpenseRes.rows[0]!.id,
+        toCo.companyId,
+        revenueId,
+        expenseId,
         userId,
         `IT-TEST-${Date.now()}`,
       ],
     )
     const txId = txRes.rows[0]!.id
 
-    await resolvers.Mutation.postIntercoTransaction(null, { id: txId }, ctx as never)
+    // The caller must be a party to the transaction: post as the from-company.
+    const fromCtx = { auth: { ...ctx.auth, companyId: foreign.companyId } }
+    await resolvers.Mutation.postIntercoTransaction(null, { id: txId }, fromCtx as never)
 
     const dbRate = await pool.query<{ rate: string }>(
       `SELECT rate FROM fx_rates WHERE from_currency='USD' AND to_currency='IQD' ORDER BY rate_date DESC LIMIT 1`,
@@ -582,7 +586,7 @@ describe('postIntercoTransaction resolves each company\'s own FX conversion inde
       `SELECT jl.fx_rate, jl.amount_company_currency
        FROM journal_lines jl JOIN journal_entries je ON je.id = jl.journal_entry_id
        WHERE je.company_id=$1 AND je.source_type='interco_transaction' AND je.source_id=$2`,
-      [YAKAM_COMPANY_ID, txId],
+      [toCo.companyId, txId],
     )
     expect(toLines.rows).toHaveLength(2)
     for (const line of toLines.rows) {

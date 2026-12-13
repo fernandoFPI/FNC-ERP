@@ -26,12 +26,12 @@ async function makeProduct(suffix: string): Promise<string> {
   return r.rows[0]!.id
 }
 
-async function makePO(status: string, extra?: { linkedMoId?: string }): Promise<string> {
+async function makePO(status: string): Promise<string> {
   const poNumber = `${PO_PREFIX}${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
   const r = await pool.query<{ id: string }>(
-    `INSERT INTO purchase_orders (company_id, po_number, created_by, status, currency_code, purpose, linked_mo_id)
-     VALUES ($1,$2,$3,$4,'IQD','stock',$5) RETURNING id`,
-    [TEST_COMPANY_ID, poNumber, userId, status, extra?.linkedMoId ?? null],
+    `INSERT INTO purchase_orders (company_id, po_number, created_by, status, currency_code, purpose)
+     VALUES ($1,$2,$3,$4,'IQD','stock') RETURNING id`,
+    [TEST_COMPANY_ID, poNumber, userId, status],
   )
   return r.rows[0]!.id
 }
@@ -99,21 +99,6 @@ async function receiveAndConfirm(
 }
 
 async function cleanup(): Promise<void> {
-  // purchase_orders.linked_mo_id references manufacturing_orders — clear it
-  // first or deleting the MO below violates that FK.
-  await pool.query(
-    `UPDATE purchase_orders SET linked_mo_id=NULL WHERE company_id=$1 AND po_number LIKE $2`,
-    [TEST_COMPANY_ID, `${PO_PREFIX}%`],
-  )
-  await pool.query(
-    `DELETE FROM mo_consumptions WHERE mo_id IN (SELECT id FROM manufacturing_orders WHERE company_id=$1 AND mo_number LIKE $2)`,
-    [TEST_COMPANY_ID, `${PO_PREFIX}%`],
-  )
-  await pool.query(`DELETE FROM manufacturing_orders WHERE company_id=$1 AND mo_number LIKE $2`, [
-    TEST_COMPANY_ID,
-    `${PO_PREFIX}%`,
-  ])
-  await pool.query(`DELETE FROM boms WHERE company_id=$1 AND created_by=$2`, [TEST_COMPANY_ID, userId])
   await pool.query(
     `DELETE FROM vendor_invoice_lines WHERE po_line_id IN (SELECT id FROM po_lines WHERE po_id IN (SELECT id FROM purchase_orders WHERE company_id=$1 AND po_number LIKE $2))`,
     [TEST_COMPANY_ID, `${PO_PREFIX}%`],
@@ -435,89 +420,5 @@ describe('reverseReceipt — guards', () => {
     ).rejects.toThrow(/vendor return/i)
 
     expect(await getBalance(productId, warehouseId)).toBe(5)
-  })
-})
-
-describe('reverseReceipt — linked Manufacturing Order', () => {
-  async function makeMO(productId: string, qtyPlanned: number): Promise<string> {
-    const finishedProductId = await makeProduct('mo-finished')
-    const bomR = await pool.query<{ id: string }>(
-      `INSERT INTO boms (company_id, finished_product_id, created_by) VALUES ($1,$2,$3) RETURNING id`,
-      [TEST_COMPANY_ID, finishedProductId, userId],
-    )
-    const moR = await pool.query<{ id: string }>(
-      `INSERT INTO manufacturing_orders (company_id, mo_number, bom_id, finished_product_id, qty_planned, status, created_by)
-       VALUES ($1,$2,$3,$4,1,'confirmed',$5) RETURNING id`,
-      [TEST_COMPANY_ID, `${PO_PREFIX}MO-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, bomR.rows[0]!.id, finishedProductId, userId],
-    )
-    await pool.query(
-      `INSERT INTO mo_consumptions (mo_id, component_product_id, qty_planned, qty_consumed) VALUES ($1,$2,$3,0)`,
-      [moR.rows[0]!.id, productId, qtyPlanned],
-    )
-    return moR.rows[0]!.id
-  }
-
-  it('decrements consumption and un-confirms the MO when exactly reconstructible', async () => {
-    const productId = await makeProduct('mo-clean')
-    const moId = await makeMO(productId, 10)
-    const poId = await makePO('approved', { linkedMoId: moId })
-    const lineId = await makePOLine(poId, productId, 10, 5)
-    const receiptId = await receiveAndConfirm(poId, lineId, 10, 5)
-
-    const consumptionAfterReceive = await pool.query<{ qty_consumed: string }>(
-      `SELECT qty_consumed FROM mo_consumptions WHERE mo_id=$1 AND component_product_id=$2`,
-      [moId, productId],
-    )
-    expect(parseFloat(consumptionAfterReceive.rows[0]!.qty_consumed)).toBe(10)
-    const moAfterReceive = await pool.query<{ status: string }>(`SELECT status FROM manufacturing_orders WHERE id=$1`, [moId])
-    expect(moAfterReceive.rows[0]!.status).toBe('confirmed')
-
-    await resolvers.Mutation.reverseReceipt(null, { id: receiptId, reason: 'wrong MO' }, ctx as never)
-
-    const consumptionAfterReverse = await pool.query<{ qty_consumed: string }>(
-      `SELECT qty_consumed FROM mo_consumptions WHERE mo_id=$1 AND component_product_id=$2`,
-      [moId, productId],
-    )
-    expect(parseFloat(consumptionAfterReverse.rows[0]!.qty_consumed)).toBe(0)
-    const moAfterReverse = await pool.query<{ status: string }>(`SELECT status FROM manufacturing_orders WHERE id=$1`, [moId])
-    expect(moAfterReverse.rows[0]!.status).toBe('draft')
-  })
-
-  it('blocks reversal once the MO has moved into real production', async () => {
-    const productId = await makeProduct('mo-inprogress')
-    const moId = await makeMO(productId, 10)
-    const poId = await makePO('approved', { linkedMoId: moId })
-    const lineId = await makePOLine(poId, productId, 10, 5)
-    const receiptId = await receiveAndConfirm(poId, lineId, 10, 5)
-
-    await pool.query(`UPDATE manufacturing_orders SET status='in_progress' WHERE id=$1`, [moId])
-
-    await expect(
-      resolvers.Mutation.reverseReceipt(null, { id: receiptId, reason: 'test' }, ctx as never),
-    ).rejects.toThrow(/already moved past confirmation/i)
-
-    expect(await getBalance(productId, warehouseId)).toBe(10)
-  })
-
-  it('blocks reversal when consumption already hit its planned cap from an earlier contributor', async () => {
-    const productId = await makeProduct('mo-capped')
-    const moId = await makeMO(productId, 5)
-    const poId = await makePO('approved', { linkedMoId: moId })
-    const lineId = await makePOLine(poId, productId, 10, 5)
-    const receiptId = await receiveAndConfirm(poId, lineId, 10, 5)
-
-    // Simulate the cap having already absorbed more than this receipt's own
-    // contribution (e.g. another receipt on another PO also fed this
-    // component) — qty_consumed no longer equals this receipt's own total.
-    await pool.query(`UPDATE mo_consumptions SET qty_consumed=5 WHERE mo_id=$1 AND component_product_id=$2`, [
-      moId,
-      productId,
-    ])
-
-    await expect(
-      resolvers.Mutation.reverseReceipt(null, { id: receiptId, reason: 'test' }, ctx as never),
-    ).rejects.toThrow(/already hit its planned cap/i)
-
-    expect(await getBalance(productId, warehouseId)).toBe(10)
   })
 })

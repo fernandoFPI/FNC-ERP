@@ -16,7 +16,6 @@ const VALID_MODULES = [
   'hr',
   'payroll',
   'projects',
-  'manufacturing',
   'rental',
   'reporting',
   'interco',

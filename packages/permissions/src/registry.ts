@@ -569,41 +569,6 @@ export const PERMISSION_REGISTRY: ModuleDef[] = [
     ],
   },
   {
-    key: 'manufacturing',
-    label: 'Manufacturing',
-    submodules: [
-      {
-        key: 'boms',
-        label: 'Bills of Materials',
-        permissions: [
-          { key: 'manufacturing.boms.view', label: 'View BOMs', sortOrder: 800 },
-          { key: 'manufacturing.boms.edit', label: 'Manage BOMs', sortOrder: 801 },
-        ],
-      },
-      {
-        key: 'orders',
-        label: 'Manufacturing Orders',
-        permissions: [
-          { key: 'manufacturing.orders.view', label: 'View Manufacturing Orders', sortOrder: 810 },
-          { key: 'manufacturing.orders.edit', label: 'Edit Manufacturing Orders', sortOrder: 811 },
-          {
-            key: 'manufacturing.orders.approve',
-            label: 'Approve Manufacturing Orders',
-            sortOrder: 812,
-          },
-        ],
-      },
-      {
-        key: 'work_centers',
-        label: 'Work Centers',
-        permissions: [
-          { key: 'manufacturing.work_centers.view', label: 'View Work Centers', sortOrder: 820 },
-          { key: 'manufacturing.work_centers.edit', label: 'Manage Work Centers', sortOrder: 821 },
-        ],
-      },
-    ],
-  },
-  {
     key: 'rental',
     label: 'Rental',
     submodules: [

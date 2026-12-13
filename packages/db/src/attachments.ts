@@ -35,7 +35,6 @@ export type EntityType =
   | 'vendor'
   | 'employee'
   | 'payroll_run'
-  | 'manufacturing_order'
   | 'rental_contract'
   | 'interco_transaction'
   | 'journal_entry'

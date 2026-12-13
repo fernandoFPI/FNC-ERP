@@ -81,11 +81,8 @@ async function seedRoleTemplates(): Promise<void> {
     },
     {
       name: 'Operations Manager',
-      description: 'Full access to Manufacturing and Rental; view-only others',
+      description: 'Full access to Rental; view-only others',
       permissions: [
-        ...PERMISSION_REGISTRY.find((m) => m.key === 'manufacturing')!
-          .submodules.flatMap((s) => s.permissions)
-          .map((p) => ({ key: p.key, level: 'approve' })),
         ...PERMISSION_REGISTRY.find((m) => m.key === 'rental')!
           .submodules.flatMap((s) => s.permissions)
           .map((p) => ({ key: p.key, level: 'approve' })),

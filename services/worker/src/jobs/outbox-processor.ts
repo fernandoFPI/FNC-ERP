@@ -688,9 +688,6 @@ async function deliverToFinance(event: OutboxRow): Promise<void> {
     case 'VENDOR_PAYMENT_JOURNAL_REQUESTED':
       await createVendorPaymentJournal(event.payload as unknown as VendorPaymentJournalPayload)
       break
-    case 'MO_JOURNAL_REQUESTED':
-      await createMOJournal(event.payload as unknown as MOJournalPayload)
-      break
     case 'RENTAL_INVOICE_JOURNAL_REQUESTED':
       await createRentalInvoiceJournal(event.payload as unknown as RentalInvoiceJournalPayload)
       break
@@ -1052,56 +1049,6 @@ async function createVendorPaymentJournal(p: VendorPaymentJournalPayload): Promi
     { jeId, paymentId: p.paymentId, invoiceId: p.invoiceId },
     'vendor payment AP journal created',
   )
-}
-
-interface MOJournalPayload {
-  mo_id: string
-  company_id: string
-  material_cost: number
-  labour_cost: number
-  actual_cost: number
-  qty_produced: number
-  product_id: string
-  analytic_account_id?: string
-}
-
-async function createMOJournal(p: MOJournalPayload): Promise<void> {
-  const actualCost = parseFloat(String(p.actual_cost))
-  if (actualCost <= 0) return
-
-  // Note: like createPOCompletionJournal above, nothing currently enqueues
-  // MO_JOURNAL_REQUESTED (completeMO in resolvers.ts writes this journal
-  // directly) — fixed anyway so it's not a trap if revived.
-  const inventoryAccountId = await resolvePostingAccount(p.company_id, 'inventory')
-  const costAccountId = await resolvePostingAccount(p.company_id, 'expense_default')
-
-  const sysUser = await pool.query<{ id: string }>(`SELECT id FROM users LIMIT 1`)
-  const userId = sysUser.rows[0]?.['id'] ?? ''
-
-  const jeId = await withSystemTransaction(async (client) => {
-    const jeResult = await client.query<{ id: string }>(
-      `INSERT INTO journal_entries
-         (company_id, reference, description, entry_date, status, source_type, source_id, created_by)
-       VALUES ($1,'MO-'||LEFT($2::text,8),'Manufacturing order completion',CURRENT_DATE,'posted','manufacturing_order',$2::uuid,$3)
-       RETURNING id`,
-      [p.company_id, p.mo_id, userId],
-    )
-    const id = firstRowOrThrow(jeResult)['id']
-
-    // Dr Inventory (finished goods in), Cr Production Cost (materials + labour consumed)
-    await client.query(
-      `INSERT INTO journal_lines (journal_entry_id, account_id, debit, credit, currency_code, amount_company_currency)
-       VALUES ($1,$2,$3,0,'IQD',$3), ($1,$4,0,$3,'IQD',$3)`,
-      [id, inventoryAccountId, actualCost, costAccountId],
-    )
-
-    await client.query(`UPDATE manufacturing_orders SET journal_entry_id=$1 WHERE id=$2`, [
-      id,
-      p.mo_id,
-    ])
-    return id
-  })
-  log.info({ jeId, moId: p.mo_id }, 'MO GL journal created')
 }
 
 interface RentalInvoiceJournalPayload {
@@ -1900,7 +1847,13 @@ async function deliverToNotifications(event: OutboxRow): Promise<void> {
         requisition_number: string
         email: string | null
       }>(
-        `SELECT req.company_id, req.requisition_number, u.email
+        // A factory job (migration 352) is worked by people of ANOTHER company: their notice belongs to the company they
+        // sign in to, which is the factory's when they have no role in the requester's.
+        `SELECT CASE WHEN req.fulfilling_company_id IS NOT NULL
+                 AND NOT EXISTS (SELECT 1 FROM user_company_roles r1 WHERE r1.user_id=u.id AND r1.company_id=req.company_id AND r1.is_active=true)
+                 AND EXISTS (SELECT 1 FROM user_company_roles r2 WHERE r2.user_id=u.id AND r2.company_id=req.fulfilling_company_id AND r2.is_active=true)
+                THEN req.fulfilling_company_id ELSE req.company_id END AS company_id,
+                req.requisition_number, u.email
          FROM requisitions req, users u
          WHERE req.id=$1 AND u.id=$2`,
         [String(p['requisitionId']), String(p['userId'])],
@@ -1970,6 +1923,13 @@ async function deliverToNotifications(event: OutboxRow): Promise<void> {
     // REQ_REVIEW_LINE_REMOVED (migration 330): the organizer removed a line the buyer had recorded a purchase on.
     // REQ_CONVERSATION_MESSAGE, REQ_QUESTION_ASKED, REQ_QUESTION_ANSWERED and REQ_QUESTION_CLOSED (migration 346/347, the Conversation
     // tab): in-app only, the same payload { userId, requisitionId, type, title, body }.
+    // Factory job (migration 353, playbook #169): the factory is asked to decide, the requester is told the decision or that it is done.
+    case 'REQ_FACTORY_JOB_APPROVAL_REQUIRED':
+    case 'REQ_FACTORY_JOB_DECIDED':
+    case 'REQ_FACTORY_JOB_DONE':
+    case 'REQ_FACTORY_INVOICE_ISSUED':
+    case 'REQ_FACTORY_INVOICE_ACCEPTED':
+    case 'REQ_FACTORY_INVOICE_REJECTED':
     case 'REQ_CONVERSATION_MESSAGE':
     case 'REQ_QUESTION_ASKED':
     case 'REQ_QUESTION_ANSWERED':
@@ -1978,8 +1938,13 @@ async function deliverToNotifications(event: OutboxRow): Promise<void> {
     case 'REQ_REVIEW_LINE_REMOVED':
     case 'REQ_SENT_BACK_TO_BUYING': {
       const reqRes = await pool.query<{ company_id: string; requisition_number: string }>(
-        `SELECT company_id, requisition_number FROM requisitions WHERE id=$1`,
-        [String(p['requisitionId'])],
+        // the company the recipient signs in to (see above: a factory job's notices go to the factory's people in their own company)
+        `SELECT CASE WHEN req.fulfilling_company_id IS NOT NULL
+                 AND NOT EXISTS (SELECT 1 FROM user_company_roles r1 WHERE r1.user_id=u.id AND r1.company_id=req.company_id AND r1.is_active=true)
+                 AND EXISTS (SELECT 1 FROM user_company_roles r2 WHERE r2.user_id=u.id AND r2.company_id=req.fulfilling_company_id AND r2.is_active=true)
+                THEN req.fulfilling_company_id ELSE req.company_id END AS company_id, req.requisition_number
+         FROM requisitions req, users u WHERE req.id=$1 AND u.id=$2`,
+        [String(p['requisitionId']), String(p['userId'])],
       )
       const row = reqRes.rows[0]
       if (!row) {
@@ -2136,12 +2101,6 @@ async function deliverToNotifications(event: OutboxRow): Promise<void> {
     case 'PROJECT_SUBMITTED':
     case 'PROJECT_MEMBER_ADDED':
     case 'PROJECT_MEMBER_REMOVED':
-    // ── Manufacturing order notifications ─────────────────────────────────────
-    case 'MO_CREATED':
-    case 'MO_CONFIRMED':
-    case 'MO_STARTED':
-    case 'MO_COMPLETED':
-    case 'MO_CANCELLED':
     // ── Rental contract & invoice notifications ────────────────────────────────
     case 'RENTAL_CONTRACT_ACTIVATED':
     case 'RENTAL_CONTRACT_COMPLETED':

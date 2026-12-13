@@ -852,7 +852,6 @@ describe('equipment never goes through the Material Return or billing paths', ()
       const lines = await buildCostPlusLines(
         { client, projectId, contractId: '00000000-0000-0000-0000-000000000000', companyId: TEST_COMPANY_ID, userId },
         {
-          includeCompletedMOs: false,
           includeReceivedPOs: false,
           includeStockIssues: true,
           includeRental: false,
