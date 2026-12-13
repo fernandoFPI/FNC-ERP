@@ -7,7 +7,6 @@ import { VENDORS_QUERY } from '../../../graphql/procurement'
 import { ANALYTIC_ACCOUNTS_QUERY } from '../../../graphql/finance'
 import { PRODUCTS_QUERY, MY_COMPANIES_QUERY } from '../../../graphql/inventory'
 import { PROJECTS_QUERY } from '../../../graphql/projects'
-import { MANUFACTURING_ORDERS_QUERY } from '../../../graphql/manufacturing'
 import { EMPLOYEES_QUERY } from '../../../graphql/hr'
 import { COMPANY_BRANCHES_QUERY } from '../../../graphql/admin'
 import { useAuthStore } from '../../../store/authStore'
@@ -22,7 +21,7 @@ import { Textarea } from '../../../components/ui/Textarea'
 import { LineItemEditor, type LineItemField } from '../../../components/ui/LineItemEditor'
 import { useToastStore } from '../../../store/toastStore'
 import { useTourStore } from '../../../store/tourStore'
-import type { AnalyticAccountsQuery, AnalyticAccountsQueryVariables, CompanyBranchesQuery, CompanyBranchesQueryVariables, CreatePurchaseOrderMutation, CreatePurchaseOrderMutationVariables, EmployeesQuery, EmployeesQueryVariables, ManufacturingOrdersQuery, ManufacturingOrdersQueryVariables, MyCompaniesQuery, MyCompaniesQueryVariables, PoFxRatesQuery, PoFxRatesQueryVariables, ProductsQuery, ProductsQueryVariables, ProjectsQuery, ProjectsQueryVariables, VendorsQuery, VendorsQueryVariables } from '../../../graphql/generated'
+import type { AnalyticAccountsQuery, AnalyticAccountsQueryVariables, CompanyBranchesQuery, CompanyBranchesQueryVariables, CreatePurchaseOrderMutation, CreatePurchaseOrderMutationVariables, EmployeesQuery, EmployeesQueryVariables, MyCompaniesQuery, MyCompaniesQueryVariables, PoFxRatesQuery, PoFxRatesQueryVariables, ProductsQuery, ProductsQueryVariables, ProjectsQuery, ProjectsQueryVariables, VendorsQuery, VendorsQueryVariables } from '../../../graphql/generated'
 
 // One grid for every row of the details card, so the columns line up from one row to the next (flex rows with
 // different basis sizes put the second column at a different place on each row).
@@ -175,7 +174,7 @@ export default function PurchaseOrderForm() {
   // saves anything. Also lets handleSubmit skip the "select a project"
   // validation below, since the tour's demo PO is entirely synthetic.
   const isTourMode = useTourStore((s) => s.isActive)
-  const [purpose, setPurpose] = useState<'stock' | 'project' | 'manufacturing'>('stock')
+  const [purpose, setPurpose] = useState<'stock' | 'project'>('stock')
   const [priority, setPriority] = useState<'low' | 'high' | 'emergency'>('low')
   const [linkedProjectId, setLinkedProjectId] = useState('')
   // Only meaningful for purpose='project' — decided now, at creation, because
@@ -183,7 +182,6 @@ export default function PurchaseOrderForm() {
   // direct-to-jobsite delivery). It says nothing about the from-stock portion:
   // that always gets its draft Store Out, whatever the destination.
   const [deliveryDestination, setDeliveryDestination] = useState<'' | 'inventory' | 'jobsite'>('')
-  const [linkedMoId, setLinkedMoId] = useState('')
   const [lines, setLines] = useState<POLine[]>([emptyLine()])
   const [currencyTouched, setCurrencyTouched] = useState(false)
 
@@ -193,18 +191,13 @@ export default function PurchaseOrderForm() {
   }, [companyRequiresJobsiteDelivery])
 
   useEffect(() => {
-    const moId = searchParams.get('moId')
     const projectId = searchParams.get('projectId')
     const purposeParam = searchParams.get('purpose')
-    if (moId) {
-      setPurpose('manufacturing')
-      setLinkedMoId(moId)
-    } else if (projectId) {
+    if (projectId) {
       setPurpose('project')
       setLinkedProjectId(projectId)
     } else if (
       purposeParam === 'project' ||
-      purposeParam === 'manufacturing' ||
       purposeParam === 'stock'
     ) {
       setPurpose(purposeParam)
@@ -274,10 +267,6 @@ export default function PurchaseOrderForm() {
     variables: { includeAll: true, limit: 100 },
     skip: purpose !== 'project',
   })
-  const { data: mosData } = useQuery<ManufacturingOrdersQuery, ManufacturingOrdersQueryVariables>(MANUFACTURING_ORDERS_QUERY, {
-    variables: {},
-    skip: purpose !== 'manufacturing',
-  })
   const { data: employeesData } = useQuery<EmployeesQuery, EmployeesQueryVariables>(EMPLOYEES_QUERY, { variables: { is_active: true } })
   const { data: branchesData } = useQuery<CompanyBranchesQuery, CompanyBranchesQueryVariables>(COMPANY_BRANCHES_QUERY, {
     variables: { companyId: currentCompanyId },
@@ -296,7 +285,6 @@ export default function PurchaseOrderForm() {
     analyticAccountId?: string | null
     analyticAccountName?: string | null
   }[] = projectsData?.projects?.data ?? []
-  const mos = mosData?.manufacturingOrders ?? []
   const employees: {
     id: string
     first_name: string
@@ -340,18 +328,6 @@ export default function PurchaseOrderForm() {
       setForm((f) => ({ ...f, analytic_account_id: analyticAccountId }))
     }
   }, [linkedProjectId, projects])
-
-  // Auto-set analytic account when MO is selected
-  useEffect(() => {
-    if (!linkedMoId || mos.length === 0) return
-    const mo = mos.find(
-      (m) => m.id === linkedMoId,
-    )
-    const analyticAccountId = mo?.project_analytic_account_id
-    if (analyticAccountId) {
-      setForm((f) => ({ ...f, analytic_account_id: analyticAccountId }))
-    }
-  }, [linkedMoId, mos])
 
   // Each line can request its own currency, and no FX conversion happens at
   // this stage — so summing raw amounts across lines priced in different
@@ -417,10 +393,6 @@ export default function PurchaseOrderForm() {
       addToast({ type: 'error', message: 'Please select who will receive this PO' })
       return
     }
-    if (purpose === 'manufacturing' && !linkedMoId) {
-      addToast({ type: 'error', message: 'Please select a manufacturing order' })
-      return
-    }
     if (branches.length > 0 && !form.branch_id) {
       addToast({ type: 'error', message: 'Please select a branch' })
       return
@@ -439,7 +411,6 @@ export default function PurchaseOrderForm() {
         assigned_receiver_id: form.assigned_receiver_id || undefined,
         branch_id: form.branch_id || undefined,
         linkedProjectId: purpose === 'project' ? linkedProjectId || undefined : undefined,
-        linkedMoId: purpose === 'manufacturing' ? linkedMoId || undefined : undefined,
         lines: lines
           .filter((l) => l.description || l.product_id)
           .map((l) => ({
@@ -571,7 +542,6 @@ export default function PurchaseOrderForm() {
   ]
 
   const linkedProject = projects.find((p) => p.id === linkedProjectId)
-  const linkedMo = mos.find((m: { id: string; mo_number: string }) => m.id === linkedMoId)
 
   return (
     <div style={{ padding: '24px' }}>
@@ -630,12 +600,11 @@ export default function PurchaseOrderForm() {
                     label="Purchase Purpose"
                     value={purpose}
                     onChange={(e) => {
-                      setPurpose(e.target.value as 'stock' | 'project' | 'manufacturing')
+                      setPurpose(e.target.value as 'stock' | 'project')
                     }}
                   >
                     <option value="stock">General Stock</option>
                     <option value="project">Project Supply</option>
-                    <option value="manufacturing">Manufacturing / BOM</option>
                   </Select>
                 </div>
                 {purpose === 'project' && (
@@ -678,26 +647,6 @@ export default function PurchaseOrderForm() {
                         This company has no inventory of its own.
                       </div>
                     )}
-                  </div>
-                )}
-                {purpose === 'manufacturing' && (
-                  <div style={{ minWidth: 0 }}>
-                    <Select field
-                      label="Manufacturing Order"
-                      value={linkedMoId}
-                      onChange={(e) => {
-                        setLinkedMoId(e.target.value)
-                      }}
-                      required
-                    >
-                      <option value="">Select MO…</option>
-                      {mos.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.mo_number}
-                          {m.product_name ? ` — ${m.product_name}` : ''}
-                        </option>
-                      ))}
-                    </Select>
                   </div>
                 )}
               </div>
@@ -988,15 +937,8 @@ export default function PurchaseOrderForm() {
                       {linkedProject?.code ?? '— not selected —'}
                     </strong>
                   </>
-                ) : purpose === 'manufacturing' ? (
-                  <>
-                    For manufacturing order{' '}
-                    <strong style={{ color: theme.textPrimary }}>
-                      {linkedMo?.mo_number ?? '— not selected —'}
-                    </strong>
-                  </>
                 ) : (
-                  'General stock purchase — not linked to a project or MO'
+                  'General stock purchase — not linked to a project'
                 )}
               </div>
               {form.currency_code !== baseCurrency && (

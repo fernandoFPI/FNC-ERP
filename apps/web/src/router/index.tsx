@@ -104,6 +104,8 @@ const PurchaseOrderDetail = lazy(
   () => import('../pages/procurement/purchase-orders/PurchaseOrderDetail'),
 )
 const MyQueuePage = lazy(() => import('../pages/procurement/queue/MyQueuePage'))
+const FactoryJobsPage = lazy(() => import('../pages/procurement/factory-jobs/FactoryJobsPage'))
+const FactoryJobDetail = lazy(() => import('../pages/procurement/factory-jobs/FactoryJobDetail'))
 const ReceiptForm = lazy(() => import('../pages/procurement/receipts/ReceiptForm'))
 const POReturnForm = lazy(() => import('../pages/procurement/purchase-orders/POReturnForm'))
 const POReturnDetail = lazy(() => import('../pages/procurement/purchase-orders/POReturnDetail'))
@@ -118,28 +120,6 @@ const ContractDetail = lazy(() => import('../pages/projects/contracts/ContractDe
 const ContractForm = lazy(() => import('../pages/projects/contracts/ContractForm'))
 const InvoicesPage = lazy(() => import('../pages/projects/invoices/InvoicesPage'))
 const InvoiceDetail = lazy(() => import('../pages/projects/invoices/InvoiceDetail'))
-
-// Manufacturing
-const ManufacturingLayout = lazy(() => import('../pages/manufacturing/ManufacturingLayout'))
-const WorkCentersPage = lazy(() => import('../pages/manufacturing/work-centers/WorkCentersPage'))
-const BOMsPage = lazy(() => import('../pages/manufacturing/boms/BOMsPage'))
-const BOMForm = lazy(() => import('../pages/manufacturing/boms/BOMForm'))
-const BOMDetail = lazy(() => import('../pages/manufacturing/boms/BOMDetail'))
-const ManufacturingOrdersPage = lazy(
-  () => import('../pages/manufacturing/orders/ManufacturingOrdersPage'),
-)
-const ManufacturingOrderForm = lazy(
-  () => import('../pages/manufacturing/orders/ManufacturingOrderForm'),
-)
-const ManufacturingOrderDetail = lazy(
-  () => import('../pages/manufacturing/orders/ManufacturingOrderDetail'),
-)
-const ManufacturingRequestsPage = lazy(
-  () => import('../pages/manufacturing/requests/ManufacturingRequestsPage'),
-)
-const ManufacturingRequestDetail = lazy(
-  () => import('../pages/manufacturing/requests/ManufacturingRequestDetail'),
-)
 
 // Rental
 const RentalLayout = lazy(() => import('../pages/rental/RentalLayout'))
@@ -621,6 +601,8 @@ export const router = createBrowserRouter([
             element: <Navigate to="/procurement/queue?filter=approval" replace />,
           },
           { path: 'queue', element: withPerm('procurement.po.view', <MyQueuePage />) },
+          { path: 'factory-jobs', element: withPerm('procurement.po.view', <FactoryJobsPage />) },
+          { path: 'factory-jobs/:id', element: withPerm('procurement.po.view', <FactoryJobDetail />) },
           // Legacy redirect — PO Positions moved to Settings
           { path: 'positions', element: <Navigate to="/settings/users/po-positions" replace /> },
         ],
@@ -722,46 +704,6 @@ export const router = createBrowserRouter([
           },
           { path: 'invoices', element: withPerm('projects.invoices.view', <InvoicesPage />) },
           { path: 'invoices/:id', element: withPerm('projects.invoices.view', <InvoiceDetail />) },
-        ],
-      },
-
-      // Manufacturing
-      {
-        path: '/manufacturing',
-        element: withPerm('manufacturing.orders.view', <ManufacturingLayout />),
-        children: [
-          { index: true, element: <Navigate to="/manufacturing/orders" replace /> },
-          {
-            path: 'work-centers',
-            element: withPerm('manufacturing.work_centers.view', <WorkCentersPage />),
-          },
-          { path: 'boms', element: withPerm('manufacturing.boms.view', <BOMsPage />) },
-          { path: 'boms/new', element: withPerm('manufacturing.boms.edit', <BOMForm />, 'edit') },
-          { path: 'boms/:id', element: withPerm('manufacturing.boms.view', <BOMDetail />) },
-          {
-            path: 'boms/:id/edit',
-            element: withPerm('manufacturing.boms.edit', <BOMForm />, 'edit'),
-          },
-          {
-            path: 'orders',
-            element: withPerm('manufacturing.orders.view', <ManufacturingOrdersPage />),
-          },
-          {
-            path: 'orders/new',
-            element: withPerm('manufacturing.orders.edit', <ManufacturingOrderForm />, 'edit'),
-          },
-          {
-            path: 'orders/:id',
-            element: withPerm('manufacturing.orders.view', <ManufacturingOrderDetail />),
-          },
-          {
-            path: 'requests',
-            element: withPerm('manufacturing.orders.view', <ManufacturingRequestsPage />),
-          },
-          {
-            path: 'requests/:id',
-            element: withPerm('manufacturing.orders.view', <ManufacturingRequestDetail />),
-          },
         ],
       },
 

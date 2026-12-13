@@ -51,7 +51,6 @@ const MODULE_OPTIONS = [
   { value: 'finance', get label() { return i18n.t('admin.userDetail.finance', { defaultValue: "Finance" }) } },
   { value: 'hr', get label() { return i18n.t('admin.userDetail.hr', { defaultValue: "HR" }) } },
   { value: 'projects', get label() { return i18n.t('admin.userDetail.projects', { defaultValue: "Projects" }) } },
-  { value: 'manufacturing', get label() { return i18n.t('admin.userDetail.manufacturing', { defaultValue: "Manufacturing" }) } },
   { value: 'rental', get label() { return i18n.t('admin.userDetail.rental', { defaultValue: "Rental" }) } },
   { value: 'reporting', get label() { return i18n.t('admin.userDetail.reporting', { defaultValue: "Reporting" }) } },
   { value: 'inventory', get label() { return i18n.t('admin.userDetail.inventory', { defaultValue: "Inventory" }) } },

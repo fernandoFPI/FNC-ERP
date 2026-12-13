@@ -76,10 +76,6 @@ afterAll(async () => {
     [TEST_COMPANY_ID],
   )
   await pool.query(
-    `DELETE FROM manufacturing_orders WHERE project_id IN (SELECT id FROM projects WHERE company_id=$1 AND code LIKE 'TEST-INV-%')`,
-    [TEST_COMPANY_ID],
-  )
-  await pool.query(
     `DELETE FROM project_material_issue_lines WHERE issue_id IN (
        SELECT id FROM project_material_issues WHERE project_id IN (SELECT id FROM projects WHERE company_id=$1 AND code LIKE 'TEST-INV-%')
      )`,
@@ -336,42 +332,6 @@ describe('Invoice preview', () => {
     expect(parseFloat(body.totals.gross_total)).toBeCloseTo(400_000, 0)
   })
 
-  it('cost-plus preview returns all uninvoiced MOs', async () => {
-    // Insert a completed MO linked to this project
-    const prodRes = await pool.query<{ id: string }>(
-      `SELECT id FROM products WHERE company_id=$1 LIMIT 1`,
-      [TEST_COMPANY_ID],
-    )
-    const productId = prodRes.rows[0]?.['id']
-    if (!productId) return // Skip if no products seeded
-
-    await pool.query(
-      `INSERT INTO manufacturing_orders
-         (company_id, project_id, finished_product_id, mo_number, status,
-          qty_planned, qty_produced, actual_cost, dispatch_type, created_by)
-       VALUES ($1,$2,$3,'MO-INV-TEST-001','completed',10,10,500000,'internal',$4)
-       ON CONFLICT DO NOTHING`,
-      [TEST_COMPANY_ID, projectId, productId, userId],
-    )
-
-    const res = await request(app)
-      .post('/projects/invoices/preview')
-      .set('Authorization', `Bearer ${token}`)
-      .send({
-        contract_id: contractId,
-        billing_method: 'cost_plus',
-        include_mos: true,
-        include_pos: false,
-        include_stock_issues: false,
-        include_rental: false,
-        default_margin_pct: 0.15,
-      })
-    expect(res.status).toBe(200)
-    const body = res.body.data ?? res.body
-    const moLine = (body.lines as Array<{ source_type: string }>).find(l => l.source_type === 'manufacturing_order')
-    expect(moLine).toBeTruthy()
-  })
-
   it('lump sum preview returns full contract value', async () => {
     const cRes = await request(app)
       .post('/projects/contracts')
@@ -474,53 +434,6 @@ describe('Invoice creation', () => {
     expect(net).toBeCloseTo(gross - retention, 2)
   })
 
-  it('MO summarised mode shows only finished product', async () => {
-    const prodRes = await pool.query<{ id: string }>(
-      `SELECT id FROM products WHERE company_id=$1 LIMIT 1`, [TEST_COMPANY_ID],
-    )
-    const productId = prodRes.rows[0]?.['id']
-    if (!productId) return
-
-    const preview = await request(app)
-      .post('/projects/invoices/preview')
-      .set('Authorization', `Bearer ${token}`)
-      .send({
-        contract_id: contractId,
-        billing_method: 'cost_plus',
-        include_mos: true,
-        include_pos: false,
-        include_stock_issues: false,
-        include_rental: false,
-        default_margin_pct: 0,
-        display_mode: 'summarised',
-      })
-    if (preview.status === 200) {
-      const body = preview.body.data ?? preview.body
-      const moLines = (body.lines as Array<{ source_type: string; mo_components?: unknown }>)
-        .filter(l => l.source_type === 'manufacturing_order')
-      for (const l of moLines) {
-        expect(l.mo_components).toBeUndefined()
-      }
-    }
-  })
-
-  it('MO detailed mode includes component breakdown in mo_components', async () => {
-    const preview = await request(app)
-      .post('/projects/invoices/preview')
-      .set('Authorization', `Bearer ${token}`)
-      .send({
-        contract_id: contractId,
-        billing_method: 'cost_plus',
-        include_mos: true,
-        include_pos: false,
-        include_stock_issues: false,
-        include_rental: false,
-        default_margin_pct: 0,
-        display_mode: 'detailed',
-      })
-    // Just verify the endpoint accepts detailed mode without error
-    expect([200, 200]).toContain(preview.status)
-  })
 })
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -665,20 +578,6 @@ describe('Invoice payments', () => {
 
 // ─────────────────────────────────────────────────────────────────────────────
 describe('Double invoicing prevention', () => {
-  it('completed MO marked is_invoiced=true does not appear in available costs', async () => {
-    // Mark an MO as invoiced directly
-    await pool.query(
-      `UPDATE manufacturing_orders SET is_invoiced=true WHERE project_id=$1 AND mo_number='MO-INV-TEST-001'`,
-      [projectId],
-    )
-    const res = await request(app)
-      .get(`/projects/invoices/${invoiceId}/available-costs?source_type=manufacturing_order`)
-      .set('Authorization', `Bearer ${token}`)
-    const mos = res.body.data?.manufacturing_orders ?? res.body.manufacturing_orders ?? []
-    const found = (mos as Array<{ mo_number?: string }>).some(m => m.mo_number === 'MO-INV-TEST-001')
-    expect(found).toBe(false)
-  })
-
   it('cancelled invoice reverses is_invoiced flags on all source lines', async () => {
     // Create a draft invoice to cancel (milestone billing on a new milestone)
     const newMilestone = await request(app)

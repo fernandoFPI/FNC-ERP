@@ -414,7 +414,7 @@ const informationalTours: Record<string, { title: string; steps: DriveStep[] }> 
             'You do not manually enter costs into a project. They arrive automatically when someone references the <strong>project code</strong> on:<br/><br/>' +
             '• <strong>Purchase Orders</strong> — purpose set to "Project Supply"<br/>' +
             "• <strong>AP invoices</strong> — cost allocation line referencing this project's analytic account<br/>" +
-            '• <strong>Manufacturing orders</strong> — when materials are issued for this project<br/><br/>' +
+            '• <strong>Store Outs</strong> — when stock is issued to this project<br/><br/>' +
             'The Budget tab updates in real time as transactions are posted.',
         },
       },
@@ -1070,7 +1070,7 @@ const informationalTours: Record<string, { title: string; steps: DriveStep[] }> 
         popover: {
           title: '✅ Inventory Tour Complete',
           description:
-            'Stock movements are created automatically by:<br/>• Goods receipts on purchase orders<br/>• Manufacturing material issues and completions<br/>• Inter-company stock transfers<br/><br/>Manual movements (transfers, adjustments) require Inventory permission. Click <strong>Done ✓</strong> to exit.',
+            'Stock movements are created automatically by:<br/>• Goods receipts on purchase orders<br/>• Store Outs (material issues to a project)<br/>• Inter-company stock transfers<br/><br/>Manual movements (transfers, adjustments) require Inventory permission. Click <strong>Done ✓</strong> to exit.',
         },
       },
     ],
@@ -1211,55 +1211,6 @@ const informationalTours: Record<string, { title: string; steps: DriveStep[] }> 
           title: '✅ Leave Tour Complete',
           description:
             'Approved leave days appear as <strong>yellow blocks</strong> on the attendance calendar and are included in the monthly KPI summary.<br/><br/>Unpaid leave deducts from the payroll calculation automatically — no manual payroll adjustment needed.<br/><br/>Click <strong>Done ✓</strong> to exit.',
-        },
-      },
-    ],
-  },
-
-  // ── Manufacturing ────────────────────────────────────────────────────────────
-  manufacturing: {
-    title: 'Manufacturing',
-    steps: [
-      {
-        popover: {
-          title: '🏭 Manufacturing — Walkthrough',
-          description:
-            'The Manufacturing module manages production orders — converting raw materials from inventory into finished goods. It uses Bills of Materials (BOMs) to define what goes into each product. Press <strong>Next →</strong> to continue.',
-        },
-      },
-      {
-        popover: {
-          title: 'Step 1 — Define a Bill of Materials',
-          description:
-            'Go to <strong>Manufacturing → Bills of Materials → New BOM</strong>.<br/><br/>Set:<br/>• <strong>Finished product</strong> — the item being produced<br/>• <strong>Quantity produced</strong> — e.g., this BOM makes 1 unit<br/>• <strong>Raw material lines</strong> — each raw material with quantity per finished unit<br/>• <strong>Yield %</strong> — accounts for expected waste (e.g., 95% yield = 5% of materials expected as scrap)<br/><br/>BOMs can be versioned — create a new version when the recipe changes.',
-        },
-      },
-      {
-        popover: {
-          title: 'Step 2 — Create a production order',
-          description:
-            'Go to <strong>Manufacturing → Orders → New Order</strong>.<br/><br/>Select:<br/>• <strong>Finished product</strong> and <strong>quantity to produce</strong><br/>• <strong>BOM version</strong> to use<br/>• <strong>Planned start date</strong><br/><br/>The system calculates the <strong>required raw materials</strong> and checks current stock levels. If stock is insufficient, it shows how much is available vs needed per material.',
-        },
-      },
-      {
-        popover: {
-          title: 'Step 3 — Issue raw materials',
-          description:
-            'When production starts, click <strong>Issue Materials</strong>.<br/><br/>This deducts the raw material quantities from the source warehouse location and moves them to the production Work-In-Progress (WIP) location.<br/><br/>The inventory movements are logged automatically. If less material is available than required, the system warns you and allows partial issuance.',
-        },
-      },
-      {
-        popover: {
-          title: 'Step 4 — Complete production',
-          description:
-            "When manufacturing finishes, click <strong>Complete</strong>.<br/><br/>The system:<br/>• Adds the finished goods quantity to the finished goods warehouse<br/>• Posts the production cost: materials issued + any direct labour costs<br/>• Updates the finished product's <strong>unit cost</strong> based on this production run<br/><br/>The production order is now Completed and locked.",
-        },
-      },
-      {
-        popover: {
-          title: '✅ Manufacturing Tour Complete',
-          description:
-            'Production costs feed directly into inventory valuation — the finished goods appear on the Balance Sheet at their production cost.<br/><br/>Link a production order to a <strong>Purchase Order</strong> using the PO\'s "Manufacturing / BOM" purpose to automatically track purchased materials against this order.<br/><br/>Click <strong>Done ✓</strong> to exit.',
         },
       },
     ],

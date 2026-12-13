@@ -41,7 +41,6 @@
       requisitionId: ID!
       overrides: [LineProductOverrideInput!]!
     ): [POLineAvailability!]!
-    moMissingComponents(moId: ID!): [MOComponentStatus!]!
 
     # Procurement
     vendors: [Vendor]
@@ -110,12 +109,6 @@
     # Projects
     projects(status: [String], projectType: String, projectManagerId: ID, search: String, page: Int, limit: Int, includeAll: Boolean, myProjectsOnly: Boolean): ProjectList!
     project(id: ID!): Project
-
-    # Manufacturing
-    manufacturingOrders(status: String, projectId: ID, page: Int, limit: Int): [ManufacturingOrder!]!
-    boms(finishedProductId: ID, isActive: Boolean, allCompanies: Boolean): [BOM!]!
-    manufacturingRequests(projectId: ID, status: String, companyId: ID): [ManufacturingRequest!]!
-    manufacturingRequest(id: ID!): ManufacturingRequest
 
     # Rental
     equipmentAssets(status: String, category: String): [EquipmentAsset!]!
@@ -196,6 +189,7 @@
     # inventory check and no pricing step; the Est. Unit Price typed at creation is the price. Refused for any
     # other purpose, and a direct supply is refused at submitRequisitionToInventoryCheck.
     submitRequisitionDirectSupply(id: ID!, notes: String): Requisition!
+    submitRequisitionFactoryJob(id: ID!, notes: String): Requisition!
     confirmRequisitionInventoryCheck(id: ID!, lineStockQtys: [StockConfirmLineInput!]!, notes: String): Requisition!
     # The store keeper double-checked an item's Cost for this requisition: its 30-day clock restarts (products.cost_confirmed_at).
     # Store Keeper of the requisition or an admin; the product must be on one of the requisition's lines.
@@ -377,14 +371,6 @@
     assignPOPosition(input: POPositionInput!): POPositionAssignment!
     removePOPosition(id: ID!): Boolean!
 
-
-    # Manufacturing Requests
-    createManufacturingRequest(input: ManufacturingRequestInput!): ManufacturingRequest!
-    submitManufacturingRequest(id: ID!): ManufacturingRequest!
-    approveManufacturingRequest(id: ID!): ManufacturingRequest!
-    rejectManufacturingRequest(id: ID!, reason: String!): ManufacturingRequest!
-    cancelManufacturingRequest(id: ID!): ManufacturingRequest!
-    createMOFromRequest(requestId: ID!, bomId: ID!, workCenterId: ID, scheduledStart: String, scheduledEnd: String): ManufacturingRequest!
 
     # HR – Employees
     createEmployee(input: EmployeeInput!): Employee
@@ -1309,67 +1295,6 @@
     pagination: PaginationMeta!
   }
 
-  type ManufacturingOrder {
-    id: ID!
-    mo_number: String!
-    status: String!
-    qty_planned: String!
-    qty_produced: String!
-    planned_cost: String!
-    actual_cost: String!
-    dispatch_type: String!
-    product_name: String
-    project_analytic_account_id: ID
-    created_at: String!
-  }
-
-  type ManufacturingRequest {
-    id: ID!
-    requestNumber: String!
-    projectId: String!
-    projectName: String
-    requestingCompanyId: String!
-    requestingCompanyName: String
-    productId: String
-    productName: String
-    productSku: String
-    qtyRequested: Float!
-    requiredDate: String
-    description: String
-    status: String!
-    requestedBy: String!
-    requestedByName: String
-    approvedBy: String
-    approvedByName: String
-    approvedAt: String
-    rejectionReason: String
-    moId: String
-    moNumber: String
-    actualCost: Float
-    currencyCode: String!
-    notes: String
-    createdAt: String!
-  }
-
-  input ManufacturingRequestInput {
-    projectId: String!
-    productId: String
-    qtyRequested: Float!
-    requiredDate: String
-    description: String
-    notes: String
-  }
-
-  type BOM {
-    id: ID!
-    company_id: ID!
-    finished_product_id: ID!
-    product_name: String
-    version: String!
-    qty_produced: String!
-    is_active: Boolean!
-  }
-
   type EquipmentAsset {
     id: ID!
     asset_number: String!
@@ -1573,7 +1498,6 @@
     taxPct: Float!
     taxAmount: Float!
     lineTotal: Float!
-    moComponents: [MOComponent]
     # Review flag raised when an approver rejected the invoice with this line ticked (migration 313):
     # open until the invoice is submitted again, then waiting for the approver to confirm the fix.
     flagReason: String
@@ -1581,13 +1505,6 @@
     flaggedByName: String
     flagAddressedAt: String
     flagResolvedAt: String
-  }
-
-  type MOComponent {
-    productName: String!
-    qty: Float!
-    unitCost: Float!
-    totalCost: Float!
   }
 
   type InvoicePayment {
@@ -1999,18 +1916,9 @@
 
   type AvailableCosts {
     milestones: [ProjectMilestone!]!
-    manufacturing_orders: [AvailableMO!]!
     purchase_orders: [AvailablePO!]!
     stock_issues: [AvailableStockIssue!]!
     rental: [AvailableRental!]!
-  }
-
-  type AvailableMO {
-    id: ID!
-    mo_number: String!
-    product_name: String!
-    qty_produced: Float!
-    actual_cost: Float!
   }
 
   type AvailablePO {
@@ -3086,7 +2994,6 @@
     purpose: String
     delivery_destination: String
     linkedProjectId: ID
-    linkedMoId: ID
     projectCode: String
     projectName: String
     # Set only when this PO was forked from a requisition (finishBuyingRequisition) —
@@ -3141,9 +3048,10 @@
     project_id: ID
     projectName: String
     projectCode: String
-    linked_mo_id: ID
-    linkedMoNumber: String
     purpose: String
+    # A factory job (purpose factory_job, migration 352): the company that fulfils it, and its name. Null for every other purpose.
+    fulfilling_company_id: ID
+    fulfilling_company_name: String
     delivery_destination: String
     # Why the requisition is needed, in the creator's words (migration 342); null on older ones and on purposes that are not asked for it
     reason: String
@@ -3414,11 +3322,6 @@
     # older browser tab gets the sentence "Write the purpose of this requisition" instead of a validation error.
     reason: String
     expected_delivery_date: String
-    # G1 Phase 3 — third call-site migration (Manufacturing Order); mirrors
-    # PurchaseOrder.linkedMoId, propagated onto the forked child PO by
-    # finishBuyingRequisition so the existing MO-consumption-on-receipt
-    # logic keeps working unchanged.
-    linked_mo_id: ID
     lines: [RequisitionLineInput!]!
   }
 
@@ -3476,17 +3379,6 @@
     productId: ID!
   }
 
-  type MOComponentStatus {
-    bomLineId: ID!
-    componentProductId: ID!
-    productName: String
-    uom: String
-    qtyRequired: Float!
-    qtyOnHand: Float!
-    qtyAvailable: Float!
-    qtyShortfall: Float!
-    hasSufficientStock: Boolean!
-  }
 
   input POLineInput {
     product_id: ID
@@ -3510,7 +3402,6 @@
     delivery_destination: String
     priority: String
     linkedProjectId: ID
-    linkedMoId: ID
     branch_id: ID
     lines: [POLineInput!]!
   }
@@ -4645,140 +4536,6 @@
     sourceId: ID
   }
 
-  # ── Phase 4: Manufacturing ───────────────────────────────────
-
-  type WorkCenter {
-    id: ID!
-    code: String!
-    name: String!
-    capacity_hours_per_day: Float!
-    cost_per_hour: Float!
-    currency_code: String!
-    is_active: Boolean!
-  }
-
-  extend type BOM {
-    notes: String
-    lines: [BOMLine!]
-  }
-
-  type BOMLine {
-    id: ID!
-    sequence: Int!
-    component_product_id: ID!
-    component_name: String
-    qty: Float!
-    uom: String!
-    unit_cost: Float
-  }
-
-  extend type ManufacturingOrder {
-    bom_id: ID
-    bom_version: String
-    work_center_id: ID
-    work_center_name: String
-    project_id: ID
-    project_name: String
-    scheduled_start: String
-    scheduled_end: String
-    actual_start: String
-    actual_end: String
-    notes: String
-    created_by_email: String
-    lines: [MOLine!]
-  }
-
-  type MOLine {
-    id: ID!
-    component_product_id: ID!
-    component_name: String
-    qty_planned: Float!
-    qty_consumed: Float!
-    unit_cost: Float!
-    total_cost: Float!
-  }
-
-  input WorkCenterInput {
-    code: String!
-    name: String!
-    capacity_hours_per_day: Float!
-    cost_per_hour: Float!
-    currency_code: String
-    is_active: Boolean
-  }
-
-  input BOMInput {
-    finished_product_id: ID!
-    version: String!
-    qty_produced: Float!
-    name: String
-    notes: String
-    lines: [BOMLineInput!]!
-  }
-
-  input BOMLineInput {
-    component_product_id: ID!
-    qty: Float!
-    uom: String!
-    unit_cost: Float
-    sequence: Int
-  }
-
-  input MOInput {
-    bom_id: ID!
-    qty_planned: Float!
-    work_center_id: ID
-    project_id: ID
-    scheduled_start: String
-    scheduled_end: String
-    notes: String
-  }
-
-  input MOCompletionInput {
-    qty_produced: Float!
-    actual_cost: Float
-    lines: [MOLineConsumedInput!]
-    notes: String
-  }
-
-  input MOLineConsumedInput {
-    component_product_id: ID!
-    qty_consumed: Float!
-    unit_cost: Float
-    # Optional — which stock location to deduct this component from. If
-    # omitted, the resolver auto-picks whichever warehouse currently holds
-    # the most of this product; if none has any on hand, it now requires
-    # this to be set explicitly rather than silently guessing a default.
-    source_location_id: ID
-  }
-
-  extend type Query {
-    workCenters(isActive: Boolean, allCompanies: Boolean): [WorkCenter!]!
-    bom(id: ID!): BOM
-    manufacturingOrder(id: ID!): ManufacturingOrder
-    moCostAnalysis(moId: ID!): MOCostAnalysis!
-  }
-
-  type MOCostAnalysis {
-    plannedCost: Float!
-    actualCost: Float!
-    variance: Float!
-    variancePct: Float!
-    componentBreakdown: [CostSegment!]!
-  }
-
-  extend type Mutation {
-    createWorkCenter(input: WorkCenterInput!): WorkCenter!
-    updateWorkCenter(id: ID!, input: WorkCenterInput!): WorkCenter!
-    createBOM(input: BOMInput!): BOM!
-    updateBOM(id: ID!, input: BOMInput!): BOM!
-    createManufacturingOrder(input: MOInput!): ManufacturingOrder!
-    confirmMO(id: ID!): ManufacturingOrder!
-    startMO(id: ID!): ManufacturingOrder!
-    completeMO(id: ID!, input: MOCompletionInput!): ManufacturingOrder!
-    cancelMO(id: ID!, notes: String): ManufacturingOrder!
-  }
-
   # ── Phase 4: Equipment Rental ────────────────────────────────
 
   extend type EquipmentAsset {
@@ -5016,7 +4773,7 @@
     eliminated: Float!
   }
 
-  type CompanyRef { id: ID! name: String! requires_jobsite_delivery: Boolean }
+  type CompanyRef { id: ID! name: String! requires_jobsite_delivery: Boolean is_central_warehouse: Boolean }
 
   type ConsolidatedPLResult {
     rows: [ConsolidatedRow!]!
@@ -7200,5 +6957,148 @@
     entityChanged(companyId: ID!, entityType: String!): EntityChangedEvent!
     "Fires when a record's edit lock is acquired, released, or expires. lock is null when the record just became unlocked."
     lockChanged(entityType: String!, entityId: ID!): LockChangedEvent!
+  }
+
+  # Factory jobs (playbook #175, migration 353): the factory's side of a factory_job requisition the requester has approved.
+  type FactoryJobLine {
+    id: ID!
+    line_number: Int
+    description: String
+    product_name: String
+    sku: String
+    uom: String
+    qty: String!
+  }
+
+  type FactoryJobStockUse {
+    id: ID!
+    description: String
+    uom: String
+    qty: String!
+    unit_cost: String!
+    currency_code: String!
+    source_location_name: String
+  }
+
+  type FactoryJob {
+    id: ID!
+    job_number: String!
+    # pending_approval | approved | done | returned
+    status: String!
+    requisition_id: ID!
+    requisition_number: String
+    requester_company_id: ID!
+    requester_company_name: String
+    factory_company_id: ID!
+    project_code: String
+    project_name: String
+    reason: String
+    organizer_name: String
+    decided_by_name: String
+    decided_at: String
+    returned_reason: String
+    mirror_requisition_id: ID
+    mirror_requisition_number: String
+    mirror_requisition_status: String
+    done_by_name: String
+    done_at: String
+    created_at: String!
+    # whether the caller may approve, return and finish it (decided on the server)
+    caller_can_manage: Boolean!
+    lines: [FactoryJobLine!]
+    stock_use: [FactoryJobStockUse!]
+    # The invoice to the requester (slice 4): the factory sees it from the moment the job is done; the requester only once it is issued.
+    invoice: FactoryJobInvoice
+  }
+
+  type FactoryJobInvoiceLine {
+    id: ID!
+    # stock | purchase
+    kind: String!
+    description: String
+    uom: String
+    qty: String!
+    unit_cost: String
+    cost_amount: String!
+    currency_code: String!
+  }
+
+  type FactoryJobInvoiceTotal {
+    currency_code: String!
+    cost: String!
+    markup: String!
+    total: String!
+    # the markup as a percentage of this currency's cost (worked out on the server, for display)
+    markup_pct: String
+    # in 'total' mode, the final total factory finance typed for this currency
+    set_total: String
+  }
+
+  input FactoryJobInvoiceTotalInput {
+    currencyCode: String!
+    total: String!
+  }
+
+  type FactoryJobInvoiceTransaction {
+    id: ID!
+    reference: String
+    currency_code: String!
+    amount: String!
+    status: String!
+  }
+
+  type FactoryJobInvoice {
+    id: ID!
+    invoice_number: String!
+    # draft | issued | accepted
+    status: String!
+    job_id: ID!
+    job_number: String
+    # one percentage on the whole invoice; null until factory finance sets it
+    markup_pct: String
+    # percent | total: how the markup was given (one percentage, or a final total per currency)
+    markup_mode: String!
+    # whether the markup is decided (a percentage, 0 included, or a total for every currency): what issuing needs
+    markup_set: Boolean!
+    rejected_reason: String
+    rejected_at: String
+    issued_at: String
+    accepted_at: String
+    # decided on the server: factory finance may set the markup and issue a draft; the requester's finance may accept or reject an issued one
+    caller_can_edit: Boolean!
+    caller_can_decide: Boolean!
+    lines: [FactoryJobInvoiceLine!]!
+    totals: [FactoryJobInvoiceTotal!]!
+    transactions: [FactoryJobInvoiceTransaction!]!
+  }
+
+  extend type Query {
+    "The factory's jobs (members of the factory company only), newest first; optionally one status."
+    factoryJobs(status: String): [FactoryJob!]!
+    "One job: for the factory's people and, read only, for the requester's."
+    factoryJob(id: ID!): FactoryJob
+    "The live job of a factory job requisition (or its latest returned one), for either company's people."
+    factoryJobForRequisition(requisitionId: ID!): FactoryJob
+    "The invoice of a done job: the factory sees it always, the requester only once it is issued."
+    factoryJobInvoice(jobId: ID!): FactoryJobInvoice
+  }
+
+  extend type Mutation {
+    "The factory accepts a job. Whatever must be bought becomes the factory's own requisition."
+    approveFactoryJob(id: ID!): FactoryJob!
+    "The factory sends a job it has not accepted back to the requester's organizer review, with a reason."
+    returnFactoryJob(id: ID!, reason: String!): FactoryJob!
+    "The factory finishes the work: the stock it used leaves its shelves, the requisition completes and a draft invoice to the requester is made."
+    completeFactoryJob(id: ID!): FactoryJob!
+    "Factory finance sets the one markup percent on a draft invoice (0 for none)."
+    setFactoryJobInvoiceMarkup(id: ID!, markupPct: String!): FactoryJobInvoice!
+    "Factory finance sets the FINAL TOTAL of every currency on a draft invoice instead of a percentage; none may be below its cost."
+    setFactoryJobInvoiceTotals(id: ID!, totals: [FactoryJobInvoiceTotalInput!]!): FactoryJobInvoice!
+    "Factory finance issues a draft invoice to the requester."
+    issueFactoryJobInvoice(id: ID!): FactoryJobInvoice!
+    "The requester accepts an issued invoice: one inter-company transaction per currency, tagged to its project."
+    acceptFactoryJobInvoice(id: ID!): FactoryJobInvoice!
+    "The requester rejects an issued invoice with a reason; it goes back to factory finance as a draft."
+    rejectFactoryJobInvoice(id: ID!, reason: String!): FactoryJobInvoice!
   }
 `

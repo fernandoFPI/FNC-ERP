@@ -104,8 +104,6 @@ export const REQUISITION_QUERY = gql`
       project_id
       projectName
       projectCode
-      linked_mo_id
-      linkedMoNumber
       branch_id
       branch_name
       organizer_id
@@ -417,6 +415,16 @@ export const SUBMIT_REQUISITION_TO_INVENTORY_CHECK = gql`
 export const SUBMIT_REQUISITION_DIRECT_SUPPLY = gql`
   mutation SubmitRequisitionDirectSupply($id: ID!, $notes: String) {
     submitRequisitionDirectSupply(id: $id, notes: $notes) {
+      id
+      status
+    }
+  }
+`
+
+// Factory job: straight from draft to the approval (the owner approves it), no inventory check and no pricing step.
+export const SUBMIT_REQUISITION_FACTORY_JOB = gql`
+  mutation SubmitRequisitionFactoryJob($id: ID!, $notes: String) {
+    submitRequisitionFactoryJob(id: $id, notes: $notes) {
       id
       status
     }

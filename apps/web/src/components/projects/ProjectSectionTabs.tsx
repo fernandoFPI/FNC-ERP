@@ -1,6 +1,6 @@
 // The sections of a project tab as tabs (the shared project-tab frame, playbook #133 and #134). The keys in `primaryKeys` are tabs;
 // any other item is folded under a "More" tab that opens a short menu, and that tab shows the name of the section while one of them
-// is open. Procurement folds Manufacturing Requests and Store Out; Execution has no More tab (all six sections are tabs). Counts are
+// is open. Procurement folds Store Out; Execution has no More tab (all six sections are tabs). Counts are
 // the totals, as before.
 
 import { useTranslation } from 'react-i18next'

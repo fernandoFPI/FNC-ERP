@@ -7,7 +7,6 @@ import { render, screen, fireEvent } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import type * as ApolloClientModule from '@apollo/client'
 import { ThemeProvider } from '../../../../theme/ThemeContext'
-import { BOMS_QUERY } from '../../../../graphql/manufacturing'
 import { PRODUCTS_QUERY } from '../../../../graphql/inventory'
 import ProductsPage from '../ProductsPage'
 
@@ -51,7 +50,7 @@ function product(sku: string, over: Record<string, unknown> = {}) {
   }
 }
 
-// SKU-NORMAL sits in the Steel Store, SKU-LOW is below its reorder point and SKU-BOM is a manufactured product.
+// SKU-NORMAL sits in the Steel Store, SKU-LOW is below its reorder point and SKU-BOM is a third plain product.
 const PRODUCTS = [
   product('SKU-NORMAL', { sub_category: 'Steel Store' }),
   product('SKU-LOW', { reorder_point: '50', qty_on_hand: '5' }),
@@ -85,12 +84,6 @@ function mount() {
   mockUseQuery.mockImplementation((doc: unknown) => {
     if (doc === PRODUCTS_QUERY)
       return { data: { products: PRODUCTS }, loading: false, refetch: vi.fn() }
-    if (doc === BOMS_QUERY)
-      return {
-        data: { boms: [{ finished_product_id: 'id-SKU-BOM' }] },
-        loading: false,
-        refetch: vi.fn(),
-      }
     return { data: undefined, loading: false, refetch: vi.fn() }
   })
   return render(
@@ -185,15 +178,6 @@ describe('Products filters: open a product, come back', () => {
     expect(has('SKU-BOM')).toBe(false)
   })
 
-  it('keeps Manufactured Only: only the product with a BOM is listed after coming back', () => {
-    mount()
-    fireEvent.click(screen.getByText('Manufactured Only'))
-    openProductAndGoBack('Back button', 'SKU-BOM')
-    expect(has('SKU-BOM')).toBe(true)
-    expect(has('SKU-NORMAL')).toBe(false)
-    expect(has('SKU-LOW')).toBe(false)
-  })
-
   it('remembers a filter that was cleared, so you are never stuck with an old one', () => {
     mount()
     pick('All Category', 'Consumable')
@@ -221,7 +205,6 @@ describe('Products filters: open a product, come back', () => {
       category: 'raw_material',
       subCategory: 'Paint Store',
       showLowStock: 'false',
-      showHasBom: 'false',
     })
   })
 })

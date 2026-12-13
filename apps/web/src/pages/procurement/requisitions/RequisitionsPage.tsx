@@ -362,7 +362,7 @@ const PURPOSE_OPTIONS = [
   { value: 'stock', label: 'General Stock' },
   { value: 'project', label: 'Project Supply' },
   { value: 'direct_supply', label: 'Direct Supply' },
-  { value: 'manufacturing', label: 'Manufacturing / BOM' },
+  { value: 'factory_job', label: 'Factory Job' },
   { value: 'expense', label: 'Expense' },
   { value: 'advance', label: 'Advance' },
 ]

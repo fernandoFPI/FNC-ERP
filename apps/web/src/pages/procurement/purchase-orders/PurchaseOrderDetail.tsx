@@ -272,7 +272,6 @@ export interface PO {
   assigned_receiver_name?: string | null
   purpose?: string | null
   linkedProjectId?: string | null
-  linkedMoId?: string | null
   projectCode?: string | null
   projectName?: string | null
   branch_id?: string | null

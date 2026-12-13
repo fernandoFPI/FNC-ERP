@@ -5,7 +5,6 @@ import { seedChartOfAccounts } from './002_chart_of_accounts.js'
 import { seedStockLocations } from './003_stock_locations.js'
 import { seedFxRates } from './004_fx_rates.js'
 import { seedHR } from './005_hr_seed.js'
-import { seedManufacturing } from './006_manufacturing_seed.js'
 import { seedProjects } from './007_projects_seed.js'
 import { seedInvoicing } from './008_invoicing_seed.js'
 import { seedCompanyRoles } from './010_company_roles_seed.js'
@@ -72,7 +71,6 @@ async function runSeeds() {
     await seedStockLocations(client)
     await seedFxRates(client)
     await seedHR(client)
-    await seedManufacturing(client)
     // seedProjects/seedInvoicing temporarily disabled for the first production
     // seed run — both only ever create 2 fake sample projects (PRJ-NYK-001,
     // PRJ-NF-001) + matching demo contracts/invoices, unrelated to the real

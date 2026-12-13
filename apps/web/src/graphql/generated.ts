@@ -445,6 +445,87 @@ export type DepartmentReviewEmployeesQueryVariables = Exact<{ [key: string]: nev
 
 export type DepartmentReviewEmployeesQuery = { employees: Array<{ id: string, first_name: string, last_name: string, job_title: string | null, department_name: string | null, user_id: string | null } | null> | null };
 
+export type FactoryJobsQueryVariables = Exact<{
+  status?: string | null | undefined;
+}>;
+
+
+export type FactoryJobsQuery = { factoryJobs: Array<{ id: string, job_number: string, status: string, requisition_id: string, requisition_number: string | null, requester_company_name: string | null, project_code: string | null, project_name: string | null, created_at: string, caller_can_manage: boolean }> };
+
+export type FactoryJobQueryVariables = Exact<{
+  id: string | number;
+}>;
+
+
+export type FactoryJobQuery = { factoryJob: { id: string, job_number: string, status: string, requisition_id: string, requisition_number: string | null, requester_company_id: string, requester_company_name: string | null, factory_company_id: string, project_code: string | null, project_name: string | null, reason: string | null, organizer_name: string | null, decided_by_name: string | null, decided_at: string | null, returned_reason: string | null, mirror_requisition_id: string | null, mirror_requisition_number: string | null, mirror_requisition_status: string | null, done_by_name: string | null, done_at: string | null, created_at: string, caller_can_manage: boolean, lines: Array<{ id: string, line_number: number | null, description: string | null, product_name: string | null, sku: string | null, uom: string | null, qty: string }> | null, stock_use: Array<{ id: string, description: string | null, uom: string | null, qty: string, unit_cost: string, currency_code: string, source_location_name: string | null }> | null, invoice: { id: string, invoice_number: string, status: string, job_id: string, job_number: string | null, markup_pct: string | null, markup_mode: string, markup_set: boolean, rejected_reason: string | null, rejected_at: string | null, issued_at: string | null, accepted_at: string | null, caller_can_edit: boolean, caller_can_decide: boolean, lines: Array<{ id: string, kind: string, description: string | null, uom: string | null, qty: string, unit_cost: string | null, cost_amount: string, currency_code: string }>, totals: Array<{ currency_code: string, cost: string, markup: string, total: string, markup_pct: string | null, set_total: string | null }>, transactions: Array<{ id: string, reference: string | null, currency_code: string, amount: string, status: string }> } | null } | null };
+
+export type FactoryJobForRequisitionQueryVariables = Exact<{
+  requisitionId: string | number;
+}>;
+
+
+export type FactoryJobForRequisitionQuery = { factoryJobForRequisition: { id: string, job_number: string, status: string, returned_reason: string | null, caller_can_manage: boolean, factory_company_id: string } | null };
+
+export type ApproveFactoryJobMutationVariables = Exact<{
+  id: string | number;
+}>;
+
+
+export type ApproveFactoryJobMutation = { approveFactoryJob: { id: string, status: string } };
+
+export type ReturnFactoryJobMutationVariables = Exact<{
+  id: string | number;
+  reason: string;
+}>;
+
+
+export type ReturnFactoryJobMutation = { returnFactoryJob: { id: string, status: string } };
+
+export type CompleteFactoryJobMutationVariables = Exact<{
+  id: string | number;
+}>;
+
+
+export type CompleteFactoryJobMutation = { completeFactoryJob: { id: string, status: string } };
+
+export type SetFactoryJobInvoiceMarkupMutationVariables = Exact<{
+  id: string | number;
+  markupPct: string;
+}>;
+
+
+export type SetFactoryJobInvoiceMarkupMutation = { setFactoryJobInvoiceMarkup: { id: string, status: string } };
+
+export type SetFactoryJobInvoiceTotalsMutationVariables = Exact<{
+  id: string | number;
+  totals: Array<Types.FactoryJobInvoiceTotalInput> | Types.FactoryJobInvoiceTotalInput;
+}>;
+
+
+export type SetFactoryJobInvoiceTotalsMutation = { setFactoryJobInvoiceTotals: { id: string, status: string } };
+
+export type IssueFactoryJobInvoiceMutationVariables = Exact<{
+  id: string | number;
+}>;
+
+
+export type IssueFactoryJobInvoiceMutation = { issueFactoryJobInvoice: { id: string, status: string } };
+
+export type AcceptFactoryJobInvoiceMutationVariables = Exact<{
+  id: string | number;
+}>;
+
+
+export type AcceptFactoryJobInvoiceMutation = { acceptFactoryJobInvoice: { id: string, status: string } };
+
+export type RejectFactoryJobInvoiceMutationVariables = Exact<{
+  id: string | number;
+  reason: string;
+}>;
+
+
+export type RejectFactoryJobInvoiceMutation = { rejectFactoryJobInvoice: { id: string, status: string } };
+
 export type AccountsQueryVariables = Exact<{
   type?: string | null | undefined;
   isActive?: boolean | null | undefined;
@@ -1267,7 +1348,7 @@ export type DismissPendingCatalogItemMutation = { dismissPendingCatalogItem: boo
 export type MyCompaniesQueryVariables = Exact<{ [key: string]: never; }>;
 
 
-export type MyCompaniesQuery = { myCompanies: Array<{ id: string, name: string, requires_jobsite_delivery: boolean | null }> };
+export type MyCompaniesQuery = { myCompanies: Array<{ id: string, name: string, requires_jobsite_delivery: boolean | null, is_central_warehouse: boolean | null }> };
 
 export type StockLocationsQueryVariables = Exact<{
   type?: string | null | undefined;
@@ -1463,185 +1544,6 @@ export type OnLockChangedSubscriptionVariables = Exact<{
 
 
 export type OnLockChangedSubscription = { lockChanged: { entityType: string, entityId: string, lock: { entityType: string, entityId: string, lockedBy: string, lockedByName: string, lockedAt: string, lockedByMe: boolean } | null } };
-
-export type MrFieldsFragment = { id: string, requestNumber: string, projectId: string, projectName: string | null, requestingCompanyId: string, requestingCompanyName: string | null, productId: string | null, productName: string | null, productSku: string | null, qtyRequested: number, requiredDate: string | null, description: string | null, status: string, requestedBy: string, requestedByName: string | null, approvedBy: string | null, approvedByName: string | null, approvedAt: string | null, rejectionReason: string | null, moId: string | null, moNumber: string | null, actualCost: number | null, currencyCode: string, notes: string | null, createdAt: string };
-
-export type ManufacturingRequestsQueryVariables = Exact<{
-  projectId?: string | number | null | undefined;
-  status?: string | null | undefined;
-}>;
-
-
-export type ManufacturingRequestsQuery = { manufacturingRequests: Array<{ id: string, requestNumber: string, projectId: string, projectName: string | null, requestingCompanyId: string, requestingCompanyName: string | null, productId: string | null, productName: string | null, productSku: string | null, qtyRequested: number, requiredDate: string | null, description: string | null, status: string, requestedBy: string, requestedByName: string | null, approvedBy: string | null, approvedByName: string | null, approvedAt: string | null, rejectionReason: string | null, moId: string | null, moNumber: string | null, actualCost: number | null, currencyCode: string, notes: string | null, createdAt: string }> };
-
-export type ManufacturingRequestQueryVariables = Exact<{
-  id: string | number;
-}>;
-
-
-export type ManufacturingRequestQuery = { manufacturingRequest: { id: string, requestNumber: string, projectId: string, projectName: string | null, requestingCompanyId: string, requestingCompanyName: string | null, productId: string | null, productName: string | null, productSku: string | null, qtyRequested: number, requiredDate: string | null, description: string | null, status: string, requestedBy: string, requestedByName: string | null, approvedBy: string | null, approvedByName: string | null, approvedAt: string | null, rejectionReason: string | null, moId: string | null, moNumber: string | null, actualCost: number | null, currencyCode: string, notes: string | null, createdAt: string } | null };
-
-export type CreateManufacturingRequestMutationVariables = Exact<{
-  input: Types.ManufacturingRequestInput;
-}>;
-
-
-export type CreateManufacturingRequestMutation = { createManufacturingRequest: { id: string, requestNumber: string, projectId: string, projectName: string | null, requestingCompanyId: string, requestingCompanyName: string | null, productId: string | null, productName: string | null, productSku: string | null, qtyRequested: number, requiredDate: string | null, description: string | null, status: string, requestedBy: string, requestedByName: string | null, approvedBy: string | null, approvedByName: string | null, approvedAt: string | null, rejectionReason: string | null, moId: string | null, moNumber: string | null, actualCost: number | null, currencyCode: string, notes: string | null, createdAt: string } };
-
-export type SubmitManufacturingRequestMutationVariables = Exact<{
-  id: string | number;
-}>;
-
-
-export type SubmitManufacturingRequestMutation = { submitManufacturingRequest: { id: string, requestNumber: string, projectId: string, projectName: string | null, requestingCompanyId: string, requestingCompanyName: string | null, productId: string | null, productName: string | null, productSku: string | null, qtyRequested: number, requiredDate: string | null, description: string | null, status: string, requestedBy: string, requestedByName: string | null, approvedBy: string | null, approvedByName: string | null, approvedAt: string | null, rejectionReason: string | null, moId: string | null, moNumber: string | null, actualCost: number | null, currencyCode: string, notes: string | null, createdAt: string } };
-
-export type ApproveManufacturingRequestMutationVariables = Exact<{
-  id: string | number;
-}>;
-
-
-export type ApproveManufacturingRequestMutation = { approveManufacturingRequest: { id: string, requestNumber: string, projectId: string, projectName: string | null, requestingCompanyId: string, requestingCompanyName: string | null, productId: string | null, productName: string | null, productSku: string | null, qtyRequested: number, requiredDate: string | null, description: string | null, status: string, requestedBy: string, requestedByName: string | null, approvedBy: string | null, approvedByName: string | null, approvedAt: string | null, rejectionReason: string | null, moId: string | null, moNumber: string | null, actualCost: number | null, currencyCode: string, notes: string | null, createdAt: string } };
-
-export type RejectManufacturingRequestMutationVariables = Exact<{
-  id: string | number;
-  reason: string;
-}>;
-
-
-export type RejectManufacturingRequestMutation = { rejectManufacturingRequest: { id: string, requestNumber: string, projectId: string, projectName: string | null, requestingCompanyId: string, requestingCompanyName: string | null, productId: string | null, productName: string | null, productSku: string | null, qtyRequested: number, requiredDate: string | null, description: string | null, status: string, requestedBy: string, requestedByName: string | null, approvedBy: string | null, approvedByName: string | null, approvedAt: string | null, rejectionReason: string | null, moId: string | null, moNumber: string | null, actualCost: number | null, currencyCode: string, notes: string | null, createdAt: string } };
-
-export type CancelManufacturingRequestMutationVariables = Exact<{
-  id: string | number;
-}>;
-
-
-export type CancelManufacturingRequestMutation = { cancelManufacturingRequest: { id: string, requestNumber: string, projectId: string, projectName: string | null, requestingCompanyId: string, requestingCompanyName: string | null, productId: string | null, productName: string | null, productSku: string | null, qtyRequested: number, requiredDate: string | null, description: string | null, status: string, requestedBy: string, requestedByName: string | null, approvedBy: string | null, approvedByName: string | null, approvedAt: string | null, rejectionReason: string | null, moId: string | null, moNumber: string | null, actualCost: number | null, currencyCode: string, notes: string | null, createdAt: string } };
-
-export type CreateMoFromRequestMutationVariables = Exact<{
-  requestId: string | number;
-  bomId: string | number;
-  workCenterId?: string | number | null | undefined;
-  scheduledStart?: string | null | undefined;
-  scheduledEnd?: string | null | undefined;
-}>;
-
-
-export type CreateMoFromRequestMutation = { createMOFromRequest: { id: string, requestNumber: string, projectId: string, projectName: string | null, requestingCompanyId: string, requestingCompanyName: string | null, productId: string | null, productName: string | null, productSku: string | null, qtyRequested: number, requiredDate: string | null, description: string | null, status: string, requestedBy: string, requestedByName: string | null, approvedBy: string | null, approvedByName: string | null, approvedAt: string | null, rejectionReason: string | null, moId: string | null, moNumber: string | null, actualCost: number | null, currencyCode: string, notes: string | null, createdAt: string } };
-
-export type WorkCentersQueryVariables = Exact<{
-  isActive?: boolean | null | undefined;
-  allCompanies?: boolean | null | undefined;
-}>;
-
-
-export type WorkCentersQuery = { workCenters: Array<{ id: string, code: string, name: string, capacity_hours_per_day: number, cost_per_hour: number, currency_code: string, is_active: boolean }> };
-
-export type BoMsQueryVariables = Exact<{
-  finishedProductId?: string | number | null | undefined;
-  isActive?: boolean | null | undefined;
-  allCompanies?: boolean | null | undefined;
-}>;
-
-
-export type BoMsQuery = { boms: Array<{ id: string, company_id: string, finished_product_id: string, product_name: string | null, version: string, qty_produced: string, is_active: boolean }> };
-
-export type BomQueryVariables = Exact<{
-  id: string | number;
-}>;
-
-
-export type BomQuery = { bom: { id: string, finished_product_id: string, product_name: string | null, version: string, qty_produced: string, is_active: boolean, notes: string | null, lines: Array<{ id: string, sequence: number, component_product_id: string, component_name: string | null, qty: number, uom: string, unit_cost: number | null }> | null } | null };
-
-export type ManufacturingOrdersQueryVariables = Exact<{
-  status?: string | null | undefined;
-  projectId?: string | number | null | undefined;
-  page?: number | null | undefined;
-  limit?: number | null | undefined;
-}>;
-
-
-export type ManufacturingOrdersQuery = { manufacturingOrders: Array<{ id: string, mo_number: string, status: string, qty_planned: string, qty_produced: string, planned_cost: string, actual_cost: string, dispatch_type: string, product_name: string | null, work_center_name: string | null, project_name: string | null, project_analytic_account_id: string | null, scheduled_start: string | null, scheduled_end: string | null, created_at: string }> };
-
-export type ManufacturingOrderQueryVariables = Exact<{
-  id: string | number;
-}>;
-
-
-export type ManufacturingOrderQuery = { manufacturingOrder: { id: string, mo_number: string, status: string, qty_planned: string, qty_produced: string, planned_cost: string, actual_cost: string, dispatch_type: string, product_name: string | null, work_center_id: string | null, work_center_name: string | null, bom_id: string | null, bom_version: string | null, project_id: string | null, project_name: string | null, scheduled_start: string | null, scheduled_end: string | null, actual_start: string | null, actual_end: string | null, notes: string | null, created_by_email: string | null, lines: Array<{ id: string, component_product_id: string, component_name: string | null, qty_planned: number, qty_consumed: number, unit_cost: number, total_cost: number }> | null } | null };
-
-export type MoCostAnalysisQueryVariables = Exact<{
-  moId: string | number;
-}>;
-
-
-export type MoCostAnalysisQuery = { moCostAnalysis: { plannedCost: number, actualCost: number, variance: number, variancePct: number, componentBreakdown: Array<{ key: string, label: string, amount: number }> } };
-
-export type CreateWorkCenterMutationVariables = Exact<{
-  input: Types.WorkCenterInput;
-}>;
-
-
-export type CreateWorkCenterMutation = { createWorkCenter: { id: string, code: string, name: string, is_active: boolean } };
-
-export type UpdateWorkCenterMutationVariables = Exact<{
-  id: string | number;
-  input: Types.WorkCenterInput;
-}>;
-
-
-export type UpdateWorkCenterMutation = { updateWorkCenter: { id: string, name: string, is_active: boolean } };
-
-export type CreateBomMutationVariables = Exact<{
-  input: Types.BomInput;
-}>;
-
-
-export type CreateBomMutation = { createBOM: { id: string, version: string, product_name: string | null } };
-
-export type UpdateBomMutationVariables = Exact<{
-  id: string | number;
-  input: Types.BomInput;
-}>;
-
-
-export type UpdateBomMutation = { updateBOM: { id: string, version: string, product_name: string | null } };
-
-export type CreateManufacturingOrderMutationVariables = Exact<{
-  input: Types.MoInput;
-}>;
-
-
-export type CreateManufacturingOrderMutation = { createManufacturingOrder: { id: string, mo_number: string, status: string, planned_cost: string } };
-
-export type ConfirmMoMutationVariables = Exact<{
-  id: string | number;
-}>;
-
-
-export type ConfirmMoMutation = { confirmMO: { id: string, status: string } };
-
-export type StartMoMutationVariables = Exact<{
-  id: string | number;
-}>;
-
-
-export type StartMoMutation = { startMO: { id: string, status: string, actual_start: string | null } };
-
-export type CompleteMoMutationVariables = Exact<{
-  id: string | number;
-  input: Types.MoCompletionInput;
-}>;
-
-
-export type CompleteMoMutation = { completeMO: { id: string, status: string, qty_produced: string, actual_cost: string } };
-
-export type CancelMoMutationVariables = Exact<{
-  id: string | number;
-  notes?: string | null | undefined;
-}>;
-
-
-export type CancelMoMutation = { cancelMO: { id: string, status: string } };
 
 export type NotificationFieldsFragment = { id: string, type: string, title: string, body: string, is_read: boolean, created_at: string, priority: string | null, entityRef: string | null, entityType: string | null, entityId: string | null, projectId: string | null };
 
@@ -2037,7 +1939,7 @@ export type PurchaseOrderLifecycleQueryVariables = Exact<{
 }>;
 
 
-export type PurchaseOrderLifecycleQuery = { purchaseOrder: { id: string, po_number: string, status: string, priority: string, requisition_id: string | null, requisitionNumber: string | null, viewerRestricted: boolean | null, currency_code: string, base_currency_code: string | null, total_amount: string | null, subtotal: string | null, vendor_id: string | null, vendor_name: string | null, analytic_account_id: string | null, project_id: string | null, organizer_id: string | null, assigned_approver_id: string | null, store_keeper_id: string | null, store_pricing_id: string | null, procurement_officer_id: string | null, procurement_2nd_id: string | null, assigned_receiver_id: string | null, assigned_receiver_name: string | null, purpose: string | null, delivery_destination: string | null, linkedProjectId: string | null, linkedMoId: string | null, projectCode: string | null, projectName: string | null, branch_id: string | null, branch_name: string | null, company_name: string | null, funding_source: string | null, funding_decided: boolean | null, funding_advance_id: string | null, funding_advance_number: string | null, funding_employee_name: string | null, assigned_buyer_user_id: string | null, assigned_buyer_name: string | null, buyerNames: Array<string> | null, callerIsBuyer: boolean | null, callerHasStorePricingPosition: boolean | null, callerHasMarketPricingPosition: boolean | null, callerHasStoreKeeperPosition: boolean | null, callerIsFinanceTeam: boolean | null, expected_delivery_date: string | null, notes: string | null, created_by_email: string | null, created_at: string, updated_at: string, machineryPhotoAlert: boolean, currencyTotals: Array<{ currency_code: string, subtotal: string, line_count: number }>, returnedTotals: Array<{ currency_code: string, ordered: string, returned: string, net: string }>, fundingAdvances: Array<{ currency_code: string, advance_id: string, advance_number: string | null, employee_name: string | null }> | null, lines: Array<{ id: string, product_id: string | null, product_name: string | null, product_name_ar: string | null, sku: string | null, description: string | null, qty: string, uom: string | null, qty_received: string | null, actual_unit_price: string | null, store_price: string | null, store_price_currency: string | null, inventory_cost: string | null, inventory_cost_currency: string | null, market_price: string | null, market_price_currency: string | null, fx_rate_to_base: number | null, currency_code: string | null, requested_currency_code: string | null, verified_price: string | null, verified_price_currency: string | null, in_stock: boolean | null, qty_from_stock: string | null, source_location_id: string | null, source_location_name: string | null, source_company_id: string | null, source_company_name: string | null, source_average_cost: number | null, unit_price: string, initial_unit_price: string | null, total: string, audit_status: string | null, audit_note: string | null, audit_flagged_by_email: string | null, audit_flagged_at: string | null, flag_reason: string | null, flagged_at: string | null, flagged_by_name: string | null, flagged_from_status: string | null, flag_addressed_at: string | null, flag_resolved_at: string | null, flag_resolved_by_name: string | null, account_id: string | null, account_code: string | null, account_name: string | null, cost_center_id: string | null, cost_center_name: string | null, advance_settlement_id: string | null, is_bought: boolean | null }> | null, receipts: Array<{ id: string, receipt_number: string | null, status: string, receipt_date: string | null, location_id: string | null, location_name: string | null, received_by_email: string | null, received_by_name: string | null, received_from_name: string | null, location_notes: string | null, notes: string | null, created_at: string | null, lines: Array<{ id: string | null, po_line_id: string, description: string | null, qty_received: string, actual_unit_price: string | null }>, photos: Array<{ id: string, fileId: string, label: string | null, category: string, originalFilename: string, downloadUrl: string | null, createdAt: string }> }> | null, approval_log: Array<{ id: string, action: string, user_email: string | null, notes: string | null, created_at: string }> | null, edit_requests: Array<{ id: string, po_id: string | null, status: string, changes: string, request_notes: string | null, requested_by: string | null, requested_by_email: string | null, requested_by_name: string | null, reviewed_by: string | null, reviewed_by_email: string | null, reviewed_by_name: string | null, review_notes: string | null, reviewed_at: string | null, created_at: string, auto_applied: boolean | null }> | null } | null };
+export type PurchaseOrderLifecycleQuery = { purchaseOrder: { id: string, po_number: string, status: string, priority: string, requisition_id: string | null, requisitionNumber: string | null, viewerRestricted: boolean | null, currency_code: string, base_currency_code: string | null, total_amount: string | null, subtotal: string | null, vendor_id: string | null, vendor_name: string | null, analytic_account_id: string | null, project_id: string | null, organizer_id: string | null, assigned_approver_id: string | null, store_keeper_id: string | null, store_pricing_id: string | null, procurement_officer_id: string | null, procurement_2nd_id: string | null, assigned_receiver_id: string | null, assigned_receiver_name: string | null, purpose: string | null, delivery_destination: string | null, linkedProjectId: string | null, projectCode: string | null, projectName: string | null, branch_id: string | null, branch_name: string | null, company_name: string | null, funding_source: string | null, funding_decided: boolean | null, funding_advance_id: string | null, funding_advance_number: string | null, funding_employee_name: string | null, assigned_buyer_user_id: string | null, assigned_buyer_name: string | null, buyerNames: Array<string> | null, callerIsBuyer: boolean | null, callerHasStorePricingPosition: boolean | null, callerHasMarketPricingPosition: boolean | null, callerHasStoreKeeperPosition: boolean | null, callerIsFinanceTeam: boolean | null, expected_delivery_date: string | null, notes: string | null, created_by_email: string | null, created_at: string, updated_at: string, machineryPhotoAlert: boolean, currencyTotals: Array<{ currency_code: string, subtotal: string, line_count: number }>, returnedTotals: Array<{ currency_code: string, ordered: string, returned: string, net: string }>, fundingAdvances: Array<{ currency_code: string, advance_id: string, advance_number: string | null, employee_name: string | null }> | null, lines: Array<{ id: string, product_id: string | null, product_name: string | null, product_name_ar: string | null, sku: string | null, description: string | null, qty: string, uom: string | null, qty_received: string | null, actual_unit_price: string | null, store_price: string | null, store_price_currency: string | null, inventory_cost: string | null, inventory_cost_currency: string | null, market_price: string | null, market_price_currency: string | null, fx_rate_to_base: number | null, currency_code: string | null, requested_currency_code: string | null, verified_price: string | null, verified_price_currency: string | null, in_stock: boolean | null, qty_from_stock: string | null, source_location_id: string | null, source_location_name: string | null, source_company_id: string | null, source_company_name: string | null, source_average_cost: number | null, unit_price: string, initial_unit_price: string | null, total: string, audit_status: string | null, audit_note: string | null, audit_flagged_by_email: string | null, audit_flagged_at: string | null, flag_reason: string | null, flagged_at: string | null, flagged_by_name: string | null, flagged_from_status: string | null, flag_addressed_at: string | null, flag_resolved_at: string | null, flag_resolved_by_name: string | null, account_id: string | null, account_code: string | null, account_name: string | null, cost_center_id: string | null, cost_center_name: string | null, advance_settlement_id: string | null, is_bought: boolean | null }> | null, receipts: Array<{ id: string, receipt_number: string | null, status: string, receipt_date: string | null, location_id: string | null, location_name: string | null, received_by_email: string | null, received_by_name: string | null, received_from_name: string | null, location_notes: string | null, notes: string | null, created_at: string | null, lines: Array<{ id: string | null, po_line_id: string, description: string | null, qty_received: string, actual_unit_price: string | null }>, photos: Array<{ id: string, fileId: string, label: string | null, category: string, originalFilename: string, downloadUrl: string | null, createdAt: string }> }> | null, approval_log: Array<{ id: string, action: string, user_email: string | null, notes: string | null, created_at: string }> | null, edit_requests: Array<{ id: string, po_id: string | null, status: string, changes: string, request_notes: string | null, requested_by: string | null, requested_by_email: string | null, requested_by_name: string | null, reviewed_by: string | null, reviewed_by_email: string | null, reviewed_by_name: string | null, review_notes: string | null, reviewed_at: string | null, created_at: string, auto_applied: boolean | null }> | null } | null };
 
 export type PoEditRequestImpactQueryVariables = Exact<{
   requestId: string | number;
@@ -2113,13 +2015,6 @@ export type ApproveStockIssuanceMutationVariables = Exact<{
 
 
 export type ApproveStockIssuanceMutation = { approveStockIssuance: { id: string, status: string } };
-
-export type MOmissingComponentsQueryVariables = Exact<{
-  moId: string | number;
-}>;
-
-
-export type MOmissingComponentsQuery = { moMissingComponents: Array<{ bomLineId: string, componentProductId: string, productName: string | null, uom: string | null, qtyRequired: number, qtyOnHand: number, qtyAvailable: number, qtyShortfall: number, hasSufficientStock: boolean }> };
 
 export type SubmitPoStorePricingMutationVariables = Exact<{
   id: string | number;
@@ -5637,7 +5532,7 @@ export type RequisitionQueryVariables = Exact<{
 }>;
 
 
-export type RequisitionQuery = { requisition: { id: string, requisition_number: string, status: string, priority: string | null, purpose: string | null, delivery_destination: string | null, project_id: string | null, projectName: string | null, projectCode: string | null, linked_mo_id: string | null, linkedMoNumber: string | null, branch_id: string | null, branch_name: string | null, organizer_id: string | null, organizerName: string | null, procurementOfficerName: string | null, assigned_approver_id: string | null, assigned_receiver_id: string | null, assigned_receiver_name: string | null, notes: string | null, reason: string | null, expected_delivery_date: string | null, created_at: string, updated_at: string, callerHasStoreKeeperPosition: boolean | null, callerHasStorePricingPosition: boolean | null, callerHasMarketPricingPosition: boolean | null, callerHasPriceVerificationPosition: boolean | null, callerHasBuyerPosition: boolean | null, callerCanApprove: boolean | null, callerCanAssignDepartment: boolean | null, callerCanDecideDepartmentReview: boolean | null, owner_pricing_submitted_at: string | null, procurement_pricing_submitted_at: string | null, organizer_check: { caller_can_act: boolean } | null, department_review: { employee_id: string, employee_name: string | null, status: string, assigned_by_name: string | null, assigned_at: string | null, decided_at: string | null, note: string | null } | null, approval_notes: Array<{ id: string, step: string, note: string, created_at: string, author_name: string | null }> | null, currencyTotals: Array<{ currency_code: string, subtotal: string, line_count: number }>, lines: Array<{ id: string, line_number: number | null, description: string | null, product_id: string | null, product_name: string | null, product_name_ar: string | null, sku: string | null, qty: string, uom: string | null, currency_code: string | null, unit_price: string, initial_unit_price: string | null, qty_from_stock: string | null, source_location_id: string | null, source_location_name: string | null, source_average_cost: number | null, store_price: string | null, store_price_currency: string | null, inventory_cost: string | null, inventory_cost_currency: string | null, cost_age_days: number | null, cost_stale: boolean | null, market_price: string | null, market_price_currency: string | null, verified_price: string | null, verified_price_currency: string | null, total: string, qty_received: string | null, actual_unit_price: string | null, short_reason: string | null, short_marked_at: string | null, closed_at: string | null, closed_reason: string | null, review_added_at: string | null, review_stock_qty: string | null, review_can_undo_stock: boolean | null, origin_line_id: string | null, flag_reason: string | null, flagged_at: string | null, flagged_by_name: string | null, flagged_from_status: string | null, flag_addressed_at: string | null, flag_resolved_at: string | null, flag_resolved_by_name: string | null, owner_handles: boolean | null, review_replaced: Array<{ vendor: string | null, qty: string | null, price: string | null, currency: string | null, had_receipt: boolean | null, bought_by: string | null }> | null, purchases: Array<{ id: string, vendor_id: string, vendor_name: string | null, currency_code: string, qty: string, actual_unit_price: string, discounted_unit_price: string | null, line_total: string | null, bought_at: string, bought_by: string | null, bought_by_name: string | null, over_tolerance: boolean, tolerance_approved_by: string | null, receipt_file_id: string | null, review_original_qty: string | null, review_original_price: string | null, review_original_currency: string | null, review_receipt_changed_at: string | null, review_receipt_was: string | null, finance_flag_reason: string | null, finance_flagged_by: string | null, finance_flagged_at: string | null, review_can_remove: boolean | null }> | null }> | null, review: { needs_approval: boolean, approval_reason: string | null, edited_count: number, organizer_bought_count: number, unsigned_tolerance_count: number, added_count: number, stocked_count: number, receipt_changed_count: number, removed_count: number, caller_can_edit: boolean, caller_can_approve: boolean, caller_can_decide_stock: boolean, change_reasons: Array<{ id: string, kind: string, target_id: string, reason: string, by_name: string | null, at: string | null }> | null, removed_lines: Array<{ id: string, line_number: number | null, description: string | null, qty_ordered: string | null, uom: string | null, currency_code: string | null, unit_price: string | null, reason: string, removed_by_name: string | null, removed_at: string | null, purchases: Array<{ vendor: string | null, qty: string | null, price: string | null, currency: string | null, had_receipt: boolean | null, bought_by: string | null, part: boolean | null }> }>, stock_review: { status: string, by_name: string | null, at: string | null, reason: string | null } | null, reopened_pos: Array<{ id: string, po_number: string, vendor_id: string, vendor_name: string | null, reason: string | null, at: string | null }> | null, last_rejection: { reason: string | null, by_name: string | null, at: string | null } | null, totals: Array<{ currency_code: string, was: string, now: string, purchases: number }> } | null, approval_log: Array<{ id: string, from_status: string, to_status: string, action: string, actor_id: string, actor_name: string | null, actor_position: string | null, notes: string | null, created_at: string }> | null, edit_requests: Array<{ id: string, status: string, changes: string, request_notes: string | null, requested_by: string | null, requested_by_email: string | null, requested_by_name: string | null, reviewed_by: string | null, reviewed_by_email: string | null, reviewed_by_name: string | null, review_notes: string | null, reviewed_at: string | null, created_at: string, auto_applied: boolean | null }> | null } | null };
+export type RequisitionQuery = { requisition: { id: string, requisition_number: string, status: string, priority: string | null, purpose: string | null, delivery_destination: string | null, project_id: string | null, projectName: string | null, projectCode: string | null, branch_id: string | null, branch_name: string | null, organizer_id: string | null, organizerName: string | null, procurementOfficerName: string | null, assigned_approver_id: string | null, assigned_receiver_id: string | null, assigned_receiver_name: string | null, notes: string | null, reason: string | null, expected_delivery_date: string | null, created_at: string, updated_at: string, callerHasStoreKeeperPosition: boolean | null, callerHasStorePricingPosition: boolean | null, callerHasMarketPricingPosition: boolean | null, callerHasPriceVerificationPosition: boolean | null, callerHasBuyerPosition: boolean | null, callerCanApprove: boolean | null, callerCanAssignDepartment: boolean | null, callerCanDecideDepartmentReview: boolean | null, owner_pricing_submitted_at: string | null, procurement_pricing_submitted_at: string | null, organizer_check: { caller_can_act: boolean } | null, department_review: { employee_id: string, employee_name: string | null, status: string, assigned_by_name: string | null, assigned_at: string | null, decided_at: string | null, note: string | null } | null, approval_notes: Array<{ id: string, step: string, note: string, created_at: string, author_name: string | null }> | null, currencyTotals: Array<{ currency_code: string, subtotal: string, line_count: number }>, lines: Array<{ id: string, line_number: number | null, description: string | null, product_id: string | null, product_name: string | null, product_name_ar: string | null, sku: string | null, qty: string, uom: string | null, currency_code: string | null, unit_price: string, initial_unit_price: string | null, qty_from_stock: string | null, source_location_id: string | null, source_location_name: string | null, source_average_cost: number | null, store_price: string | null, store_price_currency: string | null, inventory_cost: string | null, inventory_cost_currency: string | null, cost_age_days: number | null, cost_stale: boolean | null, market_price: string | null, market_price_currency: string | null, verified_price: string | null, verified_price_currency: string | null, total: string, qty_received: string | null, actual_unit_price: string | null, short_reason: string | null, short_marked_at: string | null, closed_at: string | null, closed_reason: string | null, review_added_at: string | null, review_stock_qty: string | null, review_can_undo_stock: boolean | null, origin_line_id: string | null, flag_reason: string | null, flagged_at: string | null, flagged_by_name: string | null, flagged_from_status: string | null, flag_addressed_at: string | null, flag_resolved_at: string | null, flag_resolved_by_name: string | null, owner_handles: boolean | null, review_replaced: Array<{ vendor: string | null, qty: string | null, price: string | null, currency: string | null, had_receipt: boolean | null, bought_by: string | null }> | null, purchases: Array<{ id: string, vendor_id: string, vendor_name: string | null, currency_code: string, qty: string, actual_unit_price: string, discounted_unit_price: string | null, line_total: string | null, bought_at: string, bought_by: string | null, bought_by_name: string | null, over_tolerance: boolean, tolerance_approved_by: string | null, receipt_file_id: string | null, review_original_qty: string | null, review_original_price: string | null, review_original_currency: string | null, review_receipt_changed_at: string | null, review_receipt_was: string | null, finance_flag_reason: string | null, finance_flagged_by: string | null, finance_flagged_at: string | null, review_can_remove: boolean | null }> | null }> | null, review: { needs_approval: boolean, approval_reason: string | null, edited_count: number, organizer_bought_count: number, unsigned_tolerance_count: number, added_count: number, stocked_count: number, receipt_changed_count: number, removed_count: number, caller_can_edit: boolean, caller_can_approve: boolean, caller_can_decide_stock: boolean, change_reasons: Array<{ id: string, kind: string, target_id: string, reason: string, by_name: string | null, at: string | null }> | null, removed_lines: Array<{ id: string, line_number: number | null, description: string | null, qty_ordered: string | null, uom: string | null, currency_code: string | null, unit_price: string | null, reason: string, removed_by_name: string | null, removed_at: string | null, purchases: Array<{ vendor: string | null, qty: string | null, price: string | null, currency: string | null, had_receipt: boolean | null, bought_by: string | null, part: boolean | null }> }>, stock_review: { status: string, by_name: string | null, at: string | null, reason: string | null } | null, reopened_pos: Array<{ id: string, po_number: string, vendor_id: string, vendor_name: string | null, reason: string | null, at: string | null }> | null, last_rejection: { reason: string | null, by_name: string | null, at: string | null } | null, totals: Array<{ currency_code: string, was: string, now: string, purchases: number }> } | null, approval_log: Array<{ id: string, from_status: string, to_status: string, action: string, actor_id: string, actor_name: string | null, actor_position: string | null, notes: string | null, created_at: string }> | null, edit_requests: Array<{ id: string, status: string, changes: string, request_notes: string | null, requested_by: string | null, requested_by_email: string | null, requested_by_name: string | null, reviewed_by: string | null, reviewed_by_email: string | null, reviewed_by_name: string | null, review_notes: string | null, reviewed_at: string | null, created_at: string, auto_applied: boolean | null }> | null } | null };
 
 export type SubmitRequisitionEditRequestMutationVariables = Exact<{
   requisitionId: string | number;
@@ -5688,6 +5583,14 @@ export type SubmitRequisitionDirectSupplyMutationVariables = Exact<{
 
 
 export type SubmitRequisitionDirectSupplyMutation = { submitRequisitionDirectSupply: { id: string, status: string } };
+
+export type SubmitRequisitionFactoryJobMutationVariables = Exact<{
+  id: string | number;
+  notes?: string | null | undefined;
+}>;
+
+
+export type SubmitRequisitionFactoryJobMutation = { submitRequisitionFactoryJob: { id: string, status: string } };
 
 export type ConfirmRequisitionInventoryCheckMutationVariables = Exact<{
   id: string | number;

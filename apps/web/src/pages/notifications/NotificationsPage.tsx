@@ -10,14 +10,7 @@ import { PageHeader } from '../../components/ui/PageHeader'
 
 const PAGE_SIZE = 20
 
-const MFG_TYPES = [
-  'manufacturing_request',
-  'manufacturing_request_approved',
-  'manufacturing_request_rejected',
-]
-
 function notificationPath(n: AppNotification): string {
-  const d = n.data
   switch (n.type) {
     case 'PO_APPROVAL_REQUIRED':
       return '/procurement/approvals'
@@ -27,16 +20,12 @@ function notificationPath(n: AppNotification): string {
       return '/hr/leave'
     case 'PAYSLIP_READY':
       return '/payroll/payslips'
-    case 'manufacturing_request':
-    case 'manufacturing_request_approved':
-    case 'manufacturing_request_rejected':
-      return d?.link ? String(d.link) : '/manufacturing/requests'
     default:
       return '/dashboard'
   }
 }
 
-const FILTER_TYPES = ['All', 'PO', 'Leave', 'Overtime', 'Payslip', 'Manufacturing'] as const
+const FILTER_TYPES = ['All', 'PO', 'Leave', 'Overtime', 'Payslip'] as const
 type FilterType = (typeof FILTER_TYPES)[number]
 
 function matchesFilter(n: AppNotification, filter: FilterType): boolean {
@@ -44,8 +33,7 @@ function matchesFilter(n: AppNotification, filter: FilterType): boolean {
   if (filter === 'PO') return n.type === 'PO_APPROVAL_REQUIRED'
   if (filter === 'Leave') return n.type === 'LEAVE_APPROVAL_REQUIRED'
   if (filter === 'Overtime') return n.type === 'OT_APPROVAL_REQUIRED'
-  if (filter === 'Payslip') return n.type === 'PAYSLIP_READY'
-  return MFG_TYPES.includes(n.type)
+  return n.type === 'PAYSLIP_READY'
 }
 
 export default function NotificationsPage() {

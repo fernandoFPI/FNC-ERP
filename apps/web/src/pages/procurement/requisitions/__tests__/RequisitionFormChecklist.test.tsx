@@ -58,11 +58,6 @@ const projectsResult = {
   data: { projects: { data: [{ id: 'proj-1', code: 'PRJ-001', name: 'Erbil Tower' }] } },
   loading: false,
 }
-const mosResult = {
-  data: { manufacturingOrders: [{ id: 'mo-1', mo_number: 'MO-1', product_name: 'Frame' }] },
-  loading: false,
-}
-
 beforeEach(async () => {
   vi.clearAllMocks()
   branches = []
@@ -71,7 +66,6 @@ beforeEach(async () => {
     (doc: { definitions?: { kind?: string; name?: { value?: string } }[] }) => {
       const op = doc.definitions?.find((d) => d.kind === 'OperationDefinition')?.name?.value
       if (op === 'Projects') return projectsResult
-      if (op === 'ManufacturingOrders') return mosResult
       if (op === 'CompanyBranches') return { data: { companyBranches: branches }, loading: false }
       return emptyResult
     },
@@ -162,10 +156,8 @@ describe('the "Before you create it" card', () => {
     expect(openItems()).toEqual([t('req.form.checkReason'), t('req.form.checkLines')])
   })
 
-  it('Manufacturing asks for the order; Direct supply for a project and a price on every line', () => {
+  it('Direct supply asks for a project and a price on every line', () => {
     mount()
-    choose(t('req.form.manufacturingBom'))
-    expect(openItems()).toEqual([t('req.form.checkMo'), t('req.form.checkLines')])
     choose(t('req.form.directSupply'))
     expect(openItems()).toEqual([
       t('req.form.checkProject'),
@@ -197,7 +189,7 @@ describe('the "Before you create it" card', () => {
   it('only General stock and Project supply ask for the purpose', () => {
     mount()
     expect(openItems()).toContain(t('req.form.checkReason'))
-    for (const name of ['manufacturingBom', 'directSupply', 'expense', 'advance']) {
+    for (const name of ['directSupply', 'expense', 'advance']) {
       choose(t(`req.form.${name}`))
       expect(openItems()).not.toContain(t('req.form.checkReason'))
       expect(screen.queryByPlaceholderText('Why is this needed?')).not.toBeInTheDocument()
@@ -306,15 +298,6 @@ describe('Create names the first thing the card still lists', () => {
       },
       firstOpen: 'req.form.checkProject',
       message: 'req.form.pleaseSelectAProject',
-    },
-    {
-      name: 'no manufacturing order',
-      setup: () => {
-        choose(t('req.form.manufacturingBom'))
-        typeLine('Rebar')
-      },
-      firstOpen: 'req.form.checkMo',
-      message: 'req.form.pleaseSelectAManufacturingOrder',
     },
     {
       name: 'no project on a direct supply request',

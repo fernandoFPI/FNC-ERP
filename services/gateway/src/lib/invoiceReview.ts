@@ -35,7 +35,6 @@ export function mapInvoiceLine(l: Row) {
     taxPct: parseFloat(String(l.tax_pct ?? 0)),
     taxAmount: parseFloat(String(l.tax_amount ?? 0)),
     lineTotal: parseFloat(String(l.line_total)),
-    moComponents: l.mo_components ?? null,
     flagReason: textOrNull(l.flag_reason),
     flaggedAt: textOrNull(l.flagged_at),
     flaggedByName: textOrNull(l.flagged_by_name),

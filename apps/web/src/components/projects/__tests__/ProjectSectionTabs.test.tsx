@@ -5,11 +5,10 @@ import i18n from '../../../i18n'
 import { ThemeProvider } from '../../../theme/ThemeContext'
 import { ProjectSectionTabs } from '../ProjectSectionTabs'
 
-type Key = 'purchase_orders' | 'requisitions' | 'manufacturing' | 'store_out'
+type Key = 'purchase_orders' | 'requisitions' | 'store_out'
 const items = [
   { key: 'purchase_orders' as Key, label: 'Purchase Orders', count: 21 },
   { key: 'requisitions' as Key, label: 'Requisitions', count: 12 },
-  { key: 'manufacturing' as Key, label: 'Manufacturing Requests', count: 0 },
   { key: 'store_out' as Key, label: 'Store Out', count: 3 },
 ]
 function show(active: Key = 'purchase_orders', list = items) {
@@ -45,16 +44,13 @@ describe('ProjectSectionTabs', () => {
     expect(onChange).toHaveBeenCalledWith('requisitions')
   })
 
-  it('keeps Manufacturing Requests and Store Out out of the tab row, under a More menu', () => {
+  it('keeps Store Out out of the tab row, under a More menu', () => {
     show()
-    expect(screen.queryByRole('button', { name: /Manufacturing Requests/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Store Out/ })).not.toBeInTheDocument()
     expect(more()).toHaveTextContent('More')
     expect(more()).toHaveAttribute('aria-haspopup', 'menu')
     fireEvent.click(more())
-    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual([
-      'Manufacturing Requests',
-      'Store Out (3)',
-    ])
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Store Out (3)'])
   })
 
   it('opens the chosen section from the menu', () => {
@@ -79,7 +75,7 @@ describe('ProjectSectionTabs', () => {
   })
 
   it('marks the More tab as the current one while one of its sections is open', () => {
-    show('manufacturing')
+    show('store_out')
     expect(more()).toHaveStyle({ fontWeight: '600' })
   })
 
@@ -89,7 +85,7 @@ describe('ProjectSectionTabs', () => {
   })
 
   it('leaves the Requisitions tab out when the caller may not see it', () => {
-    show('purchase_orders', [items[0], items[2], items[3]])
+    show('purchase_orders', [items[0], items[2]])
     expect(screen.queryByRole('button', { name: /^Requisitions/ })).not.toBeInTheDocument()
     expect(more()).toBeInTheDocument()
   })
@@ -102,7 +98,7 @@ describe('ProjectSectionTabs', () => {
       <ThemeProvider>
         <ProjectSectionTabs
           items={items}
-          primaryKeys={['purchase_orders', 'requisitions', 'manufacturing', 'store_out']}
+          primaryKeys={['purchase_orders', 'requisitions', 'store_out']}
           active="purchase_orders"
           onChange={vi.fn()}
           ariaLabel="Execution"
@@ -117,7 +113,7 @@ describe('ProjectSectionTabs', () => {
       <ThemeProvider>
         <ProjectSectionTabs
           items={items}
-          primaryKeys={['purchase_orders', 'requisitions', 'manufacturing', 'store_out']}
+          primaryKeys={['purchase_orders', 'requisitions', 'store_out']}
           active="store_out"
           onChange={vi.fn()}
         />
@@ -127,7 +123,6 @@ describe('ProjectSectionTabs', () => {
       'aria-current',
       'page',
     )
-    expect(screen.getByRole('button', { name: /Manufacturing Requests/ })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'More sections' })).not.toBeInTheDocument()
   })
 

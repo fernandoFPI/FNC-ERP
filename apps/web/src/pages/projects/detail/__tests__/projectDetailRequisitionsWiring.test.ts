@@ -21,7 +21,7 @@ const between = (from: string, to: string) => {
 
 describe('the Requisitions section of the Procurement tab', () => {
   it("is one of the tab's sections", () => {
-    has("'purchase_orders' | 'requisitions' | 'manufacturing' | 'store_out'")
+    has("'purchase_orders' | 'requisitions' | 'store_out'")
   })
 
   it('asks for the requisitions of THIS project only, only on the Procurement tab, only for someone who may open the Requisitions page', () => {
@@ -41,10 +41,10 @@ describe('the Requisitions section of the Procurement tab', () => {
     const nav = between('const subNav:', 'return (')
     const po = nav.indexOf("key: 'purchase_orders'")
     const req = nav.indexOf("key: 'requisitions'")
-    const mfg = nav.indexOf("key: 'manufacturing'")
+    const out = nav.indexOf("key: 'store_out'")
     expect(po, 'purchase orders entry').toBeGreaterThan(-1)
     expect(req, 'requisitions entry').toBeGreaterThan(po)
-    expect(mfg, 'manufacturing entry').toBeGreaterThan(req)
+    expect(out, 'store out entry').toBeGreaterThan(req)
     expect(nav.includes('canSeeRequisitions'), 'the entry is conditional on the permission').toBe(
       true,
     )
@@ -53,7 +53,7 @@ describe('the Requisitions section of the Procurement tab', () => {
   })
 
   it('draws the list only for that section and only with the permission, creating through the same route as Purchase Orders and opening a requisition on its own page', () => {
-    const section = between("procSection === 'requisitions'", "procSection === 'manufacturing'")
+    const section = between("procSection === 'requisitions'", '{/* Store Out')
     expect(section.includes('canSeeRequisitions'), 'permission').toBe(true)
     expect(section.includes('<ProjectRequisitionsList'), 'the list component').toBe(true)
     // the one "New Requisition" button now sits in the Procurement header (same right, pinned in

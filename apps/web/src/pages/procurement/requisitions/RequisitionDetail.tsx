@@ -9,6 +9,7 @@ import {
   REQUISITION_LINE_PRODUCT_AVAILABILITY_QUERY,
   SUBMIT_REQUISITION_TO_INVENTORY_CHECK,
   SUBMIT_REQUISITION_DIRECT_SUPPLY,
+  SUBMIT_REQUISITION_FACTORY_JOB,
   CONFIRM_REQUISITION_INVENTORY_CHECK,
   CONFIRM_REQUISITION_STOCK_COST,
   SUBMIT_REQUISITION_STORE_PRICING,
@@ -38,6 +39,7 @@ import { LineNoteButton } from './LineNoteButton'
 import { PRODUCTS_QUERY } from '../../../graphql/inventory'
 import { MATERIAL_ISSUES_QUERY } from '../../../graphql/projects'
 import { useAuthStore } from '../../../store/authStore'
+import { FactoryJobCard } from '../../../components/procurement/FactoryJobCard'
 import { useTheme } from '../../../theme/ThemeContext'
 import { enumLabel, useIsRtl } from '../../../i18n'
 import { denseFormStyles } from '../../../components/ui/fieldStyles'
@@ -100,6 +102,7 @@ import { LineItemEditor, type LineItemField } from '../../../components/ui/LineI
 import { buildRequisitionHTML } from '../../../lib/requisitionHtml'
 import {
   DIRECT_SUPPLY_PURPOSE,
+  FACTORY_JOB_PURPOSE,
   requisitionPhasesFor,
   getRequisitionPhaseLabel,
   getRequisitionPriorityLabel,
@@ -158,6 +161,8 @@ import type {
   SetRequisitionLineOwnerMutationVariables,
   SubmitRequisitionDirectSupplyMutation,
   SubmitRequisitionDirectSupplyMutationVariables,
+  SubmitRequisitionFactoryJobMutation,
+  SubmitRequisitionFactoryJobMutationVariables,
   SubmitRequisitionEditRequestMutation,
   SubmitRequisitionEditRequestMutationVariables,
   SubmitRequisitionMarketPricingMutation,
@@ -320,8 +325,6 @@ interface Requisition {
   project_id?: string | null
   projectName?: string | null
   projectCode?: string | null
-  linked_mo_id?: string | null
-  linkedMoNumber?: string | null
   branch_id?: string | null
   branch_name?: string | null
   organizer_id?: string | null
@@ -518,6 +521,11 @@ export default function RequisitionDetail() {
     SubmitRequisitionDirectSupplyMutation,
     SubmitRequisitionDirectSupplyMutationVariables
   >(SUBMIT_REQUISITION_DIRECT_SUPPLY, mutOpts)
+  // A factory job skips them too: the owner submits it and approves it himself, then the factory takes it over.
+  const [submitFactoryJob, { loading: lSubmitFactory }] = useMutation<
+    SubmitRequisitionFactoryJobMutation,
+    SubmitRequisitionFactoryJobMutationVariables
+  >(SUBMIT_REQUISITION_FACTORY_JOB, mutOpts)
   const [confirmInventory, { loading: lConfirm }] = useMutation<
     ConfirmRequisitionInventoryCheckMutation,
     ConfirmRequisitionInventoryCheckMutationVariables
@@ -968,6 +976,7 @@ export default function RequisitionDetail() {
   // Direct supply (always tied to a project): no inventory check and no pricing step. Draft goes straight to the
   // approver, who sees the Est. Unit Price typed at creation; the pricing columns below would only ever be empty.
   const isDirectSupply = req.purpose === DIRECT_SUPPLY_PURPOSE
+  const isFactoryJob = req.purpose === FACTORY_JOB_PURPOSE
   const canSubmitDraft = isSystemLevel || isOrganizer
   // Deliberately NOT isOrganizer — only a Store Keeper (or admin) can
   // confirm inventory check, even for your own requisition.
@@ -1107,9 +1116,9 @@ export default function RequisitionDetail() {
     : onlyDeptReviewer && req.status === 'pending_approval'
       ? // The employee a requisition was assigned to rejects it outright: back to draft. The earlier steps stay with the approvers.
         [sendBackToDraft]
-      : isDirectSupply
-    ? // A direct supply never visited inventory check or market pricing, so draft is the only place to send it back to
-      // (the server refuses the other two for it).
+      : isDirectSupply || isFactoryJob
+        ? // A direct supply or a factory job never visited inventory check or market pricing, so draft is the only place to send it
+      // back to (the server refuses the other two for it).
       [sendBackToDraft]
     : req.status === 'price_verification'
       ? [
@@ -1951,9 +1960,18 @@ export default function RequisitionDetail() {
     'market_price',
     'verified_price',
   ]
+  // A factory job has no price anywhere on the requester's side: the requester says what is to be made, the factory prices it.
+  const FACTORY_JOB_HIDDEN_COLUMNS = [
+    ...DIRECT_SUPPLY_HIDDEN_COLUMNS,
+    'inventory_cost',
+    'handled_by',
+    'total',
+  ]
   const lineColumns = isDirectSupply
     ? baseLineColumns.filter((c) => !DIRECT_SUPPLY_HIDDEN_COLUMNS.includes(c.key))
-    : baseLineColumns
+    : isFactoryJob
+      ? baseLineColumns.filter((c) => !FACTORY_JOB_HIDDEN_COLUMNS.includes(c.key))
+      : baseLineColumns
 
   // Which of those columns are shown: the person's own choice where they made one, otherwise the
   // default here (everything the stage has, except Inventory cost, which waits until the order
@@ -2262,7 +2280,13 @@ export default function RequisitionDetail() {
               : { display: 'flex', flexWrap: 'wrap', gap: '16px 40px', alignItems: 'flex-start' }
           }
         >
-          <div style={isPhone ? { minWidth: 0, order: 1 } : { flex: '1 1 220px', minWidth: 0 }}>
+          <div
+            style={{
+              ...(isPhone ? { minWidth: 0, order: 1 } : { flex: '1 1 220px', minWidth: 0 }),
+              // nothing is priced on a factory job's own page: the figure would only ever read zero
+              ...(isFactoryJob ? { display: 'none' } : {}),
+            }}
+          >
             <div style={{ fontSize: '13px', color: theme.textSecondary }}>
               {t('req.detail.total')}
             </div>
@@ -2417,11 +2441,6 @@ export default function RequisitionDetail() {
               gap: isPhone ? '12px 16px' : '16px 24px',
             }}
           >
-            {req.linkedMoNumber && (
-              <SummaryField label={t('req.detail.manufacturingOrder')}>
-                {req.linkedMoNumber}
-              </SummaryField>
-            )}
             {req.reason && (
               <SummaryField label={t('req.detail.reason')} style={{ gridColumn: '1 / -1' }}>
                 <span
@@ -2452,7 +2471,9 @@ export default function RequisitionDetail() {
         )}
       </Card>
 
-      {req.status === 'completed' && (
+      <FactoryJobCard requisitionId={req.id} isFactoryJob={req.purpose === 'factory_job'} />
+
+      {req.status === 'completed' && req.purpose !== 'factory_job' && (
         <Card
           style={{
             padding: '14px 20px',
@@ -3421,7 +3442,7 @@ export default function RequisitionDetail() {
       {/* ── The step's action: one bar at the bottom of the page ────────────────
           Draft, store pricing, market pricing and price verification are filled in on the Lines table
           itself (price boxes in the cells); what is left of each step is its button, here. ─────── */}
-      {req.status === 'draft' && !isDirectSupply && (
+      {req.status === 'draft' && !isDirectSupply && !isFactoryJob && (
         <StageActionBar
           title={t('req.detail.nextStepSubmitForInventoryCheck')}
           hint={t('req.detail.onceSubmittedTheOrganizerOrA')}
@@ -3452,6 +3473,26 @@ export default function RequisitionDetail() {
               variant="primary"
               loading={lSubmitDirect}
               onClick={() => void submitDirectSupply({ variables: { id: req.id } })}
+            >
+              {t('req.detail.submitForApproval')}
+            </Button>
+          )}
+        </StageActionBar>
+      )}
+
+      {/* Factory job: no inventory check and no pricing step either. The owner submits it and approves it himself, and the
+          factory prices and buys on its own requisition once it takes the job over. */}
+      {req.status === 'draft' && isFactoryJob && (
+        <StageActionBar
+          title={t('req.detail.nextStepSubmitForApproval')}
+          hint={t('req.detail.factoryJobApprovalHint')}
+          status={canSubmitDraft ? undefined : barNote(t('req.detail.onlyTheOrganizerOrAnAdmin2'))}
+        >
+          {canSubmitDraft && (
+            <Button
+              variant="primary"
+              loading={lSubmitFactory}
+              onClick={() => void submitFactoryJob({ variables: { id: req.id } })}
             >
               {t('req.detail.submitForApproval')}
             </Button>
@@ -3861,7 +3902,7 @@ export default function RequisitionDetail() {
         </StageActionBar>
       )}
 
-      {(req.status === 'approved' || req.status === 'items_bought') && (
+      {(req.status === 'approved' || req.status === 'items_bought') && req.purpose !== 'factory_job' && (
         <StageActionBar
           title={
             req.status === 'approved'

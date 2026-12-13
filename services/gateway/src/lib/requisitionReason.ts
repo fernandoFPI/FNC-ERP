@@ -6,7 +6,8 @@ export const REQUISITION_REASON_MAX = 1000
 /** The kinds of requisition that must carry a reason: the default (no purpose given is General Stock) and Project Supply. */
 export function requisitionNeedsReason(purpose: string | null | undefined): boolean {
   const kind = purpose ?? 'stock'
-  return kind === 'stock' || kind === 'project'
+  // a factory job's reason is the description of what is to be manufactured
+  return kind === 'stock' || kind === 'project' || kind === 'factory_job'
 }
 
 /** The reason to store (trimmed, or null when none was given), or the sentence that refuses it. */

@@ -154,13 +154,9 @@ async function getNextStageSequence(projectId: string): Promise<number> {
 async function checkCompletionBlockers(projectId: string): Promise<string[]> {
   const blockers: string[] = []
 
-  const [openPOs, activeMOs, incompleteStages] = await Promise.all([
+  const [openPOs, incompleteStages] = await Promise.all([
     query(
       `SELECT COUNT(*) FROM purchase_orders WHERE project_id = $1 AND status NOT IN ${FINISHED_PO_STATUSES_SQL}`,
-      [projectId],
-    ),
-    query(
-      `SELECT COUNT(*) FROM manufacturing_orders WHERE project_id = $1 AND status NOT IN ('completed','cancelled')`,
       [projectId],
     ),
     query(
@@ -170,11 +166,9 @@ async function checkCompletionBlockers(projectId: string): Promise<string[]> {
   ])
 
   const poCount = parseInt((openPOs.rows[0]?.['count'] as string) ?? '0')
-  const moCount = parseInt((activeMOs.rows[0]?.['count'] as string) ?? '0')
   const stageCount = parseInt((incompleteStages.rows[0]?.['count'] as string) ?? '0')
 
   if (poCount > 0) blockers.push(`${poCount} open purchase order(s) must be completed first`)
-  if (moCount > 0) blockers.push(`${moCount} active manufacturing order(s) must be completed first`)
   if (stageCount > 0) blockers.push(`${stageCount} stage(s) are not yet completed`)
 
   return blockers
@@ -1515,20 +1509,3 @@ projectsRouter.get('/:id/costs', requirePermission('projects.view', 'view'), asy
   }
 })
 
-projectsRouter.get(
-  '/:id/manufacturing-orders',
-  requirePermission('projects.view', 'view'),
-  async (req, res) => {
-    try {
-      const companyId = getAuth(req).companyId
-      const id = requireParam(req, 'id')
-      const result = await query(
-        'SELECT * FROM manufacturing_orders WHERE project_id = $1 AND company_id = $2 ORDER BY created_at DESC',
-        [id, companyId],
-      )
-      sendOk(res, result.rows)
-    } catch (err) {
-      sendError(res, 500, 'INTERNAL_ERROR', 'Failed to fetch MOs', err)
-    }
-  },
-)

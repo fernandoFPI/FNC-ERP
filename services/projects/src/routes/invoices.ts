@@ -50,7 +50,6 @@ function parseBillingParams(body: Record<string, unknown>): BillingParams {
   if (body['progress_pct'] !== undefined) p.progress_pct = body['progress_pct'] as number
   if (body['previous_progress_pct'] !== undefined)
     p.previous_progress_pct = body['previous_progress_pct'] as number
-  if (body['include_mos'] !== undefined) p.include_mos = body['include_mos'] as boolean
   if (body['include_pos'] !== undefined) p.include_pos = body['include_pos'] as boolean
   if (body['include_stock_issues'] !== undefined)
     p.include_stock_issues = body['include_stock_issues'] as boolean
@@ -266,7 +265,7 @@ invoicesRouter.post('/', requirePermission('projects.invoices.edit', 'edit'), as
             l.description,
             l.source_type,
             l.source_id ?? null,
-            l.mo_display_mode ?? 'summarised',
+            'summarised',
             l.qty,
             l.unit_cost,
             l.subtotal,
@@ -274,7 +273,7 @@ invoicesRouter.post('/', requirePermission('projects.invoices.edit', 'edit'), as
             l.margin_amount,
             l.line_total,
             l.currency_code,
-            l.mo_components ? JSON.stringify(l.mo_components) : null,
+            null,
           ],
         )
       }
@@ -807,11 +806,6 @@ invoicesRouter.post(
         for (const l of lines.rows) {
           if (!l['source_id']) continue
           switch (l['source_type']) {
-            case 'manufacturing_order':
-              await client.query(`UPDATE manufacturing_orders SET is_invoiced=false WHERE id=$1`, [
-                l['source_id'],
-              ])
-              break
             case 'purchase_order':
               await client.query(`UPDATE po_receipts SET is_invoiced=false WHERE id=$1`, [
                 l['source_id'],
@@ -888,15 +882,6 @@ invoicesRouter.get(
           [contractId],
         )
         result['milestones'] = ms.rows
-      }
-      if (!sourceType || sourceType === 'manufacturing_order') {
-        const mos = await query(
-          `SELECT mo.id, mo.mo_number, p.name AS product_name, mo.qty_produced, mo.actual_cost
-         FROM manufacturing_orders mo JOIN products p ON p.id=mo.finished_product_id
-         WHERE mo.project_id=$1 AND mo.status='completed' AND mo.is_invoiced=false`,
-          [projectId],
-        )
-        result['manufacturing_orders'] = mos.rows
       }
       if (!sourceType || sourceType === 'purchase_order') {
         const pos = await query(

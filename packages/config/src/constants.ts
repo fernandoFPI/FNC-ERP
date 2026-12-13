@@ -21,7 +21,6 @@ export const MODULES = {
   HR: 'hr',
   INVENTORY: 'inventory',
   PROJECTS: 'projects',
-  MANUFACTURING: 'manufacturing',
   ADMIN: 'admin',
   ALL: 'all',
 } as const

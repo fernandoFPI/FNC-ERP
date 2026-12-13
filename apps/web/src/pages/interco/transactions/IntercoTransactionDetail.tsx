@@ -298,9 +298,9 @@ export default function IntercoTransactionDetail() {
   }
 
   const isDraft = tx.status === 'pending'
-  const eitherApproved = Boolean(tx.fromCompanyApprovedBy ?? tx.toCompanyApprovedBy)
+  const bothApproved = Boolean(tx.fromCompanyApprovedBy && tx.toCompanyApprovedBy)
   const bothAccountsSet = Boolean(tx.fromAccountId && tx.toAccountId)
-  const canPost = isDraft && eitherApproved && bothAccountsSet
+  const canPost = isDraft && bothApproved && bothAccountsSet
   const canCancel = isDraft
 
   const isCompanyAdmin = can('interco.transactions.approve', 'approve')
@@ -326,8 +326,8 @@ export default function IntercoTransactionDetail() {
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             {isDraft && !canPost && (
               <span style={{ fontSize: '12px', color: theme.textMuted }}>
-                {!eitherApproved
-                  ? t('interco.txnDetail.awaitingApprovalFromAtLeastOne')
+                {!bothApproved
+                  ? t('interco.txnDetail.awaitingApprovalFromBoth')
                   : t('interco.txnDetail.awaitingPostingAccountSelectionFromBoth')}
               </span>
             )}
