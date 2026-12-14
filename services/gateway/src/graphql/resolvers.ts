@@ -48,6 +48,12 @@ import {
   type PhotoFileRow,
 } from '../lib/dailySiteReport.js'
 import {
+  DEFAULT_SIDEBAR_PREFERENCES,
+  mergeSidebarPreferences,
+  normaliseSidebarChange,
+  sidebarPreferencesFromRow,
+} from '../lib/sidebarPreferences.js'
+import {
   MESSAGE_ATTACHMENT_ENTITY_TYPE,
   checkFileIds,
   checkMessageFile,
@@ -25312,6 +25318,30 @@ export const resolvers = {
       return true
     },
 
+    // A person's own sidebar arrangement (playbook #183). Login only, and only ever the caller's own row: a preference, not an access rule.
+    setMySidebarPreferences: async (_: unknown, args: { input: unknown }, ctx: GQLContext) => {
+      if (!ctx.auth) throw new Error('Unauthorized')
+      const userId = ctx.auth.userId
+      // judged before anything is read or written
+      const change = normaliseSidebarChange(args.input)
+      const cur = await query(`SELECT * FROM user_sidebar_preferences WHERE user_id=$1`, [userId])
+      const next = mergeSidebarPreferences(sidebarPreferencesFromRow(cur.rows[0] as Record<string, unknown> | undefined), change)
+      await query(
+        `INSERT INTO user_sidebar_preferences (user_id, pinned, hidden, section_order, view, updated_at)
+         VALUES ($1, $2::jsonb, $3::jsonb, $4::jsonb, $5, NOW())
+         ON CONFLICT (user_id) DO UPDATE SET pinned = EXCLUDED.pinned, hidden = EXCLUDED.hidden,
+           section_order = EXCLUDED.section_order, view = EXCLUDED.view, updated_at = NOW()`,
+        [userId, JSON.stringify(next.pinned), JSON.stringify(next.hidden), JSON.stringify(next.sectionOrder), next.view],
+      )
+      return next
+    },
+
+    resetMySidebarPreferences: async (_: unknown, _args: unknown, ctx: GQLContext) => {
+      if (!ctx.auth) throw new Error('Unauthorized')
+      await query(`DELETE FROM user_sidebar_preferences WHERE user_id=$1`, [ctx.auth.userId])
+      return { ...DEFAULT_SIDEBAR_PREFERENCES }
+    },
+
     createDailyReport: async (
       _: unknown,
       args: { projectId: string; input: unknown },
@@ -35616,6 +35646,12 @@ const phase5QueryResolvers = {
         }
       }),
     )
+  },
+
+  mySidebarPreferences: async (_: unknown, _args: unknown, ctx: GQLContext) => {
+    if (!ctx.auth) throw new Error('Unauthorized')
+    const r = await query(`SELECT * FROM user_sidebar_preferences WHERE user_id=$1`, [ctx.auth.userId])
+    return sidebarPreferencesFromRow(r.rows[0] as Record<string, unknown> | undefined)
   },
 
   projectDailyReports: async (_: unknown, args: { projectId: string }, ctx: GQLContext) => {

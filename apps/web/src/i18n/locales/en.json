@@ -926,6 +926,27 @@
     "Store History": "Store History"
   },
   "shell": {
+    "customize": {
+      "toolbar": "Sidebar options",
+      "customize": "Customize sidebar",
+      "done": "Done",
+      "reset": "Reset",
+      "resetConfirm": "Put the sidebar back to the default? Your pinned pages, hidden pages and section order will be cleared.",
+      "hint": "Pin the pages you use most with the star, hide what you do not need with the eye, and move sections up or down. Everything stays reachable with Ctrl K.",
+      "pinned": "Pinned",
+      "nothingPinned": "Pin a page with its star to keep it here.",
+      "view": "Sidebar view",
+      "viewPinned": "Pinned",
+      "viewAll": "All pages",
+      "pin": "Pin {{label}}",
+      "hide": "Hide {{label}}",
+      "show": "Show {{label}}",
+      "hideSection": "Hide the {{label}} section",
+      "showSection": "Show the {{label}} section",
+      "moveUp": "Move {{label}} up",
+      "moveDown": "Move {{label}} down",
+      "saveFailed": "Could not save your sidebar."
+    },
     "search": "Search",
     "searchTitle": "Search (Ctrl+K)",
     "home": "Home",

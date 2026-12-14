@@ -20,6 +20,14 @@ function must<T>(value: T | null | undefined): T {
 
 const hoisted = vi.hoisted(() => ({ queue: 0 }))
 vi.mock('../../../hooks/useMyQueueCount', () => ({ useMyQueueCount: () => hoisted.queue }))
+// the sidebar's own arrangement is tested in SidebarArrange.test.tsx; here nothing is pinned, hidden or reordered
+vi.mock('../../../hooks/useSidebarPrefs', () => ({
+  useSidebarPrefs: () => ({
+    prefs: { pinned: [], hidden: [], sectionOrder: [], view: null },
+    save: vi.fn(),
+    reset: vi.fn(),
+  }),
+}))
 vi.mock('../../../lib/axios', () => ({
   api: { get: vi.fn().mockRejectedValue(new Error('offline')), post: vi.fn() },
 }))
@@ -312,7 +320,7 @@ describe('the header', () => {
   it('is 56px tall in every mode, the same as the top bar, so the two hairlines meet in one line', () => {
     const open = show()
     expect(
-      must(screen.getByRole('button', { name: 'Collapse sidebar' }).parentElement),
+      must(screen.getByRole('button', { name: 'Collapse sidebar' }).parentElement?.parentElement),
     ).toHaveStyle({ height: '56px' })
     open.unmount()
     const asRail = show('/dashboard', { rail: true })
@@ -321,7 +329,9 @@ describe('the header', () => {
     })
     asRail.unmount()
     show('/dashboard', { mobile: true })
-    expect(must(screen.getByRole('button', { name: 'Close sidebar' }).parentElement)).toHaveStyle({
+    expect(
+      must(screen.getByRole('button', { name: 'Close sidebar' }).parentElement?.parentElement),
+    ).toHaveStyle({
       height: '56px',
     })
   })

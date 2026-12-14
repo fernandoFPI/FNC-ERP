@@ -6031,3 +6031,22 @@ export type RevokeAllMySessionsMutationVariables = Exact<{ [key: string]: never;
 
 
 export type RevokeAllMySessionsMutation = { revokeAllMySessions: boolean };
+
+export type SidebarPreferencesFieldsFragment = { pinned: Array<string>, hidden: Array<string>, sectionOrder: Array<string>, view: string | null };
+
+export type MySidebarPreferencesQueryVariables = Exact<{ [key: string]: never; }>;
+
+
+export type MySidebarPreferencesQuery = { mySidebarPreferences: { pinned: Array<string>, hidden: Array<string>, sectionOrder: Array<string>, view: string | null } };
+
+export type SetMySidebarPreferencesMutationVariables = Exact<{
+  input: Types.SidebarPreferencesInput;
+}>;
+
+
+export type SetMySidebarPreferencesMutation = { setMySidebarPreferences: { pinned: Array<string>, hidden: Array<string>, sectionOrder: Array<string>, view: string | null } };
+
+export type ResetMySidebarPreferencesMutationVariables = Exact<{ [key: string]: never; }>;
+
+
+export type ResetMySidebarPreferencesMutation = { resetMySidebarPreferences: { pinned: Array<string>, hidden: Array<string>, sectionOrder: Array<string>, view: string | null } };
