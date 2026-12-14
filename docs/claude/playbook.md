@@ -6100,3 +6100,32 @@ Don't re-derive, check these first.
     Not done: the TourModeBanner was not checked for the same overlap; modals still draw under the banner's 40px strip.
     Tests: `components/shell/__tests__/AppShellImpersonation.test.tsx` (8) and a drawer case in `SidebarLook.test.tsx`; 7 mutations,
     all killed. Not verified in a browser. Related to #106, #183.
+
+185. **A tab that reads a route nobody built, behind a `.catch` that turns the failure into an empty list.** The Activity tab of a
+    project invoice was always empty. `ActivityLog` (`components/ui/ActivityLog.tsx`) called `GET /admin/audit?table_name&record_id`, which
+    no service or gateway route has (the standalone Audit Log page reads the GraphQL `auditLog` query instead), and ended in
+    `.catch(() => setEvents([]))`, so the 404 looked exactly like "this invoice has no history". The history existed all along: every
+    invoice action in `services/projects/src/routes/invoices.ts` writes an `audit_log` row (`table_name='project_invoices'`,
+    `record_id` = the invoice id). The same component serves the Employee activity tab (`employee`) and the rental maintenance record
+    (`asset_maintenance_records`), so they were empty for the same reason; nothing writes those tables' history under those names that
+    anyone checked, so they stay empty (the server answers an empty list for any table not on its list).
+    Fix: the component reads the gateway's `auditTrail(tableName, recordId)` query, and `auditTrail` now has a table-to-permission map
+    instead of one hard-coded table: `journal_entries` (`finance.journals.view`, unchanged) and `project_invoices`
+    (`projects.invoices.view`, the key that opens the invoice page; admins pass as everywhere). A name that is not an own key of the map
+    (`constructor`, `__proto__` included) is an empty list for everyone, a malformed record id is an empty list and not a database
+    error (it comes from the page), and rows are still scoped to the caller's company. A failed request now shows a red message
+    (`ui.timeline.loadFailed`) and never the empty-state text. To let another record type show its history: one entry in
+    `AUDIT_TRAIL_TABLES` with the permission that opens THAT record's page, and a check that its writers really use that `table_name`.
+    How to spot the class: a list that is "just empty" for everyone; grep `apps/web/src` for `.catch(() => set...([]))` and for every
+    `api.get('/...')` URL, then grep the services for that path (#29 is the same family: callers of a route that is gone). Not done: the
+    invoice LINE and header-flag history (their rows have the line or flag id as `record_id`, so they do not appear under the invoice),
+    the Timeline prints the stored UTC text for the time (#155), the Employee and Maintenance tabs have no history source.
+    Tests: `services/gateway/tests/invoice-activity-trail.test.ts` (real Postgres through the real ApolloServer, 8: the list newest first
+    with values and person, an administrator, a user without the key and one with only the journals key refused, another company's rows
+    and another invoice's rows never shown, a malformed id, every unlisted name closed for an administrator and a plain viewer, journals
+    still behind their own key), web `ActivityLog.test.tsx` (6) and the Activity block of `InvoiceDetail.test.tsx` (asks for THIS invoice,
+    nothing before the tab is opened). 13 mutations (table off the list, the wrong key, the journals key, no permission check, inherited
+    names, no id guard, no company filter, the wrong table asked, the error hidden, values not read, rejection colour, the person dropped,
+    the query never skipped), all killed after three weak tests were tightened (inherited names needed a plain viewer, not only an admin;
+    the colour test could not see the dot; the empty-id test needed to wait for a request to fail). Needs the gateway restarted. Not
+    verified in a browser. Related to #29, #34 (a list that looks empty while the data is fine), #48, #155.

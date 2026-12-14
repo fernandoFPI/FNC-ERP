@@ -3163,7 +3163,8 @@
       "loading": "Loading"
     },
     "timeline": {
-      "noActivityYet": "No activity yet"
+      "noActivityYet": "No activity yet",
+      "loadFailed": "Could not load the activity history. Try again in a moment."
     },
     "map": {
       "cancel": "Cancel",

@@ -13791,9 +13791,18 @@ export const resolvers = {
       ctx: GQLContext,
     ) => {
       if (!ctx.auth) return []
-      const ALLOWED_TABLES = ['journal_entries']
-      if (!ALLOWED_TABLES.includes(args.tableName)) return []
-      await requirePermGW(ctx.auth, 'finance.journals.view', 'view')
+      // table -> the permission that already opens that record's own page
+      const AUDIT_TRAIL_TABLES: Record<string, string> = {
+        journal_entries: 'finance.journals.view',
+        project_invoices: 'projects.invoices.view',
+      }
+      const requiredKey = Object.prototype.hasOwnProperty.call(AUDIT_TRAIL_TABLES, args.tableName)
+        ? AUDIT_TRAIL_TABLES[args.tableName]
+        : undefined
+      if (!requiredKey) return []
+      // a malformed id is "nothing", never a database error (it comes from the page)
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(args.recordId)) return []
+      await requirePermGW(ctx.auth, requiredKey, 'view')
       const r = await query(
         `SELECT al.id, al.action, al.table_name, al.record_id, al.old_values, al.new_values, al.created_at,
                 COALESCE(u.first_name || ' ' || u.last_name, u.email) AS user_email
