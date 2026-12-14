@@ -2698,6 +2698,7 @@ export type Mutation = {
   replaceReviewPurchaseReceipt: Requisition;
   replaceReviewPurchasesWithStock: Requisition;
   requestUploadUrl: UploadUrlPayload;
+  resetMySidebarPreferences: SidebarPreferences;
   resetRequisitionToDraft: Requisition;
   resetStuckEvents: Scalars['Int']['output'];
   resetUserMFA: Scalars['Boolean']['output'];
@@ -2736,6 +2737,7 @@ export type Mutation = {
   setInvoiceBankAccount: Scalars['Boolean']['output'];
   setInvoicePaymentType: Scalars['Boolean']['output'];
   setInvoicePrintAttachment: ProjectInvoicePrintAttachment;
+  setMySidebarPreferences: SidebarPreferences;
   setPOFunding: PurchaseOrder;
   setPOLineAccounting: PoLine;
   setPOLineActualPrice: PoLine;
@@ -5120,6 +5122,11 @@ export type MutationSetInvoicePaymentTypeArgs = {
 export type MutationSetInvoicePrintAttachmentArgs = {
   fileId: Scalars['ID']['input'];
   invoiceId: Scalars['ID']['input'];
+};
+
+
+export type MutationSetMySidebarPreferencesArgs = {
+  input: SidebarPreferencesInput;
 };
 
 
@@ -7948,6 +7955,7 @@ export type Query = {
   myProjects: Array<MyProjectSummary>;
   myRequisitionApprovalQueue: Array<Requisition>;
   mySessions: Array<MySession>;
+  mySidebarPreferences: SidebarPreferences;
   notifications?: Maybe<Array<Maybe<Notification>>>;
   outboxDLQ: DlqPage;
   outboxDLQEntry?: Maybe<DlqEntry>;
@@ -9960,6 +9968,20 @@ export type ShiftConfigInput = {
   name: Scalars['String']['input'];
   overtime_threshold_hours?: InputMaybe<Scalars['Float']['input']>;
   start_time?: InputMaybe<Scalars['String']['input']>;
+};
+
+export type SidebarPreferences = {
+  hidden: Array<Scalars['String']['output']>;
+  pinned: Array<Scalars['String']['output']>;
+  sectionOrder: Array<Scalars['String']['output']>;
+  view?: Maybe<Scalars['String']['output']>;
+};
+
+export type SidebarPreferencesInput = {
+  hidden?: InputMaybe<Array<Scalars['String']['input']>>;
+  pinned?: InputMaybe<Array<Scalars['String']['input']>>;
+  sectionOrder?: InputMaybe<Array<Scalars['String']['input']>>;
+  view?: InputMaybe<Scalars['String']['input']>;
 };
 
 export type SpendCategory = {

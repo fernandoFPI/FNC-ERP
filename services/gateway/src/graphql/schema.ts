@@ -5903,6 +5903,37 @@
     tomorrowPlan:         JSON
   }
 
+  # ─── Sidebar preferences (playbook #183, migration 357) ───────────────────────
+  # A person's own arrangement of the sidebar. A preference, never an access rule: it only reorders and hides pages the person's permissions
+  # already show, so these operations need nothing but a login and only ever touch the caller's own row.
+  type SidebarPreferences {
+    # page paths, in the order pinned
+    pinned:       [String!]!
+    # page paths, or "section:<name>" for a whole section
+    hidden:       [String!]!
+    # section names, in the person's order
+    sectionOrder: [String!]!
+    # "pinned" | "all"; null = the default for the person's role
+    view:         String
+  }
+
+  # A field that is left out stays as it is; one that is sent, even empty, replaces it. view: null goes back to the default.
+  input SidebarPreferencesInput {
+    pinned:       [String!]
+    hidden:       [String!]
+    sectionOrder: [String!]
+    view:         String
+  }
+
+  extend type Query {
+    mySidebarPreferences: SidebarPreferences!
+  }
+
+  extend type Mutation {
+    setMySidebarPreferences(input: SidebarPreferencesInput!): SidebarPreferences!
+    resetMySidebarPreferences: SidebarPreferences!
+  }
+
   extend type Query {
     projectSiteInstructions(projectId: ID!):    [ProjectSiteInstruction!]!
     projectRFIs(projectId: ID!):               [ProjectRFI!]!

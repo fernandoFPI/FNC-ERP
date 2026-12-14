@@ -6046,3 +6046,42 @@ Don't re-derive, check these first.
     locked and view-only, sections, closing, Arabic), `DailyReportRowsPhone.test.tsx`, `DailyReportList.test.tsx`, `lib/__tests__/dailySiteReport.test.ts` (the form, totals, the
     check, and pins of the reasons, ownerships, photo limits and photo tag to the server file, and every translation key used and unused in both languages) and the
     daily report block of `ExecutionTab.test.tsx`. Related to #20, #24, #34, #40, #88, #155, #163.
+
+183. **A sidebar each person arranges: a preference is never an access rule, and a click must survive a slow answer.**
+    The user asked to give every person control of the sidebar "based on the permission they have", and for a system administrator to pick the few pages
+    they need instead of scrolling through about sixty entries (Finance alone is 5 groups and 17 pages, Inventory 14 entries). Before building, the code showed
+    there was nothing to extend: the nav is one fixed list in `Sidebar.tsx`, visibility is the permission check (`isItemVisible`, a system or company admin
+    passes everything), and the only memory is the collapse toggle in `localStorage`. Decisions (the user's, asked): stored per person in the database so it
+    follows them to every device; pin, reorder sections and hide; and an administrator who has pinned pages starts on **Pinned only** with an **All pages** button.
+    Built (migration 357, `user_sidebar_preferences`, one row per USER, not per company):
+    (a) *A preference only.* The gateway (`mySidebarPreferences`, `setMySidebarPreferences`, `resetMySidebarPreferences`, `lib/sidebarPreferences.ts`) needs a login
+    and touches only the caller's own row; it checks shape and size (page paths, section names, at most 200 entries, two views) and nothing about permissions. The page
+    hands `arrangeSidebar` (`lib/sidebarPrefs.ts`) only the pages the permission checks ALREADY allow, so a pin can reorder and hide but never add a page; a pinned path the
+    person lost the permission for (or that was renamed, or exists only in another company) is dropped silently, no dead link. A test renders the real sidebar as a user
+    with no permissions and a full pin list and finds nothing. The Ctrl K search reads `NAV_SECTIONS` directly and is untouched, so a hidden page stays reachable; a test pins
+    that the palette does not import the preferences. Per user, because the entries are paths that mean the same in every company and the sidebar filters them by the active
+    company's permissions anyway.
+    (b) *Omitted means unchanged* (the rule of #182): a save that names only `pinned` leaves the hidden pages, the order and the view alone; an empty list replaces; `view: null`
+    goes back to the role default. The Pinned view of an administrator is a default, not a stored fact: `effectiveView` is "all" with nothing pinned (nothing to show alone), the
+    explicit choice when there is one, and otherwise "pinned" for `isSystemLevel` (system admin AND company admin: both see every page, so both get it; the user said "system
+    admin", this is wider on purpose).
+    (c) *Rules the arrangement keeps.* Only a page can be pinned (a group is not pinnable; its pages are); pinning a hidden page brings it back; a pinned page stays in the block
+    even if hidden elsewhere (pinning is the clearer wish); a group whose pages are all hidden disappears; a section left empty disappears; hidden entries are page paths or
+    `section:<name>`. While arranging, everything is shown (hidden things dimmed, groups open) so there is something to pin from and hidden things can be shown again.
+    (d) *The save.* `hooks/useSidebarPrefs.ts` applies a click at once, sends only what changed, keeps a per-person copy in the browser so the first paint is already the person's
+    own, and puts the old arrangement back with a message when the save fails. Two traps: a slow answer to an older click must not overwrite a newer one (a sequence counter:
+    only the newest save applies its answer, and only the newest failure rolls back), and the mutation's answer is written into the cached query, or a remount would start from
+    the older copy. Up and down buttons move sections (drag and drop was not built: no library in the app for it and the buttons are keyboard and phone friendly).
+    (e) *Found in screenshots, not by tests.* The pin and hide buttons beside every row cut the page names short ("Chart of Ac…") in the 220 px sidebar: it is 300 px wide while
+    arranging (92 vw, up to 340 px, on a phone). A group's eye button was drawn beside the whole open group and floated half way down it: the controls wrap the group ROW only,
+    the pages below carry their own. Real-browser checks (login-free harness of the real component): default, Pinned view, All pages, arranging, dark theme, Arabic (mirrored),
+    icon rail, phone drawer arranging. NOT checked on a physical phone, in Safari or Firefox, or in the running app against the real gateway.
+    (f) *Tooling traps.* A component that starts calling Apollo breaks every test that renders it without a provider: `SidebarLook.test.tsx` (which mocked its other hook but had no
+    Apollo) failed all 47 tests until it mocked the new hook; grep who renders a component before giving it a data hook. `eslint --fix` on new files strips casts again (#182h);
+    use a `must()`-style helper that throws. `react-hooks/exhaustive-deps` is not a configured rule here, so a disable comment for it is itself an error.
+    Not done: drag and drop, an arrangement per company, arranging the Admin / Settings / Help rows at the bottom, the phone bottom bar, a shared default arrangement set by an
+    administrator for others. Tests: `services/gateway/tests/sidebar-preferences.test.ts` (20, real Postgres and the real schema; 16 mutations killed), web
+    `lib/__tests__/sidebarPrefs.test.ts` (rules and clicks), `components/shell/__tests__/SidebarArrange.test.tsx` (the real sidebar: pinned block, permissions, views, hidden pages,
+    order, arranging, rail, phone, Arabic), `hooks/__tests__/useSidebarPrefs.test.tsx` (save, rollback, ordering, first paint); 21 web mutations, 20 killed first time and the last,
+    an arranging mode left on after collapsing to the rail, got its test (one survivor was a redundant guard and was removed). Related to #24 (a gate and what mirrors it), #75, #106
+    (the sidebar), #182.

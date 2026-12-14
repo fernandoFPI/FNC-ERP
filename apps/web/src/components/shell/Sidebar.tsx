@@ -14,6 +14,17 @@ import { useAuthStore } from '../../store/authStore'
 import { getInitials } from '../../lib/userDisplay'
 import { useTranslation } from 'react-i18next'
 import { navLabel, useIsRtl } from '../../i18n'
+import { useSidebarPrefs } from '../../hooks/useSidebarPrefs'
+import {
+  arrangeSidebar,
+  effectiveView,
+  moveSectionChange,
+  sectionHiddenKey,
+  toggleHiddenChange,
+  togglePinChange,
+} from '../../lib/sidebarPrefs'
+import type { ArrangedItem, PinnedLeaf, VisibleSection } from '../../lib/sidebarPrefs'
+import { CustomizeBar, PrefButton } from './SidebarCustomize'
 
 export interface NavChild {
   label: string
@@ -1395,7 +1406,22 @@ export function Sidebar({
   // mobile=true → always expanded (drawer content), rail=true → always collapsed (icon-only)
   const effectiveCollapsed = mobile ? false : rail ? true : collapsed
 
-  const width = mobile ? '260px' : effectiveCollapsed ? '60px' : '220px'
+  // The person's own arrangement (playbook #183): pinned pages, hidden pages and sections, section order, view. A preference only: it can reorder
+  // and hide the pages the permission checks below already show, and never adds one. Arranging needs room for the buttons, so not in the icon rail.
+  const { prefs, save, reset } = useSidebarPrefs()
+  const [editing, setEditing] = useState(false)
+  const arranging = editing && !effectiveCollapsed
+
+  // wider while arranging: the pin and hide buttons beside every row would otherwise cut the page names short
+  const width = mobile
+    ? arranging
+      ? 'min(340px, 92vw)'
+      : '260px'
+    : effectiveCollapsed
+      ? '60px'
+      : arranging
+        ? '300px'
+        : '220px'
 
   function isItemVisible(item: NavItem): boolean {
     if (item.factoryOnly && !isFactoryCompany) return false
@@ -1438,14 +1464,61 @@ export function Sidebar({
     if (mobile) onClose?.()
   }
 
-  function renderNavItem(item: NavItem) {
-    const visibleChildren = (item.children ?? []).filter((c) => {
-      if (!c.permKeys || c.permKeys.length === 0) return true
-      if (isSystemLevel) return true
-      return canAny(c.permKeys)
-    })
+  // The buttons beside a row while the person is arranging (pin, hide); outside arranging the row is returned as it is.
+  function withControls(
+    node: React.ReactNode,
+    o: {
+      key: string
+      label: string
+      pinKey?: string
+      hideKey?: string
+      hidden?: boolean
+      dim?: boolean
+    },
+  ) {
+    if (!arranging) return node
+    const pinKey = o.pinKey
+    const hideKey = o.hideKey
+    const pinned = pinKey !== undefined && prefs.pinned.includes(pinKey)
+    return (
+      <div
+        key={o.key}
+        style={{ display: 'flex', alignItems: 'center', gap: '2px', opacity: o.dim ? 0.5 : 1 }}
+      >
+        <div style={{ flex: 1, minWidth: 0 }}>{node}</div>
+        {pinKey !== undefined && (
+          <PrefButton
+            icon={pinned ? 'star-filled' : 'star'}
+            pressed={pinned}
+            touch={mobile}
+            label={t('shell.customize.pin', { label: o.label })}
+            onClick={() => {
+              save(togglePinChange(prefs, pinKey))
+            }}
+          />
+        )}
+        {hideKey !== undefined && (
+          <PrefButton
+            icon={o.hidden ? 'eye-off' : 'eye'}
+            touch={mobile}
+            label={t(o.hidden ? 'shell.customize.show' : 'shell.customize.hide', {
+              label: o.label,
+            })}
+            onClick={() => {
+              save(toggleHiddenChange(prefs, hideKey))
+            }}
+          />
+        )}
+      </div>
+    )
+  }
+
+  function renderNavItem(entry: ArrangedItem<NavItem, NavChild>) {
+    const { item } = entry
+    // the pages of this group the person's permissions allow (while arranging, the hidden ones are in the list, dimmed)
+    const visibleChildren = entry.children.map((c) => c.child)
     const hasChildren = visibleChildren.length > 0
-    const isExpanded = expandedItems.has(item.path)
+    const isExpanded = arranging || expandedItems.has(item.path)
     const isChildCurrentlyActive =
       hasChildren &&
       visibleChildren.some(
@@ -1462,24 +1535,33 @@ export function Sidebar({
     // closed (or in the icon rail), the group carries the tint so you can still see where you are.
     if (hasChildren && !effectiveCollapsed) {
       const groupId = `nav-group-${item.path.replace(/[^a-z0-9]+/gi, '-')}`
+      const groupRow = (
+        <GroupRow
+          look={{
+            active: isParentActive,
+            tinted: isParentActive && !isExpanded,
+            collapsed: false,
+            touch: mobile,
+          }}
+          expanded={isExpanded}
+          controlsId={groupId}
+          onToggle={() => {
+            toggleExpand(item.path)
+          }}
+          icon={item.icon}
+          label={label}
+          badge={badgeCount}
+        />
+      )
       return (
         <div key={item.path}>
-          <GroupRow
-            look={{
-              active: isParentActive,
-              tinted: isParentActive && !isExpanded,
-              collapsed: false,
-              touch: mobile,
-            }}
-            expanded={isExpanded}
-            controlsId={groupId}
-            onToggle={() => {
-              toggleExpand(item.path)
-            }}
-            icon={item.icon}
-            label={label}
-            badge={badgeCount}
-          />
+          {withControls(groupRow, {
+            key: item.path,
+            label,
+            hideKey: item.path,
+            hidden: entry.hiddenSelf,
+            dim: entry.hidden,
+          })}
           {isExpanded && (
             <div
               id={groupId}
@@ -1490,10 +1572,10 @@ export function Sidebar({
                 borderInlineStart: `1px solid ${theme.borderStrong}`,
               }}
             >
-              {visibleChildren.map((child) => {
+              {entry.children.map(({ child, hidden, hiddenSelf }) => {
                 const isChildActive =
                   location.pathname === child.path || location.pathname.startsWith(child.path + '/')
-                return (
+                return withControls(
                   <LinkRow
                     key={child.path}
                     to={child.path}
@@ -1508,7 +1590,15 @@ export function Sidebar({
                     label={navLabel(child.label)}
                     badge={resolveBadge(child.badge)}
                     badgeTone="alert"
-                  />
+                  />,
+                  {
+                    key: child.path,
+                    label: navLabel(child.label),
+                    pinKey: child.path,
+                    hideKey: child.path,
+                    hidden: hiddenSelf,
+                    dim: hidden,
+                  },
                 )
               })}
             </div>
@@ -1521,7 +1611,7 @@ export function Sidebar({
     const railNavTarget =
       hasChildren && effectiveCollapsed ? (visibleChildren[0]?.path ?? item.path) : item.path
     const active = hasChildren ? isParentActive : isDirectActive
-    return (
+    return withControls(
       <LinkRow
         key={item.path}
         to={railNavTarget}
@@ -1530,7 +1620,35 @@ export function Sidebar({
         icon={item.icon}
         label={label}
         badge={badgeCount}
-      />
+      />,
+      {
+        key: item.path,
+        label,
+        pinKey: item.path,
+        hideKey: item.path,
+        hidden: entry.hiddenSelf,
+        dim: entry.hidden,
+      },
+    )
+  }
+
+  // A page in the Pinned block: its own row, with the icon of the group it belongs to.
+  function renderPinned(leaf: PinnedLeaf<NavItem, NavChild>) {
+    const path = leaf.child?.path ?? leaf.item.path
+    const active = location.pathname === path || location.pathname.startsWith(path + '/')
+    const label = navLabel(leaf.label)
+    return withControls(
+      <LinkRow
+        key={`pin-${leaf.key}`}
+        to={path}
+        onClick={handleNavClick}
+        look={{ active, tinted: active, collapsed: effectiveCollapsed, touch: mobile }}
+        icon={leaf.icon}
+        label={label}
+        badge={leaf.child ? resolveBadge(leaf.child.badge) : getBadgeCount(leaf.item)}
+        {...(leaf.child ? { badgeTone: 'alert' as const } : {})}
+      />,
+      { key: `pin-${leaf.key}`, label, pinKey: leaf.key },
     )
   }
 
@@ -1563,15 +1681,34 @@ export function Sidebar({
   const towardEdge = rtl ? 'chevron-right' : 'chevron-left'
   const awayFromEdge = rtl ? 'chevron-left' : 'chevron-right'
 
+  // Customize sits in the header beside the collapse arrow (it was a row of its own, a lone icon with nothing beside it); while arranging, the bar
+  // below has Done, so the button steps aside. Not in the icon rail: arranging needs room for its buttons.
+  function customizeButton(size: number) {
+    if (arranging || effectiveCollapsed) return null
+    return (
+      <PrefButton
+        icon="sliders"
+        size={size}
+        label={t('shell.customize.customize')}
+        onClick={() => {
+          setEditing(true)
+        }}
+      />
+    )
+  }
+
   function renderHeader() {
     if (mobile) {
-      // Phone drawer: title + X button
+      // Phone drawer: title + Customize + X button
       return (
         <div style={{ ...headerStyle, justifyContent: 'space-between', padding: '0 8px 0 18px' }}>
           {wordmark}
-          <HeaderButton label={t('shell.closeSidebar')} onClick={onClose} size={40}>
-            <Icon name="x" />
-          </HeaderButton>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
+            {customizeButton(40)}
+            <HeaderButton label={t('shell.closeSidebar')} onClick={onClose} size={40}>
+              <Icon name="x" />
+            </HeaderButton>
+          </div>
         </div>
       )
     }
@@ -1597,22 +1734,40 @@ export function Sidebar({
         }}
       >
         {!effectiveCollapsed && wordmark}
-        <HeaderButton
-          label={effectiveCollapsed ? t('shell.expandSidebar') : t('shell.collapseSidebar')}
-          onClick={toggleCollapseInternal}
-          size={effectiveCollapsed ? 36 : 32}
-          expanded={!effectiveCollapsed}
-        >
-          <Icon name={effectiveCollapsed ? awayFromEdge : towardEdge} />
-        </HeaderButton>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
+          {customizeButton(32)}
+          <HeaderButton
+            label={effectiveCollapsed ? t('shell.expandSidebar') : t('shell.collapseSidebar')}
+            onClick={toggleCollapseInternal}
+            size={effectiveCollapsed ? 36 : 32}
+            expanded={!effectiveCollapsed}
+          >
+            <Icon name={effectiveCollapsed ? awayFromEdge : towardEdge} />
+          </HeaderButton>
+        </div>
       </div>
     )
   }
 
-  const visibleSections = NAV_SECTIONS.map((section) => ({
-    section,
-    items: section.items.filter((item) => isItemVisible(item)),
+  // Only the pages the permission checks allow go in; the arrangement can reorder and hide them but never add one.
+  const permitted: VisibleSection<NavItem, NavChild>[] = NAV_SECTIONS.map((section) => ({
+    name: section.section,
+    items: section.items
+      .filter((item) => isItemVisible(item))
+      .map((item) => ({
+        item,
+        children: (item.children ?? []).filter((c) => {
+          if (!c.permKeys || c.permKeys.length === 0) return true
+          if (isSystemLevel) return true
+          return canAny(c.permKeys)
+        }),
+      })),
   })).filter((s) => s.items.length > 0)
+  const arranged = arrangeSidebar(permitted, prefs, arranging)
+  const view = effectiveView(prefs, arranged.pinned.length, isSystemLevel)
+  // "Pinned" shows only the pinned block; arranging always shows everything so there is something to pin from
+  const showSections = arranging || view === 'all'
+  const sectionNames = arranged.sections.map((s) => s.name)
 
   const onProfile = location.pathname === '/settings/profile'
   const onAdmin = location.pathname.startsWith('/admin')
@@ -1683,20 +1838,34 @@ export function Sidebar({
           scrollbarColor: `${theme.borderStrong} transparent`,
         }}
       >
-        {visibleSections.map(({ section, items }, index) => (
-          <div key={section.section} role="group" aria-label={navLabel(section.section)}>
+        {!effectiveCollapsed && (
+          <CustomizeBar
+            editing={arranging}
+            hasPins={arranged.pinned.length > 0}
+            view={view}
+            touch={mobile}
+            onView={(v) => {
+              save({ view: v })
+            }}
+            onDone={() => {
+              setEditing(false)
+            }}
+            onReset={() => {
+              if (window.confirm(t('shell.customize.resetConfirm'))) reset()
+            }}
+          />
+        )}
+        {(arranged.pinned.length > 0 || arranging) && (
+          <div role="group" aria-label={t('shell.customize.pinned')}>
             {effectiveCollapsed ? (
-              // no room for a heading in the rail: a hairline between sections keeps them apart
-              index > 0 && (
-                <div
-                  role="separator"
-                  style={{ height: '1px', margin: '8px 6px', background: theme.border }}
-                />
-              )
+              <div
+                role="separator"
+                style={{ height: '1px', margin: '4px 6px 8px', background: theme.border }}
+              />
             ) : (
               <div
                 style={{
-                  padding: index === 0 ? '4px 8px 6px' : '16px 8px 6px',
+                  padding: '4px 8px 6px',
                   fontSize: '11px',
                   fontWeight: 600,
                   textTransform: 'uppercase',
@@ -1705,12 +1874,103 @@ export function Sidebar({
                   whiteSpace: 'nowrap',
                 }}
               >
-                {navLabel(section.section)}
+                {t('shell.customize.pinned')}
               </div>
             )}
-            {items.map(renderNavItem)}
+            {arranged.pinned.map(renderPinned)}
+            {arranging && arranged.pinned.length === 0 && (
+              <div style={{ padding: '2px 8px 6px', fontSize: '12px', color: theme.textSecondary }}>
+                {t('shell.customize.nothingPinned')}
+              </div>
+            )}
           </div>
-        ))}
+        )}
+        {showSections &&
+          arranged.sections.map((section, index) => {
+            const heading = navLabel(section.name)
+            return (
+              <div
+                key={section.name}
+                role="group"
+                aria-label={heading}
+                style={{ opacity: arranging && section.hidden ? 0.5 : 1 }}
+              >
+                {effectiveCollapsed ? (
+                  // no room for a heading in the rail: a hairline between sections keeps them apart
+                  (index > 0 || arranged.pinned.length > 0) && (
+                    <div
+                      role="separator"
+                      style={{ height: '1px', margin: '8px 6px', background: theme.border }}
+                    />
+                  )
+                ) : (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '2px',
+                      padding:
+                        index === 0 && arranged.pinned.length === 0 && !arranging
+                          ? '4px 8px 6px'
+                          : '16px 8px 6px',
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontSize: '11px',
+                        fontWeight: 600,
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.06em',
+                        color: theme.textSecondary,
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {heading}
+                    </span>
+                    {arranging && (
+                      <span style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
+                        <PrefButton
+                          icon="chevron-up"
+                          touch={mobile}
+                          disabled={index === 0}
+                          label={t('shell.customize.moveUp', { label: heading })}
+                          onClick={() => {
+                            const change = moveSectionChange(sectionNames, section.name, -1)
+                            if (change) save(change)
+                          }}
+                        />
+                        <PrefButton
+                          icon="chevron-down"
+                          touch={mobile}
+                          disabled={index === sectionNames.length - 1}
+                          label={t('shell.customize.moveDown', { label: heading })}
+                          onClick={() => {
+                            const change = moveSectionChange(sectionNames, section.name, 1)
+                            if (change) save(change)
+                          }}
+                        />
+                        <PrefButton
+                          icon={section.hiddenSelf ? 'eye-off' : 'eye'}
+                          touch={mobile}
+                          label={t(
+                            section.hiddenSelf
+                              ? 'shell.customize.showSection'
+                              : 'shell.customize.hideSection',
+                            { label: heading },
+                          )}
+                          onClick={() => {
+                            save(toggleHiddenChange(prefs, sectionHiddenKey(section.name)))
+                          }}
+                        />
+                      </span>
+                    )}
+                  </div>
+                )}
+                {section.items.map(renderNavItem)}
+              </div>
+            )
+          })}
       </nav>
 
       <div
