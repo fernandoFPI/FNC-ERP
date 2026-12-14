@@ -6085,3 +6085,18 @@ Don't re-derive, check these first.
     order, arranging, rail, phone, Arabic), `hooks/__tests__/useSidebarPrefs.test.tsx` (save, rollback, ordering, first paint); 21 web mutations, 20 killed first time and the last,
     an arranging mode left on after collapsing to the rail, got its test (one survivor was a redundant guard and was removed). Related to #24 (a gate and what mirrors it), #75, #106
     (the sidebar), #182.
+
+184. **A fixed overlay that nothing reserves room for hides whatever sits under it, and the first thing under it was a brand-new
+    control.** While an administrator impersonated a user, the "Viewing as ..." banner (`ImpersonationBanner`, `position: fixed`,
+    40px, z-index 100002) covered the top 40px of every layout, so the sidebar header (collapse arrow, the new Customize button)
+    and the top bar's search, bell, language and avatar menu were unreachable; the report was "during impersonation I cannot apply
+    this new feature". The banner predates the sidebar work and nobody noticed because the strip it covered held controls people
+    rarely needed; the new button simply landed in it. How to spot it: a control that is "missing" only in a special mode
+    (impersonation, the tour banner, a maintenance bar); look for `position: fixed` + `top: 0` elements in the shell and ask what the
+    layout does to leave room. Fix: `IMPERSONATION_BANNER_HEIGHT` is one constant used by the banner and by `AppShell`, which pads each
+    of the three layout roots (desktop, tablet, phone) by that much while impersonating (same condition as the banner: an
+    impersonation AND a signed-in user) and publishes `--banner-h` for the phone drawer, which is fixed and so ignores padding
+    (`top: var(--banner-h, 0px)`, `height: calc(100dvh - var(--banner-h, 0px))`). Nothing changes when not impersonating.
+    Not done: the TourModeBanner was not checked for the same overlap; modals still draw under the banner's 40px strip.
+    Tests: `components/shell/__tests__/AppShellImpersonation.test.tsx` (8) and a drawer case in `SidebarLook.test.tsx`; 7 mutations,
+    all killed. Not verified in a browser. Related to #106, #183.
