@@ -4,6 +4,10 @@ import { useAuthStore } from '../../store/authStore'
 import { useAuth } from '../../hooks/useAuth'
 import { useTheme } from '../../theme/ThemeContext'
 
+// The banner is pinned over the top of the screen, so the shell has to leave this much room under it:
+// without that it covers the sidebar header (collapse, Customize) and the top bar's controls.
+export const IMPERSONATION_BANNER_HEIGHT = 40
+
 export function ImpersonationBanner() {
   const { t } = useTranslation()
   const { theme } = useTheme()
@@ -24,7 +28,7 @@ export function ImpersonationBanner() {
         top: 0,
         left: 0,
         right: 0,
-        height: '40px',
+        height: `${IMPERSONATION_BANNER_HEIGHT}px`,
         background: theme.warningBg,
         borderBottom: `2px solid ${theme.warning}`,
         color: theme.textPrimary,

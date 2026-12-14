@@ -1786,7 +1786,8 @@ export function Sidebar({
       style={{
         width,
         minWidth: width,
-        height: mobile ? '100dvh' : '100%',
+        // the phone drawer is fixed, so it leaves room for the impersonation banner itself (--banner-h, set by AppShell)
+        height: mobile ? 'calc(100dvh - var(--banner-h, 0px))' : '100%',
         display: 'flex',
         flexDirection: 'column',
         background: theme.bgSidebar,
@@ -1798,7 +1799,7 @@ export function Sidebar({
           : 'width 0.22s cubic-bezier(.4,0,.2,1), min-width 0.22s cubic-bezier(.4,0,.2,1)',
         overflow: 'hidden',
         position: mobile ? 'fixed' : 'relative',
-        top: mobile ? 0 : undefined,
+        top: mobile ? 'var(--banner-h, 0px)' : undefined,
         insetInlineStart: mobile ? 0 : undefined,
         transform: mobile
           ? expanded

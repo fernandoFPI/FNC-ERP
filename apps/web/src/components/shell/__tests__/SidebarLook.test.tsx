@@ -507,6 +507,13 @@ describe('the phone drawer', () => {
     expect((container.firstChild as HTMLElement).style.transform).toBe('translateX(0)')
   })
 
+  it('starts below the impersonation banner and ends at the screen bottom (the shell publishes the banner height)', () => {
+    const { container } = show('/dashboard', { mobile: true, expanded: true })
+    const root = container.firstChild as HTMLElement
+    expect(root.style.top).toBe('var(--banner-h, 0px)')
+    expect(root.style.height).toBe('calc(100dvh - var(--banner-h, 0px))')
+  })
+
   it('has a 40px close button, and closes when a page is chosen', () => {
     const onClose = vi.fn()
     show('/dashboard', { mobile: true, expanded: true, onClose })
