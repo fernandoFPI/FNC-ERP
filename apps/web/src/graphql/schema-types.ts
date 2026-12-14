@@ -942,41 +942,31 @@ export type DlqPage = {
 };
 
 export type DailyReportInput = {
-  breakdownDetails?: InputMaybe<Scalars['String']['input']>;
-  clientActions?: InputMaybe<Scalars['JSON']['input']>;
-  constructionProgress?: InputMaybe<Scalars['JSON']['input']>;
-  costStatus?: InputMaybe<Scalars['String']['input']>;
-  deliveriesReceived?: InputMaybe<Scalars['JSON']['input']>;
-  engineeringDeliverables?: InputMaybe<Scalars['JSON']['input']>;
-  engineeringIssues?: InputMaybe<Scalars['String']['input']>;
-  engineeringProgress?: InputMaybe<Scalars['JSON']['input']>;
-  equipmentUtilization?: InputMaybe<Scalars['JSON']['input']>;
-  keyAccomplishments?: InputMaybe<Scalars['String']['input']>;
-  lookaheadCommissioning?: InputMaybe<Scalars['String']['input']>;
-  lookaheadConstruction?: InputMaybe<Scalars['String']['input']>;
-  lookaheadEngineering?: InputMaybe<Scalars['String']['input']>;
-  lookaheadProcurement?: InputMaybe<Scalars['String']['input']>;
-  majorConcerns?: InputMaybe<Scalars['String']['input']>;
-  managementComments?: InputMaybe<Scalars['String']['input']>;
-  manpower?: InputMaybe<Scalars['JSON']['input']>;
-  ncrStatus?: InputMaybe<Scalars['JSON']['input']>;
+  activities?: InputMaybe<Scalars['JSON']['input']>;
+  clientRepresentative?: InputMaybe<Scalars['String']['input']>;
+  companyWorkers?: InputMaybe<Scalars['JSON']['input']>;
+  dailyPaidWorkers?: InputMaybe<Scalars['JSON']['input']>;
+  equipment?: InputMaybe<Scalars['JSON']['input']>;
+  incompleteActivities?: InputMaybe<Scalars['JSON']['input']>;
   preparedBy?: InputMaybe<Scalars['String']['input']>;
-  procurementConcerns?: InputMaybe<Scalars['String']['input']>;
-  procurementItems?: InputMaybe<Scalars['JSON']['input']>;
-  progressMetrics?: InputMaybe<Scalars['JSON']['input']>;
-  qcInspections?: InputMaybe<Scalars['JSON']['input']>;
-  qualityRemarks?: InputMaybe<Scalars['String']['input']>;
-  qualityStatus?: InputMaybe<Scalars['String']['input']>;
+  problems?: InputMaybe<Scalars['JSON']['input']>;
   reportDate?: InputMaybe<Scalars['String']['input']>;
-  reviewedBy?: InputMaybe<Scalars['String']['input']>;
-  risksIssues?: InputMaybe<Scalars['JSON']['input']>;
-  safetyActivities?: InputMaybe<Scalars['JSON']['input']>;
-  safetyRemarks?: InputMaybe<Scalars['String']['input']>;
-  safetyStats?: InputMaybe<Scalars['JSON']['input']>;
-  safetyStatus?: InputMaybe<Scalars['String']['input']>;
-  scheduleStatus?: InputMaybe<Scalars['String']['input']>;
-  temperature?: InputMaybe<Scalars['String']['input']>;
+  shift?: InputMaybe<Scalars['String']['input']>;
+  siteLocation?: InputMaybe<Scalars['String']['input']>;
+  siteSupervisor?: InputMaybe<Scalars['String']['input']>;
+  stoppages?: InputMaybe<Scalars['JSON']['input']>;
+  tomorrowPlan?: InputMaybe<Scalars['JSON']['input']>;
   weatherConditions?: InputMaybe<Scalars['String']['input']>;
+};
+
+export type DailyReportPhoto = {
+  activityId: Scalars['String']['output'];
+  createdAt: Scalars['String']['output'];
+  fileId: Scalars['ID']['output'];
+  filename: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  mimeType: Scalars['String']['output'];
+  sizeBytes: Scalars['Int']['output'];
 };
 
 export type DashboardKpIs = {
@@ -2394,7 +2384,7 @@ export type Mutation = {
   acquireLock: RecordLock;
   activateRentalContract: RentalContract;
   activateUser: UserDetail;
-  addDailyReportMachinery: ProjectDailyReportMachinery;
+  addDailyReportPhoto: ProjectDailyReport;
   addDocComment: DocComment;
   addEngClientComment: EngClientComment;
   addMaterialIssueLine: MaterialIssueLine;
@@ -2442,7 +2432,6 @@ export type Mutation = {
   assignResource: ActivityResourceAssignment;
   assignRole: UserRole;
   assignShift?: Maybe<EmployeeShift>;
-  attachDailyReportMachineryPhoto: ProjectDailyReportMachinery;
   attachFile: DocumentAttachment;
   attachReceiptPhoto: ReceiptPhoto;
   attachReviewPurchaseReceipt: Requisition;
@@ -2574,7 +2563,6 @@ export type Mutation = {
   deleteCostCode: Scalars['Boolean']['output'];
   deleteDailyReport: Scalars['Boolean']['output'];
   deleteDailyReportFile: Scalars['Boolean']['output'];
-  deleteDailyReportMachinery: Scalars['Boolean']['output'];
   deleteDependency: Scalars['Boolean']['output'];
   deleteDistributionEntry: Scalars['Boolean']['output'];
   deleteDocComment: Scalars['Boolean']['output'];
@@ -2703,6 +2691,7 @@ export type Mutation = {
   removeReviewPurchase: Requisition;
   removeUserRole: Scalars['Boolean']['output'];
   removeVODrawing: Scalars['Boolean']['output'];
+  reopenDailyReport: ProjectDailyReport;
   reopenEngClientComment: EngClientComment;
   reopenPO: PurchaseOrder;
   reopenPunch: PunchItem;
@@ -2761,6 +2750,7 @@ export type Mutation = {
   startProject: Project;
   submitBidForApproval: BidCommercialSummary;
   submitConditionReport: ConditionReport;
+  submitDailyReport: ProjectDailyReport;
   submitPOEditRequest: PoEditRequest;
   submitPOMarketPricing: PurchaseOrder;
   submitPOPriceVerification: PurchaseOrder;
@@ -2862,7 +2852,6 @@ export type Mutation = {
   uploadBidPackageFile: Array<BidPackageFile>;
   uploadClientDocument: ClientDocument;
   uploadClientDocumentRevision: ClientDocument;
-  uploadDailyReportFile: ProjectDailyReport;
   uploadHSEFile: ProjectHseRecord;
   uploadHandoverCertFile: HandoverCertificate;
   uploadIRFile: ProjectInspectionRequest;
@@ -2912,14 +2901,10 @@ export type MutationActivateUserArgs = {
 };
 
 
-export type MutationAddDailyReportMachineryArgs = {
-  breakdownHours?: InputMaybe<Scalars['Float']['input']>;
-  dailyReportId: Scalars['ID']['input'];
-  equipmentDescription?: InputMaybe<Scalars['String']['input']>;
-  fileId?: InputMaybe<Scalars['ID']['input']>;
-  idleHours?: InputMaybe<Scalars['Float']['input']>;
-  poId: Scalars['ID']['input'];
-  workingHours?: InputMaybe<Scalars['Float']['input']>;
+export type MutationAddDailyReportPhotoArgs = {
+  activityId: Scalars['String']['input'];
+  fileId: Scalars['ID']['input'];
+  reportId: Scalars['ID']['input'];
 };
 
 
@@ -3215,12 +3200,6 @@ export type MutationAssignShiftArgs = {
   effective_from: Scalars['String']['input'];
   employee_id: Scalars['ID']['input'];
   shift_id: Scalars['ID']['input'];
-};
-
-
-export type MutationAttachDailyReportMachineryPhotoArgs = {
-  fileId: Scalars['ID']['input'];
-  id: Scalars['ID']['input'];
 };
 
 
@@ -4176,11 +4155,6 @@ export type MutationDeleteDailyReportFileArgs = {
 };
 
 
-export type MutationDeleteDailyReportMachineryArgs = {
-  id: Scalars['ID']['input'];
-};
-
-
 export type MutationDeleteDependencyArgs = {
   id: Scalars['ID']['input'];
 };
@@ -4894,6 +4868,11 @@ export type MutationRemoveVoDrawingArgs = {
 };
 
 
+export type MutationReopenDailyReportArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
 export type MutationReopenEngClientCommentArgs = {
   id: Scalars['ID']['input'];
 };
@@ -5228,6 +5207,11 @@ export type MutationSubmitBidForApprovalArgs = {
 
 export type MutationSubmitConditionReportArgs = {
   input: ConditionReportInput;
+};
+
+
+export type MutationSubmitDailyReportArgs = {
+  id: Scalars['ID']['input'];
 };
 
 
@@ -6085,13 +6069,6 @@ export type MutationUploadClientDocumentRevisionArgs = {
   fileId: Scalars['ID']['input'];
   parentDocumentId: Scalars['ID']['input'];
   revision: Scalars['String']['input'];
-};
-
-
-export type MutationUploadDailyReportFileArgs = {
-  fileId: Scalars['ID']['input'];
-  reportId: Scalars['ID']['input'];
-  title?: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -7306,67 +7283,32 @@ export type ProjectCreateInput = {
 };
 
 export type ProjectDailyReport = {
-  breakdownDetails?: Maybe<Scalars['String']['output']>;
-  clientActions?: Maybe<Scalars['JSON']['output']>;
-  constructionProgress?: Maybe<Scalars['JSON']['output']>;
-  costStatus?: Maybe<Scalars['String']['output']>;
+  activities?: Maybe<Scalars['JSON']['output']>;
+  callerCanReopen: Scalars['Boolean']['output'];
+  clientRepresentative?: Maybe<Scalars['String']['output']>;
+  companyWorkers?: Maybe<Scalars['JSON']['output']>;
   createdAt: Scalars['String']['output'];
   createdByName?: Maybe<Scalars['String']['output']>;
-  deliveriesReceived?: Maybe<Scalars['JSON']['output']>;
-  engineeringDeliverables?: Maybe<Scalars['JSON']['output']>;
-  engineeringIssues?: Maybe<Scalars['String']['output']>;
-  engineeringProgress?: Maybe<Scalars['JSON']['output']>;
-  equipmentUtilization?: Maybe<Scalars['JSON']['output']>;
-  files: Array<RfqPhaseFile>;
+  dailyPaidWorkers?: Maybe<Scalars['JSON']['output']>;
+  equipment?: Maybe<Scalars['JSON']['output']>;
   id: Scalars['ID']['output'];
-  keyAccomplishments?: Maybe<Scalars['String']['output']>;
-  lookaheadCommissioning?: Maybe<Scalars['String']['output']>;
-  lookaheadConstruction?: Maybe<Scalars['String']['output']>;
-  lookaheadEngineering?: Maybe<Scalars['String']['output']>;
-  lookaheadProcurement?: Maybe<Scalars['String']['output']>;
-  machinery: Array<ProjectDailyReportMachinery>;
-  majorConcerns?: Maybe<Scalars['String']['output']>;
-  managementComments?: Maybe<Scalars['String']['output']>;
-  manpower?: Maybe<Scalars['JSON']['output']>;
-  ncrStatus?: Maybe<Scalars['JSON']['output']>;
+  incompleteActivities?: Maybe<Scalars['JSON']['output']>;
+  photos: Array<DailyReportPhoto>;
   preparedBy?: Maybe<Scalars['String']['output']>;
-  procurementConcerns?: Maybe<Scalars['String']['output']>;
-  procurementItems?: Maybe<Scalars['JSON']['output']>;
-  progressMetrics?: Maybe<Scalars['JSON']['output']>;
+  problems?: Maybe<Scalars['JSON']['output']>;
   projectId: Scalars['ID']['output'];
-  qcInspections?: Maybe<Scalars['JSON']['output']>;
-  qualityRemarks?: Maybe<Scalars['String']['output']>;
-  qualityStatus?: Maybe<Scalars['String']['output']>;
   reportDate: Scalars['String']['output'];
   reportNumber: Scalars['String']['output'];
-  reviewedBy?: Maybe<Scalars['String']['output']>;
-  risksIssues?: Maybe<Scalars['JSON']['output']>;
-  safetyActivities?: Maybe<Scalars['JSON']['output']>;
-  safetyRemarks?: Maybe<Scalars['String']['output']>;
-  safetyStats?: Maybe<Scalars['JSON']['output']>;
-  safetyStatus?: Maybe<Scalars['String']['output']>;
-  scheduleStatus?: Maybe<Scalars['String']['output']>;
-  temperature?: Maybe<Scalars['String']['output']>;
+  shift?: Maybe<Scalars['String']['output']>;
+  siteLocation?: Maybe<Scalars['String']['output']>;
+  siteSupervisor?: Maybe<Scalars['String']['output']>;
+  status: Scalars['String']['output'];
+  stoppages?: Maybe<Scalars['JSON']['output']>;
+  submittedAt?: Maybe<Scalars['String']['output']>;
+  submittedByName?: Maybe<Scalars['String']['output']>;
+  tomorrowPlan?: Maybe<Scalars['JSON']['output']>;
   updatedAt: Scalars['String']['output'];
   weatherConditions?: Maybe<Scalars['String']['output']>;
-};
-
-export type ProjectDailyReportMachinery = {
-  breakdownHours?: Maybe<Scalars['Float']['output']>;
-  compliant: Scalars['Boolean']['output'];
-  createdAt: Scalars['String']['output'];
-  createdByName?: Maybe<Scalars['String']['output']>;
-  dailyReportId: Scalars['ID']['output'];
-  equipmentDescription?: Maybe<Scalars['String']['output']>;
-  id: Scalars['ID']['output'];
-  idleHours?: Maybe<Scalars['Float']['output']>;
-  livePhotoDownloadUrl?: Maybe<Scalars['String']['output']>;
-  livePhotoFileId?: Maybe<Scalars['ID']['output']>;
-  livePhotoFilename?: Maybe<Scalars['String']['output']>;
-  poId: Scalars['ID']['output'];
-  poNumber?: Maybe<Scalars['String']['output']>;
-  projectId: Scalars['ID']['output'];
-  workingHours?: Maybe<Scalars['Float']['output']>;
 };
 
 export type ProjectDrawing = {
@@ -7875,7 +7817,6 @@ export type PurchaseOrder = {
   itemSearchText?: Maybe<Scalars['String']['output']>;
   lines?: Maybe<Array<PoLine>>;
   linkedProjectId?: Maybe<Scalars['ID']['output']>;
-  machineryPhotoAlert: Scalars['Boolean']['output'];
   notes?: Maybe<Scalars['String']['output']>;
   organizerName?: Maybe<Scalars['String']['output']>;
   organizer_id?: Maybe<Scalars['ID']['output']>;

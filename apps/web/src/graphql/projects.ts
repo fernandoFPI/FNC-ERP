@@ -3005,36 +3005,19 @@ export const DELETE_HSE_FILE = gql`
   }
 `
 
-// ── Daily Progress Reports ──────────────────────────────────────────────────────
-const DAILY_REPORT_MACHINERY_FIELDS = gql`
-  fragment DailyReportMachineryFields on ProjectDailyReportMachinery {
-    id dailyReportId projectId poId poNumber equipmentDescription
-    workingHours idleHours breakdownHours
-    livePhotoFileId livePhotoFilename livePhotoDownloadUrl compliant
-    createdByName createdAt
-  }
-`
+// ── Daily Site Report (playbook #182) ───────────────────────────────────────────
 const DAILY_REPORT_FIELDS = gql`
-  ${DAILY_REPORT_MACHINERY_FIELDS}
   fragment DailyReportFields on ProjectDailyReport {
-    id projectId reportNumber reportDate preparedBy reviewedBy weatherConditions temperature
-    scheduleStatus costStatus safetyStatus qualityStatus keyAccomplishments majorConcerns
-    progressMetrics
-    safetyStats safetyActivities safetyRemarks
-    engineeringProgress engineeringDeliverables engineeringIssues
-    procurementItems deliveriesReceived procurementConcerns
-    constructionProgress qcInspections ncrStatus qualityRemarks
-    manpower equipmentUtilization breakdownDetails
-    risksIssues clientActions
-    lookaheadEngineering lookaheadProcurement lookaheadConstruction lookaheadCommissioning
-    managementComments createdByName
-    files { ...ExecFileFields }
-    machinery { ...DailyReportMachineryFields }
+    id projectId reportNumber reportDate preparedBy weatherConditions
+    siteLocation shift siteSupervisor clientRepresentative
+    status submittedAt submittedByName
+    activities companyWorkers dailyPaidWorkers equipment stoppages problems incompleteActivities tomorrowPlan
+    createdByName callerCanReopen
+    photos { id fileId activityId filename mimeType sizeBytes createdAt }
     createdAt updatedAt
   }
 `
 export const PROJECT_DAILY_REPORTS_QUERY = gql`
-  ${EXEC_FILE_FIELDS}
   ${DAILY_REPORT_FIELDS}
   query ProjectDailyReports($projectId: ID!) {
     projectDailyReports(projectId: $projectId) {
@@ -3043,7 +3026,6 @@ export const PROJECT_DAILY_REPORTS_QUERY = gql`
   }
 `
 export const CREATE_DAILY_REPORT = gql`
-  ${EXEC_FILE_FIELDS}
   ${DAILY_REPORT_FIELDS}
   mutation CreateDailyReport($projectId: ID!, $input: DailyReportInput!) {
     createDailyReport(projectId: $projectId, input: $input) {
@@ -3052,10 +3034,25 @@ export const CREATE_DAILY_REPORT = gql`
   }
 `
 export const UPDATE_DAILY_REPORT = gql`
-  ${EXEC_FILE_FIELDS}
   ${DAILY_REPORT_FIELDS}
   mutation UpdateDailyReport($id: ID!, $input: DailyReportInput!) {
     updateDailyReport(id: $id, input: $input) {
+      ...DailyReportFields
+    }
+  }
+`
+export const SUBMIT_DAILY_REPORT = gql`
+  ${DAILY_REPORT_FIELDS}
+  mutation SubmitDailyReport($id: ID!) {
+    submitDailyReport(id: $id) {
+      ...DailyReportFields
+    }
+  }
+`
+export const REOPEN_DAILY_REPORT = gql`
+  ${DAILY_REPORT_FIELDS}
+  mutation ReopenDailyReport($id: ID!) {
+    reopenDailyReport(id: $id) {
       ...DailyReportFields
     }
   }
@@ -3065,11 +3062,10 @@ export const DELETE_DAILY_REPORT = gql`
     deleteDailyReport(id: $id)
   }
 `
-export const UPLOAD_DAILY_REPORT_FILE = gql`
-  ${EXEC_FILE_FIELDS}
+export const ADD_DAILY_REPORT_PHOTO = gql`
   ${DAILY_REPORT_FIELDS}
-  mutation UploadDailyReportFile($reportId: ID!, $fileId: ID!, $title: String) {
-    uploadDailyReportFile(reportId: $reportId, fileId: $fileId, title: $title) {
+  mutation AddDailyReportPhoto($reportId: ID!, $activityId: String!, $fileId: ID!) {
+    addDailyReportPhoto(reportId: $reportId, activityId: $activityId, fileId: $fileId) {
       ...DailyReportFields
     }
   }
@@ -3077,43 +3073,6 @@ export const UPLOAD_DAILY_REPORT_FILE = gql`
 export const DELETE_DAILY_REPORT_FILE = gql`
   mutation DeleteDailyReportFile($attachmentId: ID!, $reportId: ID!) {
     deleteDailyReportFile(attachmentId: $attachmentId, reportId: $reportId)
-  }
-`
-export const ADD_DAILY_REPORT_MACHINERY = gql`
-  ${DAILY_REPORT_MACHINERY_FIELDS}
-  mutation AddDailyReportMachinery(
-    $dailyReportId: ID!
-    $poId: ID!
-    $equipmentDescription: String
-    $workingHours: Float
-    $idleHours: Float
-    $breakdownHours: Float
-    $fileId: ID
-  ) {
-    addDailyReportMachinery(
-      dailyReportId: $dailyReportId
-      poId: $poId
-      equipmentDescription: $equipmentDescription
-      workingHours: $workingHours
-      idleHours: $idleHours
-      breakdownHours: $breakdownHours
-      fileId: $fileId
-    ) {
-      ...DailyReportMachineryFields
-    }
-  }
-`
-export const ATTACH_DAILY_REPORT_MACHINERY_PHOTO = gql`
-  ${DAILY_REPORT_MACHINERY_FIELDS}
-  mutation AttachDailyReportMachineryPhoto($id: ID!, $fileId: ID!) {
-    attachDailyReportMachineryPhoto(id: $id, fileId: $fileId) {
-      ...DailyReportMachineryFields
-    }
-  }
-`
-export const DELETE_DAILY_REPORT_MACHINERY = gql`
-  mutation DeleteDailyReportMachinery($id: ID!) {
-    deleteDailyReportMachinery(id: $id)
   }
 `
 

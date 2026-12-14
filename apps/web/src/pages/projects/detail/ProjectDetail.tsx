@@ -103,14 +103,7 @@ import {
   UPLOAD_HSE_FILE,
   DELETE_HSE_FILE,
   PROJECT_DAILY_REPORTS_QUERY,
-  CREATE_DAILY_REPORT,
-  UPDATE_DAILY_REPORT,
   DELETE_DAILY_REPORT,
-  UPLOAD_DAILY_REPORT_FILE,
-  DELETE_DAILY_REPORT_FILE,
-  ADD_DAILY_REPORT_MACHINERY,
-  ATTACH_DAILY_REPORT_MACHINERY_PHOTO,
-  DELETE_DAILY_REPORT_MACHINERY,
   PROJECT_WBS_QUERY,
   PROJECT_ACTIVITIES_QUERY,
   PROJECT_BASELINES_QUERY,
@@ -226,7 +219,9 @@ import {
   REMOVE_PROJECT_BUDGET,
 } from '../../../graphql/projects'
 import { PROJECT_RESOURCE_LOADING_QUERY } from '../../../graphql/_known-broken'
-import { PURCHASE_ORDERS_QUERY } from '../../../graphql/procurement'
+import { DailyReportWindow } from '../../../components/projects/DailyReportWindow'
+import { DailyReportList } from '../../../components/projects/DailyReportList'
+import type { DailyReportRow } from '../../../lib/dailySiteReport'
 import { useTheme } from '../../../theme/ThemeContext'
 import { usePermission } from '../../../hooks/usePermission'
 import { resolveProjectCapability } from '../../../hooks/useProjectCapability'
@@ -319,7 +314,7 @@ import { SearchableSelect } from '../../../components/ui/SearchableSelect'
 import { Modal } from '../../../components/ui/Modal'
 import { Table, type Column } from '../../../components/ui/Table'
 import JSZip from 'jszip'
-import type { AcceptHandoverCertificateMutation, AcceptHandoverCertificateMutationVariables, AddDailyReportMachineryMutation, AddDailyReportMachineryMutationVariables, AddDocCommentMutation, AddDocCommentMutationVariables, AddEngClientCommentMutation, AddEngClientCommentMutationVariables, AddProjectBudgetMutation, AddProjectBudgetMutationVariables, AddPunchPhotoMutation, AddPunchPhotoMutationVariables, AddRiskReviewMutation, AddRiskReviewMutationVariables, AddVoDrawingMutation, AddVoDrawingMutationVariables, AdminSetPhaseMutation, AdminSetPhaseMutationVariables, AdminSetProjectStatusMutation, AdminSetProjectStatusMutationVariables, ApplyBaselineMutation, ApplyBaselineMutationVariables, ApproveBidMutation, ApproveBidMutationVariables, ApproveVariationOrderMutation, ApproveVariationOrderMutationVariables, AssignResourceMutation, AssignResourceMutationVariables, AttachDailyReportMachineryPhotoMutation, AttachDailyReportMachineryPhotoMutationVariables, BidCommercialSummaryQuery, BidCommercialSummaryQueryVariables, BidCostItemsQuery, BidCostItemsQueryVariables, BidDeliverablesQuery, BidDeliverablesQueryVariables, BidPackageFilesQuery, BidPackageFilesQueryVariables, BidSupplierQuotationsQuery, BidSupplierQuotationsQueryVariables, BulkImportActivitiesMutation, BulkImportActivitiesMutationVariables, ClientDocumentsQuery, ClientDocumentsQueryVariables, CloseEngClientCommentMutation, CloseEngClientCommentMutationVariables, CloseMeetingMutation, CloseMeetingMutationVariables, CreateActivityMutation, CreateActivityMutationVariables, CreateBaselineMutation, CreateBaselineMutationVariables, CreateBidDeliverableMutation, CreateBidDeliverableMutationVariables, CreateBidSupplierQuotationMutation, CreateBidSupplierQuotationMutationVariables, CreateClientBillingMutation, CreateClientBillingMutationVariables, CreateCommittedCostMutation, CreateCommittedCostMutationVariables, CreateContractMilestoneMutation, CreateContractMilestoneMutationVariables, CreateCostCodeMutation, CreateCostCodeMutationVariables, CreateDailyReportMutation, CreateDailyReportMutationVariables, CreateDependencyMutation, CreateDependencyMutationVariables, CreateEngineeringDocMutation, CreateEngineeringDocMutationVariables, CreateEquipmentLogMutation, CreateEquipmentLogMutationVariables, CreateHandoverCertificateMutation, CreateHandoverCertificateMutationVariables, CreateHandoverItemMutation, CreateHandoverItemMutationVariables, CreateHseRecordMutation, CreateHseRecordMutationVariables, CreateInspectionRequestMutation, CreateInspectionRequestMutationVariables, CreateLaborEntryMutation, CreateLaborEntryMutationVariables, CreateMeetingActionMutation, CreateMeetingActionMutationVariables, CreateMeetingMutation, CreateMeetingMutationVariables, CreateProjectContractMutation, CreateProjectContractMutationVariables, CreateProjectItpMutation, CreateProjectItpMutationVariables, CreateProjectNcrMutation, CreateProjectNcrMutationVariables, CreateProjectRfiMutation, CreateProjectRfiMutationVariables, CreatePunchItemMutation, CreatePunchItemMutationVariables, CreateResourceMutation, CreateResourceMutationVariables, CreateRiskMutation, CreateRiskMutationVariables, CreateSiteInstructionMutation, CreateSiteInstructionMutationVariables, CreateSubcontractMutation, CreateSubcontractMutationVariables, CreateVariationOrderMutation, CreateVariationOrderMutationVariables, CreateVoCorrespondenceMutation, CreateVoCorrespondenceMutationVariables, CreateVoCostItemMutation, CreateVoCostItemMutationVariables, CreateWbsNodeMutation, CreateWbsNodeMutationVariables, DeleteActivityMutation, DeleteActivityMutationVariables, DeleteBaselineMutation, DeleteBaselineMutationVariables, DeleteBidDeliverableFileMutation, DeleteBidDeliverableFileMutationVariables, DeleteBidDeliverableMutation, DeleteBidDeliverableMutationVariables, DeleteBidPackageFileMutation, DeleteBidPackageFileMutationVariables, DeleteBidSupplierQuotationMutation, DeleteBidSupplierQuotationMutationVariables, DeleteCalendarDayMutation, DeleteCalendarDayMutationVariables, DeleteClientBillingMutation, DeleteClientBillingMutationVariables, DeleteClientDocumentMutation, DeleteClientDocumentMutationVariables, DeleteCommittedCostMutation, DeleteCommittedCostMutationVariables, DeleteContractMilestoneMutation, DeleteContractMilestoneMutationVariables, DeleteCostCodeMutation, DeleteCostCodeMutationVariables, DeleteDailyReportFileMutation, DeleteDailyReportFileMutationVariables, DeleteDailyReportMachineryMutation, DeleteDailyReportMachineryMutationVariables, DeleteDailyReportMutation, DeleteDailyReportMutationVariables, DeleteDependencyMutation, DeleteDependencyMutationVariables, DeleteDocCommentMutation, DeleteDocCommentMutationVariables, DeleteEngineeringDocMutation, DeleteEngineeringDocMutationVariables, DeleteEquipmentLogMutation, DeleteEquipmentLogMutationVariables, DeleteHandoverCertFileMutation, DeleteHandoverCertFileMutationVariables, DeleteHandoverCertificateMutation, DeleteHandoverCertificateMutationVariables, DeleteHandoverItemMutation, DeleteHandoverItemMutationVariables, DeleteHseFileMutation, DeleteHseFileMutationVariables, DeleteHseRecordMutation, DeleteHseRecordMutationVariables, DeleteInspectionRequestMutation, DeleteInspectionRequestMutationVariables, DeleteIrFileMutation, DeleteIrFileMutationVariables, DeleteLaborEntryMutation, DeleteLaborEntryMutationVariables, DeleteMeetingActionMutation, DeleteMeetingActionMutationVariables, DeleteMeetingMutation, DeleteMeetingMutationVariables, DeleteNcrFileMutation, DeleteNcrFileMutationVariables, DeleteProjectItpMutation, DeleteProjectItpMutationVariables, DeleteProjectNcrMutation, DeleteProjectNcrMutationVariables, DeleteProjectRfiMutation, DeleteProjectRfiMutationVariables, DeletePunchItemMutation, DeletePunchItemMutationVariables, DeletePunchPhotoMutation, DeletePunchPhotoMutationVariables, DeleteResourceMutation, DeleteResourceMutationVariables, DeleteRfiFileMutation, DeleteRfiFileMutationVariables, DeleteRiskMutation, DeleteRiskMutationVariables, DeleteSiFileMutation, DeleteSiFileMutationVariables, DeleteSiteInstructionMutation, DeleteSiteInstructionMutationVariables, DeleteSubcontractMutation, DeleteSubcontractMutationVariables, DeleteVariationOrderMutation, DeleteVariationOrderMutationVariables, DeleteVoCorrespondenceMutation, DeleteVoCorrespondenceMutationVariables, DeleteVoCostItemMutation, DeleteVoCostItemMutationVariables, DeleteWbsNodeMutation, DeleteWbsNodeMutationVariables, DocCommentsQuery, DocCommentsQueryVariables, EngClientCommentsQuery, EngClientCommentsQueryVariables, EngineeringDocumentsQuery, EngineeringDocumentsQueryVariables, IfcDocumentsQuery, IfcDocumentsQueryVariables, IssueHandoverCertificateMutation, IssueHandoverCertificateMutationVariables, IssueMeetingMutation, IssueMeetingMutationVariables, LevelResourcesMutation, LevelResourcesMutationVariables, LifecycleConfigQuery, LifecycleConfigQueryVariables, MaterialIssuesQuery, MaterialIssuesQueryVariables, PerformDocWorkflowActionMutation, PerformDocWorkflowActionMutationVariables, PmSignPunchMutation, PmSignPunchMutationVariables, ProjectActivitiesQuery, ProjectActivitiesQueryVariables, ProjectBaselinesQuery, ProjectBaselinesQueryVariables, ProjectCashFlowQuery, ProjectCashFlowQueryVariables, ProjectClientBillingsQuery, ProjectClientBillingsQueryVariables, ProjectCommittedCostsQuery, ProjectCommittedCostsQueryVariables, ProjectContractsQuery, ProjectContractsQueryVariables, ProjectCostCodesQuery, ProjectCostCodesQueryVariables, ProjectCostForecastQuery, ProjectCostForecastQueryVariables, ProjectCostSummaryQuery, ProjectCostSummaryQueryVariables, ProjectDailyReportsQuery, ProjectDailyReportsQueryVariables, ProjectDrawingsQuery, ProjectDrawingsQueryVariables, ProjectEquipmentLogQuery, ProjectEquipmentLogQueryVariables, ProjectEvmQuery, ProjectEvmQueryVariables, ProjectHandoverQuery, ProjectHandoverQueryVariables, ProjectHseRecordsQuery, ProjectHseRecordsQueryVariables, ProjectInspectionRequestsQuery, ProjectInspectionRequestsQueryVariables, ProjectInvoicesQuery, ProjectInvoicesQueryVariables, ProjectItPsQuery, ProjectItPsQueryVariables, ProjectLaborEntriesQuery, ProjectLaborEntriesQueryVariables, ProjectMeetingsQuery, ProjectMeetingsQueryVariables, ProjectNcRsQuery, ProjectNcRsQueryVariables, ProjectPunchItemsQuery, ProjectPunchItemsQueryVariables, ProjectQuery, ProjectQueryVariables, ProjectResourcesQuery, ProjectResourcesQueryVariables, ProjectRfIsQuery, ProjectRfIsQueryVariables, ProjectRisksQuery, ProjectRisksQueryVariables, ProjectSiteInstructionsQuery, ProjectSiteInstructionsQueryVariables, ProjectSubcontractsQuery, ProjectSubcontractsQueryVariables, ProjectVariationOrdersQuery, ProjectVariationOrdersQueryVariables, ProjectWbsQuery, ProjectWbsQueryVariables, PurchaseOrdersQuery, PurchaseOrdersQueryVariables, ReachMilestoneMutation, ReachMilestoneMutationVariables, RecalculateCpmMutation, RecalculateCpmMutationVariables, RecordItpItemResultMutation, RecordItpItemResultMutationVariables, RejectBidMutation, RejectBidMutationVariables, RejectHandoverCertificateMutation, RejectHandoverCertificateMutationVariables, RejectVariationOrderMutation, RejectVariationOrderMutationVariables, RemoveProjectBudgetMutation, RemoveProjectBudgetMutationVariables, RemoveResourceAssignmentMutation, RemoveResourceAssignmentMutationVariables, RemoveVoDrawingMutation, RemoveVoDrawingMutationVariables, ReopenEngClientCommentMutation, ReopenEngClientCommentMutationVariables, ReopenPunchMutation, ReopenPunchMutationVariables, RespondToCommentMutation, RespondToCommentMutationVariables, RespondToRfiMutation, RespondToRfiMutationVariables, ReviseBidMutation, ReviseBidMutationVariables, ReviseContractMutation, ReviseContractMutationVariables, ReviseEngineeringDocMutation, ReviseEngineeringDocMutationVariables, RfqLinesQuery, RfqLinesQueryVariables, SetActiveBaselineMutation, SetActiveBaselineMutationVariables, SetCalendarDayMutation, SetCalendarDayMutationVariables, SetVoStatusMutation, SetVoStatusMutationVariables, SubmitBidForApprovalMutation, SubmitBidForApprovalMutationVariables, SubmitVariationOrderMutation, SubmitVariationOrderMutationVariables, SupervisorSignPunchMutation, SupervisorSignPunchMutationVariables, SyncPoCommitmentsMutation, SyncPoCommitmentsMutationVariables, UpdateActivityMutation, UpdateActivityMutationVariables, UpdateActivityProgressMutation, UpdateActivityProgressMutationVariables, UpdateBidCommercialSummaryMutation, UpdateBidCommercialSummaryMutationVariables, UpdateBidDeliverableMutation, UpdateBidDeliverableMutationVariables, UpdateBidSupplierQuotationMutation, UpdateBidSupplierQuotationMutationVariables, UpdateClientBillingMutation, UpdateClientBillingMutationVariables, UpdateClientDocumentMutation, UpdateClientDocumentMutationVariables, UpdateClientDocumentStatusMutation, UpdateClientDocumentStatusMutationVariables, UpdateCommittedCostMutation, UpdateCommittedCostMutationVariables, UpdateContractMilestoneMutation, UpdateContractMilestoneMutationVariables, UpdateCostCodeMutation, UpdateCostCodeMutationVariables, UpdateDailyReportMutation, UpdateDailyReportMutationVariables, UpdateEngineeringDocStatusMutation, UpdateEngineeringDocStatusMutationVariables, UpdateEquipmentLogMutation, UpdateEquipmentLogMutationVariables, UpdateHandoverCertificateMutation, UpdateHandoverCertificateMutationVariables, UpdateHandoverItemMutation, UpdateHandoverItemMutationVariables, UpdateHseRecordMutation, UpdateHseRecordMutationVariables, UpdateInspectionRequestMutation, UpdateInspectionRequestMutationVariables, UpdateLaborEntryMutation, UpdateLaborEntryMutationVariables, UpdateMeetingActionMutation, UpdateMeetingActionMutationVariables, UpdateMeetingMutation, UpdateMeetingMutationVariables, UpdateProjectContractMutation, UpdateProjectContractMutationVariables, UpdateProjectItpMutation, UpdateProjectItpMutationVariables, UpdateProjectNcrMutation, UpdateProjectNcrMutationVariables, UpdateProjectRfiMutation, UpdateProjectRfiMutationVariables, UpdateProjectStageMutation, UpdateProjectStageMutationVariables, UpdatePunchItemMutation, UpdatePunchItemMutationVariables, UpdatePunchStatusMutation, UpdatePunchStatusMutationVariables, UpdateResourceAssignmentMutation, UpdateResourceAssignmentMutationVariables, UpdateResourceMutation, UpdateResourceMutationVariables, UpdateRiskMutation, UpdateRiskMutationVariables, UpdateRiskStatusMutation, UpdateRiskStatusMutationVariables, UpdateSiteInstructionMutation, UpdateSiteInstructionMutationVariables, UpdateSubcontractMutation, UpdateSubcontractMutationVariables, UpdateVariationOrderMutation, UpdateVariationOrderMutationVariables, UpdateVoCostItemMutation, UpdateVoCostItemMutationVariables, UpdateWbsNodeMutation, UpdateWbsNodeMutationVariables, UploadBidDeliverableFileMutation, UploadBidDeliverableFileMutationVariables, UploadBidPackageFileMutation, UploadBidPackageFileMutationVariables, UploadClientDocumentMutation, UploadClientDocumentMutationVariables, UploadClientDocumentRevisionMutation, UploadClientDocumentRevisionMutationVariables, UploadDailyReportFileMutation, UploadDailyReportFileMutationVariables, UploadHandoverCertFileMutation, UploadHandoverCertFileMutationVariables, UploadHseFileMutation, UploadHseFileMutationVariables, UploadIrFileMutation, UploadIrFileMutationVariables, UploadNcrFileMutation, UploadNcrFileMutationVariables, UploadRfiFileMutation, UploadRfiFileMutationVariables, UploadSiFileMutation, UploadSiFileMutationVariables, UpsertBidCostItemsMutation, UpsertBidCostItemsMutationVariables, UpsertCashFlowPeriodMutation, UpsertCashFlowPeriodMutationVariables, UpsertCostForecastMutation, UpsertCostForecastMutationVariables, UpsertItpItemsMutation, UpsertItpItemsMutationVariables, VerifyHandoverItemMutation, VerifyHandoverItemMutationVariables } from '../../../graphql/generated'
+import type { AcceptHandoverCertificateMutation, AcceptHandoverCertificateMutationVariables, AddDocCommentMutation, AddDocCommentMutationVariables, AddEngClientCommentMutation, AddEngClientCommentMutationVariables, AddProjectBudgetMutation, AddProjectBudgetMutationVariables, AddPunchPhotoMutation, AddPunchPhotoMutationVariables, AddRiskReviewMutation, AddRiskReviewMutationVariables, AddVoDrawingMutation, AddVoDrawingMutationVariables, AdminSetPhaseMutation, AdminSetPhaseMutationVariables, AdminSetProjectStatusMutation, AdminSetProjectStatusMutationVariables, ApplyBaselineMutation, ApplyBaselineMutationVariables, ApproveBidMutation, ApproveBidMutationVariables, ApproveVariationOrderMutation, ApproveVariationOrderMutationVariables, AssignResourceMutation, AssignResourceMutationVariables, BidCommercialSummaryQuery, BidCommercialSummaryQueryVariables, BidCostItemsQuery, BidCostItemsQueryVariables, BidDeliverablesQuery, BidDeliverablesQueryVariables, BidPackageFilesQuery, BidPackageFilesQueryVariables, BidSupplierQuotationsQuery, BidSupplierQuotationsQueryVariables, BulkImportActivitiesMutation, BulkImportActivitiesMutationVariables, ClientDocumentsQuery, ClientDocumentsQueryVariables, CloseEngClientCommentMutation, CloseEngClientCommentMutationVariables, CloseMeetingMutation, CloseMeetingMutationVariables, CreateActivityMutation, CreateActivityMutationVariables, CreateBaselineMutation, CreateBaselineMutationVariables, CreateBidDeliverableMutation, CreateBidDeliverableMutationVariables, CreateBidSupplierQuotationMutation, CreateBidSupplierQuotationMutationVariables, CreateClientBillingMutation, CreateClientBillingMutationVariables, CreateCommittedCostMutation, CreateCommittedCostMutationVariables, CreateContractMilestoneMutation, CreateContractMilestoneMutationVariables, CreateCostCodeMutation, CreateCostCodeMutationVariables, CreateDependencyMutation, CreateDependencyMutationVariables, CreateEngineeringDocMutation, CreateEngineeringDocMutationVariables, CreateEquipmentLogMutation, CreateEquipmentLogMutationVariables, CreateHandoverCertificateMutation, CreateHandoverCertificateMutationVariables, CreateHandoverItemMutation, CreateHandoverItemMutationVariables, CreateHseRecordMutation, CreateHseRecordMutationVariables, CreateInspectionRequestMutation, CreateInspectionRequestMutationVariables, CreateLaborEntryMutation, CreateLaborEntryMutationVariables, CreateMeetingActionMutation, CreateMeetingActionMutationVariables, CreateMeetingMutation, CreateMeetingMutationVariables, CreateProjectContractMutation, CreateProjectContractMutationVariables, CreateProjectItpMutation, CreateProjectItpMutationVariables, CreateProjectNcrMutation, CreateProjectNcrMutationVariables, CreateProjectRfiMutation, CreateProjectRfiMutationVariables, CreatePunchItemMutation, CreatePunchItemMutationVariables, CreateResourceMutation, CreateResourceMutationVariables, CreateRiskMutation, CreateRiskMutationVariables, CreateSiteInstructionMutation, CreateSiteInstructionMutationVariables, CreateSubcontractMutation, CreateSubcontractMutationVariables, CreateVariationOrderMutation, CreateVariationOrderMutationVariables, CreateVoCorrespondenceMutation, CreateVoCorrespondenceMutationVariables, CreateVoCostItemMutation, CreateVoCostItemMutationVariables, CreateWbsNodeMutation, CreateWbsNodeMutationVariables, DeleteActivityMutation, DeleteActivityMutationVariables, DeleteBaselineMutation, DeleteBaselineMutationVariables, DeleteBidDeliverableFileMutation, DeleteBidDeliverableFileMutationVariables, DeleteBidDeliverableMutation, DeleteBidDeliverableMutationVariables, DeleteBidPackageFileMutation, DeleteBidPackageFileMutationVariables, DeleteBidSupplierQuotationMutation, DeleteBidSupplierQuotationMutationVariables, DeleteCalendarDayMutation, DeleteCalendarDayMutationVariables, DeleteClientBillingMutation, DeleteClientBillingMutationVariables, DeleteClientDocumentMutation, DeleteClientDocumentMutationVariables, DeleteCommittedCostMutation, DeleteCommittedCostMutationVariables, DeleteContractMilestoneMutation, DeleteContractMilestoneMutationVariables, DeleteCostCodeMutation, DeleteCostCodeMutationVariables, DeleteDailyReportMutation, DeleteDailyReportMutationVariables, DeleteDependencyMutation, DeleteDependencyMutationVariables, DeleteDocCommentMutation, DeleteDocCommentMutationVariables, DeleteEngineeringDocMutation, DeleteEngineeringDocMutationVariables, DeleteEquipmentLogMutation, DeleteEquipmentLogMutationVariables, DeleteHandoverCertFileMutation, DeleteHandoverCertFileMutationVariables, DeleteHandoverCertificateMutation, DeleteHandoverCertificateMutationVariables, DeleteHandoverItemMutation, DeleteHandoverItemMutationVariables, DeleteHseFileMutation, DeleteHseFileMutationVariables, DeleteHseRecordMutation, DeleteHseRecordMutationVariables, DeleteInspectionRequestMutation, DeleteInspectionRequestMutationVariables, DeleteIrFileMutation, DeleteIrFileMutationVariables, DeleteLaborEntryMutation, DeleteLaborEntryMutationVariables, DeleteMeetingActionMutation, DeleteMeetingActionMutationVariables, DeleteMeetingMutation, DeleteMeetingMutationVariables, DeleteNcrFileMutation, DeleteNcrFileMutationVariables, DeleteProjectItpMutation, DeleteProjectItpMutationVariables, DeleteProjectNcrMutation, DeleteProjectNcrMutationVariables, DeleteProjectRfiMutation, DeleteProjectRfiMutationVariables, DeletePunchItemMutation, DeletePunchItemMutationVariables, DeletePunchPhotoMutation, DeletePunchPhotoMutationVariables, DeleteResourceMutation, DeleteResourceMutationVariables, DeleteRfiFileMutation, DeleteRfiFileMutationVariables, DeleteRiskMutation, DeleteRiskMutationVariables, DeleteSiFileMutation, DeleteSiFileMutationVariables, DeleteSiteInstructionMutation, DeleteSiteInstructionMutationVariables, DeleteSubcontractMutation, DeleteSubcontractMutationVariables, DeleteVariationOrderMutation, DeleteVariationOrderMutationVariables, DeleteVoCorrespondenceMutation, DeleteVoCorrespondenceMutationVariables, DeleteVoCostItemMutation, DeleteVoCostItemMutationVariables, DeleteWbsNodeMutation, DeleteWbsNodeMutationVariables, DocCommentsQuery, DocCommentsQueryVariables, EngClientCommentsQuery, EngClientCommentsQueryVariables, EngineeringDocumentsQuery, EngineeringDocumentsQueryVariables, IfcDocumentsQuery, IfcDocumentsQueryVariables, IssueHandoverCertificateMutation, IssueHandoverCertificateMutationVariables, IssueMeetingMutation, IssueMeetingMutationVariables, LevelResourcesMutation, LevelResourcesMutationVariables, LifecycleConfigQuery, LifecycleConfigQueryVariables, MaterialIssuesQuery, MaterialIssuesQueryVariables, PerformDocWorkflowActionMutation, PerformDocWorkflowActionMutationVariables, PmSignPunchMutation, PmSignPunchMutationVariables, ProjectActivitiesQuery, ProjectActivitiesQueryVariables, ProjectBaselinesQuery, ProjectBaselinesQueryVariables, ProjectCashFlowQuery, ProjectCashFlowQueryVariables, ProjectClientBillingsQuery, ProjectClientBillingsQueryVariables, ProjectCommittedCostsQuery, ProjectCommittedCostsQueryVariables, ProjectContractsQuery, ProjectContractsQueryVariables, ProjectCostCodesQuery, ProjectCostCodesQueryVariables, ProjectCostForecastQuery, ProjectCostForecastQueryVariables, ProjectCostSummaryQuery, ProjectCostSummaryQueryVariables, ProjectDailyReportsQuery, ProjectDailyReportsQueryVariables, ProjectDrawingsQuery, ProjectDrawingsQueryVariables, ProjectEquipmentLogQuery, ProjectEquipmentLogQueryVariables, ProjectEvmQuery, ProjectEvmQueryVariables, ProjectHandoverQuery, ProjectHandoverQueryVariables, ProjectHseRecordsQuery, ProjectHseRecordsQueryVariables, ProjectInspectionRequestsQuery, ProjectInspectionRequestsQueryVariables, ProjectInvoicesQuery, ProjectInvoicesQueryVariables, ProjectItPsQuery, ProjectItPsQueryVariables, ProjectLaborEntriesQuery, ProjectLaborEntriesQueryVariables, ProjectMeetingsQuery, ProjectMeetingsQueryVariables, ProjectNcRsQuery, ProjectNcRsQueryVariables, ProjectPunchItemsQuery, ProjectPunchItemsQueryVariables, ProjectQuery, ProjectQueryVariables, ProjectResourcesQuery, ProjectResourcesQueryVariables, ProjectRfIsQuery, ProjectRfIsQueryVariables, ProjectRisksQuery, ProjectRisksQueryVariables, ProjectSiteInstructionsQuery, ProjectSiteInstructionsQueryVariables, ProjectSubcontractsQuery, ProjectSubcontractsQueryVariables, ProjectVariationOrdersQuery, ProjectVariationOrdersQueryVariables, ProjectWbsQuery, ProjectWbsQueryVariables, ReachMilestoneMutation, ReachMilestoneMutationVariables, RecalculateCpmMutation, RecalculateCpmMutationVariables, RecordItpItemResultMutation, RecordItpItemResultMutationVariables, RejectBidMutation, RejectBidMutationVariables, RejectHandoverCertificateMutation, RejectHandoverCertificateMutationVariables, RejectVariationOrderMutation, RejectVariationOrderMutationVariables, RemoveProjectBudgetMutation, RemoveProjectBudgetMutationVariables, RemoveResourceAssignmentMutation, RemoveResourceAssignmentMutationVariables, RemoveVoDrawingMutation, RemoveVoDrawingMutationVariables, ReopenEngClientCommentMutation, ReopenEngClientCommentMutationVariables, ReopenPunchMutation, ReopenPunchMutationVariables, RespondToCommentMutation, RespondToCommentMutationVariables, RespondToRfiMutation, RespondToRfiMutationVariables, ReviseBidMutation, ReviseBidMutationVariables, ReviseContractMutation, ReviseContractMutationVariables, ReviseEngineeringDocMutation, ReviseEngineeringDocMutationVariables, RfqLinesQuery, RfqLinesQueryVariables, SetActiveBaselineMutation, SetActiveBaselineMutationVariables, SetCalendarDayMutation, SetCalendarDayMutationVariables, SetVoStatusMutation, SetVoStatusMutationVariables, SubmitBidForApprovalMutation, SubmitBidForApprovalMutationVariables, SubmitVariationOrderMutation, SubmitVariationOrderMutationVariables, SupervisorSignPunchMutation, SupervisorSignPunchMutationVariables, SyncPoCommitmentsMutation, SyncPoCommitmentsMutationVariables, UpdateActivityMutation, UpdateActivityMutationVariables, UpdateActivityProgressMutation, UpdateActivityProgressMutationVariables, UpdateBidCommercialSummaryMutation, UpdateBidCommercialSummaryMutationVariables, UpdateBidDeliverableMutation, UpdateBidDeliverableMutationVariables, UpdateBidSupplierQuotationMutation, UpdateBidSupplierQuotationMutationVariables, UpdateClientBillingMutation, UpdateClientBillingMutationVariables, UpdateClientDocumentMutation, UpdateClientDocumentMutationVariables, UpdateClientDocumentStatusMutation, UpdateClientDocumentStatusMutationVariables, UpdateCommittedCostMutation, UpdateCommittedCostMutationVariables, UpdateContractMilestoneMutation, UpdateContractMilestoneMutationVariables, UpdateCostCodeMutation, UpdateCostCodeMutationVariables, UpdateEngineeringDocStatusMutation, UpdateEngineeringDocStatusMutationVariables, UpdateEquipmentLogMutation, UpdateEquipmentLogMutationVariables, UpdateHandoverCertificateMutation, UpdateHandoverCertificateMutationVariables, UpdateHandoverItemMutation, UpdateHandoverItemMutationVariables, UpdateHseRecordMutation, UpdateHseRecordMutationVariables, UpdateInspectionRequestMutation, UpdateInspectionRequestMutationVariables, UpdateLaborEntryMutation, UpdateLaborEntryMutationVariables, UpdateMeetingActionMutation, UpdateMeetingActionMutationVariables, UpdateMeetingMutation, UpdateMeetingMutationVariables, UpdateProjectContractMutation, UpdateProjectContractMutationVariables, UpdateProjectItpMutation, UpdateProjectItpMutationVariables, UpdateProjectNcrMutation, UpdateProjectNcrMutationVariables, UpdateProjectRfiMutation, UpdateProjectRfiMutationVariables, UpdateProjectStageMutation, UpdateProjectStageMutationVariables, UpdatePunchItemMutation, UpdatePunchItemMutationVariables, UpdatePunchStatusMutation, UpdatePunchStatusMutationVariables, UpdateResourceAssignmentMutation, UpdateResourceAssignmentMutationVariables, UpdateResourceMutation, UpdateResourceMutationVariables, UpdateRiskMutation, UpdateRiskMutationVariables, UpdateRiskStatusMutation, UpdateRiskStatusMutationVariables, UpdateSiteInstructionMutation, UpdateSiteInstructionMutationVariables, UpdateSubcontractMutation, UpdateSubcontractMutationVariables, UpdateVariationOrderMutation, UpdateVariationOrderMutationVariables, UpdateVoCostItemMutation, UpdateVoCostItemMutationVariables, UpdateWbsNodeMutation, UpdateWbsNodeMutationVariables, UploadBidDeliverableFileMutation, UploadBidDeliverableFileMutationVariables, UploadBidPackageFileMutation, UploadBidPackageFileMutationVariables, UploadClientDocumentMutation, UploadClientDocumentMutationVariables, UploadClientDocumentRevisionMutation, UploadClientDocumentRevisionMutationVariables, UploadHandoverCertFileMutation, UploadHandoverCertFileMutationVariables, UploadHseFileMutation, UploadHseFileMutationVariables, UploadIrFileMutation, UploadIrFileMutationVariables, UploadNcrFileMutation, UploadNcrFileMutationVariables, UploadRfiFileMutation, UploadRfiFileMutationVariables, UploadSiFileMutation, UploadSiFileMutationVariables, UpsertBidCostItemsMutation, UpsertBidCostItemsMutationVariables, UpsertCashFlowPeriodMutation, UpsertCashFlowPeriodMutationVariables, UpsertCostForecastMutation, UpsertCostForecastMutationVariables, UpsertItpItemsMutation, UpsertItpItemsMutationVariables, VerifyHandoverItemMutation, VerifyHandoverItemMutationVariables } from '../../../graphql/generated'
 import type { MilestoneInput, ProjectContractInput } from '../../../graphql/schema-types'
 
 const ALL_TABS = [
@@ -879,11 +874,6 @@ export default function ProjectDetail() {
     skip: skipExec,
     fetchPolicy: 'cache-and-network',
   })
-  const { data: projectPOsData } = useQuery<PurchaseOrdersQuery, PurchaseOrdersQueryVariables>(PURCHASE_ORDERS_QUERY, {
-    variables: { projectId: id ?? '' },
-    skip: skipExec,
-    fetchPolicy: 'cache-and-network',
-  })
   // ── Execution mutations ────────────────────────────────────────────────────
   const execError = (e: Error) => {
     addToast({ type: 'error', message: e.message })
@@ -1061,38 +1051,7 @@ export default function ProjectDetail() {
     onError: execError,
   })
 
-  const [createDailyReport] = useMutation<CreateDailyReportMutation, CreateDailyReportMutationVariables>(CREATE_DAILY_REPORT, {
-    onCompleted: () => {
-      addToast({ type: 'success', message: t('proj.detail.dailyReportCreated') })
-      void refetchDailyReports()
-    },
-    onError: execError,
-  })
-  const [updateDailyReport] = useMutation<UpdateDailyReportMutation, UpdateDailyReportMutationVariables>(UPDATE_DAILY_REPORT, {
-    onCompleted: () => void refetchDailyReports(),
-    onError: execError,
-  })
   const [deleteDailyReport] = useMutation<DeleteDailyReportMutation, DeleteDailyReportMutationVariables>(DELETE_DAILY_REPORT, {
-    onCompleted: () => void refetchDailyReports(),
-    onError: execError,
-  })
-  const [uploadDailyReportFile] = useMutation<UploadDailyReportFileMutation, UploadDailyReportFileMutationVariables>(UPLOAD_DAILY_REPORT_FILE, {
-    onCompleted: () => void refetchDailyReports(),
-    onError: execError,
-  })
-  const [deleteDailyReportFile] = useMutation<DeleteDailyReportFileMutation, DeleteDailyReportFileMutationVariables>(DELETE_DAILY_REPORT_FILE, {
-    onCompleted: () => void refetchDailyReports(),
-    onError: execError,
-  })
-  const [addDailyReportMachinery] = useMutation<AddDailyReportMachineryMutation, AddDailyReportMachineryMutationVariables>(ADD_DAILY_REPORT_MACHINERY, {
-    onCompleted: () => void refetchDailyReports(),
-    onError: execError,
-  })
-  const [attachDailyReportMachineryPhoto] = useMutation<AttachDailyReportMachineryPhotoMutation, AttachDailyReportMachineryPhotoMutationVariables>(ATTACH_DAILY_REPORT_MACHINERY_PHOTO, {
-    onCompleted: () => void refetchDailyReports(),
-    onError: execError,
-  })
-  const [deleteDailyReportMachinery] = useMutation<DeleteDailyReportMachineryMutation, DeleteDailyReportMachineryMutationVariables>(DELETE_DAILY_REPORT_MACHINERY, {
     onCompleted: () => void refetchDailyReports(),
     onError: execError,
   })
@@ -5572,17 +5531,9 @@ export default function ProjectDetail() {
                     onDeleteHSE={(hId) => void deleteHSERecord({ variables: { id: hId } })}
                     onUploadHSEFile={(v) => void uploadHSEFile({ variables: v as UploadHseFileMutationVariables })}
                     onDeleteHSEFile={(v) => void deleteHSEFile({ variables: v as DeleteHseFileMutationVariables })}
-                    onCreateDailyReport={(v) => void createDailyReport({ variables: v as CreateDailyReportMutationVariables })}
-                    onUpdateDailyReport={(v) => void updateDailyReport({ variables: v as UpdateDailyReportMutationVariables })}
                     onDeleteDailyReport={(rId) => void deleteDailyReport({ variables: { id: rId } })}
-                    onUploadDailyReportFile={(v) => void uploadDailyReportFile({ variables: v as UploadDailyReportFileMutationVariables })}
-                    onDeleteDailyReportFile={(v) => void deleteDailyReportFile({ variables: v as DeleteDailyReportFileMutationVariables })}
-                    projectPOs={(projectPOsData?.purchaseOrders ?? [])
-                      .filter((po): po is NonNullable<typeof po> => po != null)
-                      .map((po) => ({ id: po.id, poNumber: po.po_number }))}
-                    onAddMachinery={(v) => void addDailyReportMachinery({ variables: v as AddDailyReportMachineryMutationVariables })}
-                    onAttachMachineryPhoto={(v) => void attachDailyReportMachineryPhoto({ variables: v as AttachDailyReportMachineryPhotoMutationVariables })}
-                    onDeleteMachinery={(mId) => void deleteDailyReportMachinery({ variables: { id: mId } })}
+                    onDailyReportsChanged={() => void refetchDailyReports()}
+                    projectName={p.name}
                     ifcDocs={ifcDocsData?.engineeringDocuments ?? []}
                   />
                 )}
@@ -22636,68 +22587,6 @@ interface HSERow {
   createdAt: string
   updatedAt: string
 }
-interface DailyReportRow {
-  id: string
-  projectId: string
-  reportNumber: string
-  reportDate: string
-  preparedBy: string | null
-  reviewedBy: string | null
-  weatherConditions: string | null
-  temperature: string | null
-  scheduleStatus: string | null
-  costStatus: string | null
-  safetyStatus: string | null
-  qualityStatus: string | null
-  keyAccomplishments: string | null
-  majorConcerns: string | null
-  progressMetrics: Record<string, string>[]
-  safetyStats: Record<string, string>[]
-  safetyActivities: string[]
-  safetyRemarks: string | null
-  engineeringProgress: Record<string, string>[]
-  engineeringDeliverables: Record<string, string>[]
-  engineeringIssues: string | null
-  procurementItems: Record<string, string>[]
-  deliveriesReceived: Record<string, string>[]
-  procurementConcerns: string | null
-  constructionProgress: Record<string, string>[]
-  qcInspections: Record<string, string>[]
-  ncrStatus: Record<string, string>[]
-  qualityRemarks: string | null
-  manpower: Record<string, string>[]
-  equipmentUtilization: Record<string, string>[]
-  breakdownDetails: string | null
-  risksIssues: Record<string, string>[]
-  clientActions: Record<string, string>[]
-  lookaheadEngineering: string | null
-  lookaheadProcurement: string | null
-  lookaheadConstruction: string | null
-  lookaheadCommissioning: string | null
-  managementComments: string | null
-  createdByName: string | null
-  files: ExecFile[]
-  machinery: MachineryRow[]
-  createdAt: string
-  updatedAt: string
-}
-interface MachineryRow {
-  id: string
-  dailyReportId: string
-  projectId: string
-  poId: string
-  poNumber: string | null
-  equipmentDescription: string | null
-  workingHours: number | null
-  idleHours: number | null
-  breakdownHours: number | null
-  livePhotoFileId: string | null
-  livePhotoFilename: string | null
-  livePhotoDownloadUrl: string | null
-  compliant: boolean
-  createdByName: string | null
-  createdAt: string
-}
 
 interface ExecProps {
   projectId: string
@@ -22745,15 +22634,11 @@ interface ExecProps {
   onUploadHSEFile: (v: Record<string, unknown>) => void
   onDeleteHSEFile: (v: Record<string, unknown>) => void
   dailyReports: DailyReportRow[]
-  onCreateDailyReport: (v: Record<string, unknown>) => void
-  onUpdateDailyReport: (v: Record<string, unknown>) => void
   onDeleteDailyReport: (id: string) => void
-  onUploadDailyReportFile: (v: Record<string, unknown>) => void
-  onDeleteDailyReportFile: (v: Record<string, unknown>) => void
-  projectPOs: { id: string; poNumber: string }[]
-  onAddMachinery: (v: Record<string, unknown>) => void
-  onAttachMachineryPhoto: (v: Record<string, unknown>) => void
-  onDeleteMachinery: (id: string) => void
+  // the list reloads after the report window saved, submitted or reopened something
+  onDailyReportsChanged: () => void
+  // shown in the report window's header (the report belongs to this project)
+  projectName?: string | undefined
   ifcDocs: {
     id: string
     refNumber: string
@@ -23059,132 +22944,6 @@ const EXEC_STATUS_ORDER = [
 const HSE_TYPES = ['all', 'toolbox_talk', 'incident', 'observation', 'ptw']
 
 const DISCIPLINE_OPTIONS = ['civil', 'structural', 'mechanical', 'electrical', 'instrumentation']
-const SAFETY_ACTIVITY_OPTIONS = [
-  'toolbox_talk',
-  'site_inspection',
-  'equipment_inspection',
-  'permit_audit',
-  'safety_training',
-]
-
-function emptyDailyReportForm() {
-  return {
-    reportDate: new Date().toISOString().slice(0, 10),
-    preparedBy: '',
-    reviewedBy: '',
-    weatherConditions: '',
-    temperature: '',
-    scheduleStatus: 'on_track',
-    costStatus: 'on_budget',
-    safetyStatus: 'good',
-    qualityStatus: 'good',
-    keyAccomplishments: '',
-    majorConcerns: '',
-    progressMetrics: [
-      { metric: 'engineering', planned: '', actual: '' },
-      { metric: 'procurement', planned: '', actual: '' },
-      { metric: 'construction', planned: '', actual: '' },
-      { metric: 'overall', planned: '', actual: '' },
-    ] as Record<string, string>[],
-    safetyStats: [
-      { item: 'Man-hours Worked', today: '', mtd: '', ltd: '' },
-      { item: 'Lost Time Injuries', today: '', mtd: '', ltd: '' },
-      { item: 'Medical Cases', today: '', mtd: '', ltd: '' },
-      { item: 'Near Misses', today: '', mtd: '', ltd: '' },
-      { item: 'Safety Observations', today: '', mtd: '', ltd: '' },
-      { item: 'Toolbox Talks Conducted', today: '', mtd: '', ltd: '' },
-    ] as Record<string, string>[],
-    safetyActivities: [] as string[],
-    safetyRemarks: '',
-    engineeringProgress: DISCIPLINE_OPTIONS.map((discipline) => ({
-      discipline,
-      planned: '',
-      actual: '',
-      remarks: '',
-    })) as Record<string, string>[],
-    engineeringDeliverables: [] as Record<string, string>[],
-    engineeringIssues: '',
-    procurementItems: [] as Record<string, string>[],
-    deliveriesReceived: [] as Record<string, string>[],
-    procurementConcerns: '',
-    constructionProgress: [] as Record<string, string>[],
-    qcInspections: [
-      { type: 'civil', total: '', passed: '', failed: '' },
-      { type: 'mechanical', total: '', passed: '', failed: '' },
-      { type: 'electrical', total: '', passed: '', failed: '' },
-      { type: 'instrumentation', total: '', passed: '', failed: '' },
-    ] as Record<string, string>[],
-    ncrStatus: [] as Record<string, string>[],
-    qualityRemarks: '',
-    manpower: [...DISCIPLINE_OPTIONS, 'other'].map((discipline) => ({
-      discipline,
-      supervisors: '',
-      skilled: '',
-      unskilled: '',
-    })) as Record<string, string>[],
-    equipmentUtilization: [
-      { equipment: 'Excavator', working: '', idle: '', breakdown: '' },
-      { equipment: 'Crane', working: '', idle: '', breakdown: '' },
-      { equipment: 'Forklift', working: '', idle: '', breakdown: '' },
-      { equipment: 'Truck', working: '', idle: '', breakdown: '' },
-      { equipment: 'Generator', working: '', idle: '', breakdown: '' },
-    ] as Record<string, string>[],
-    breakdownDetails: '',
-    risksIssues: [] as Record<string, string>[],
-    clientActions: [] as Record<string, string>[],
-    lookaheadEngineering: '',
-    lookaheadProcurement: '',
-    lookaheadConstruction: '',
-    lookaheadCommissioning: '',
-    managementComments: '',
-  }
-}
-type DailyReportForm = ReturnType<typeof emptyDailyReportForm>
-
-function dailyReportRowToForm(r: DailyReportRow): DailyReportForm {
-  return {
-    reportDate: r.reportDate,
-    preparedBy: r.preparedBy ?? '',
-    reviewedBy: r.reviewedBy ?? '',
-    weatherConditions: r.weatherConditions ?? '',
-    temperature: r.temperature ?? '',
-    scheduleStatus: r.scheduleStatus ?? 'on_track',
-    costStatus: r.costStatus ?? 'on_budget',
-    safetyStatus: r.safetyStatus ?? 'good',
-    qualityStatus: r.qualityStatus ?? 'good',
-    keyAccomplishments: r.keyAccomplishments ?? '',
-    majorConcerns: r.majorConcerns ?? '',
-    progressMetrics: r.progressMetrics?.length ? r.progressMetrics : emptyDailyReportForm().progressMetrics,
-    safetyStats: r.safetyStats?.length ? r.safetyStats : emptyDailyReportForm().safetyStats,
-    safetyActivities: r.safetyActivities ?? [],
-    safetyRemarks: r.safetyRemarks ?? '',
-    engineeringProgress: r.engineeringProgress?.length
-      ? r.engineeringProgress
-      : emptyDailyReportForm().engineeringProgress,
-    engineeringDeliverables: r.engineeringDeliverables ?? [],
-    engineeringIssues: r.engineeringIssues ?? '',
-    procurementItems: r.procurementItems ?? [],
-    deliveriesReceived: r.deliveriesReceived ?? [],
-    procurementConcerns: r.procurementConcerns ?? '',
-    constructionProgress: r.constructionProgress ?? [],
-    qcInspections: r.qcInspections?.length ? r.qcInspections : emptyDailyReportForm().qcInspections,
-    ncrStatus: r.ncrStatus ?? [],
-    qualityRemarks: r.qualityRemarks ?? '',
-    manpower: r.manpower?.length ? r.manpower : emptyDailyReportForm().manpower,
-    equipmentUtilization: r.equipmentUtilization?.length
-      ? r.equipmentUtilization
-      : emptyDailyReportForm().equipmentUtilization,
-    breakdownDetails: r.breakdownDetails ?? '',
-    risksIssues: r.risksIssues ?? [],
-    clientActions: r.clientActions ?? [],
-    lookaheadEngineering: r.lookaheadEngineering ?? '',
-    lookaheadProcurement: r.lookaheadProcurement ?? '',
-    lookaheadConstruction: r.lookaheadConstruction ?? '',
-    lookaheadCommissioning: r.lookaheadCommissioning ?? '',
-    managementComments: r.managementComments ?? '',
-  }
-}
-
 export function ExecutionTab({
   projectId,
   theme: th,
@@ -23230,15 +22989,9 @@ export function ExecutionTab({
   onUploadHSEFile,
   onDeleteHSEFile,
   dailyReports,
-  onCreateDailyReport,
-  onUpdateDailyReport,
   onDeleteDailyReport,
-  onUploadDailyReportFile,
-  onDeleteDailyReportFile,
-  projectPOs,
-  onAddMachinery,
-  onAttachMachineryPhoto,
-  onDeleteMachinery,
+  onDailyReportsChanged,
+  projectName,
 }: ExecProps) {
   const { t } = useTranslation()
   const addToast = useToastStore((s) => s.addToast)
@@ -23427,22 +23180,11 @@ export function ExecutionTab({
     remarks: '',
   })
 
-  // ── Daily Report modal state
-  const [dailyReportModal, setDailyReportModal] = React.useState<{
-    open: boolean
-    row: DailyReportRow | null
-    mode: 'view' | 'edit'
-  }>({ open: false, row: null, mode: 'edit' })
-  const [dailyReportForm, setDailyReportForm] = React.useState<DailyReportForm>(emptyDailyReportForm())
-  const [machineryForm, setMachineryForm] = React.useState({
-    poId: '',
-    equipmentDescription: '',
-    workingHours: '',
-    idleHours: '',
-    breakdownHours: '',
+  // ── Daily Site Report window (playbook #182): opened for a new report (report null) or an existing one
+  const [dailyReportWindow, setDailyReportWindow] = React.useState<{ open: boolean; report: DailyReportRow | null }>({
+    open: false,
+    report: null,
   })
-  const [machineryPhoto, setMachineryPhoto] = React.useState<File | null>(null)
-  const [machineryUploading, setMachineryUploading] = React.useState(false)
 
   const modalOverlay = (
     children: React.ReactNode,
@@ -24186,107 +23928,11 @@ export function ExecutionTab({
   }
 
   // ── Daily Report section ─────────────────────────────────────────────────
-  const emptyMachineryForm = () => ({
-    poId: '',
-    equipmentDescription: '',
-    workingHours: '',
-    idleHours: '',
-    breakdownHours: '',
-  })
   function openDailyReportCreate() {
-    setDailyReportForm({
-      ...emptyDailyReportForm(),
-      preparedBy: currentUserName,
-    })
-    setMachineryForm(emptyMachineryForm())
-    setMachineryPhoto(null)
-    setDailyReportModal({ open: true, row: null, mode: 'edit' })
+    setDailyReportWindow({ open: true, report: null })
   }
-  function openDailyReportEdit(r: DailyReportRow) {
-    setDailyReportForm(dailyReportRowToForm(r))
-    setMachineryForm(emptyMachineryForm())
-    setMachineryPhoto(null)
-    setDailyReportModal({ open: true, row: r, mode: 'edit' })
-  }
-  function openDailyReportView(r: DailyReportRow) {
-    setDailyReportForm(dailyReportRowToForm(r))
-    setMachineryForm(emptyMachineryForm())
-    setMachineryPhoto(null)
-    setDailyReportModal({ open: true, row: r, mode: 'view' })
-  }
-  function saveDailyReport() {
-    if (!dailyReportModal.row) onCreateDailyReport({ projectId, input: dailyReportForm })
-    else onUpdateDailyReport({ id: dailyReportModal.row.id, input: dailyReportForm })
-    setDailyReportModal({ open: false, row: null, mode: 'edit' })
-  }
-
-  // Machinery entries save immediately against the mutation (like Photos),
-  // independent of the main form's Save button — a report must already
-  // exist (dailyReportModal.row) since the mutation needs a dailyReportId.
-  // Uploading the live photo reuses the same two-step upload primitive as
-  // execUpload (get an upload URL, PUT the bytes) but the fileId is passed
-  // straight into addDailyReportMachinery instead of a separate attach call,
-  // since the row and its one required photo are created together.
-  async function submitMachinery() {
-    if (!dailyReportModal.row || !machineryForm.poId) return
-    setMachineryUploading(true)
-    try {
-      let fileId: string | undefined
-      if (machineryPhoto) {
-        const { data: urlRes } = await api.post<{ fileId: string }>('/files/upload-url', {
-          filename: machineryPhoto.name,
-          mimeType: machineryPhoto.type,
-          sizeBytes: machineryPhoto.size,
-          category: 'attachment',
-        })
-        fileId = urlRes.fileId
-        const buf = await machineryPhoto.arrayBuffer()
-        await api.post(`/files/${fileId}/content`, buf, {
-          headers: { 'Content-Type': machineryPhoto.type },
-          timeout: 120_000,
-        })
-      }
-      onAddMachinery({
-        dailyReportId: dailyReportModal.row.id,
-        poId: machineryForm.poId,
-        equipmentDescription: machineryForm.equipmentDescription || null,
-        workingHours: machineryForm.workingHours ? parseFloat(machineryForm.workingHours) : null,
-        idleHours: machineryForm.idleHours ? parseFloat(machineryForm.idleHours) : null,
-        breakdownHours: machineryForm.breakdownHours ? parseFloat(machineryForm.breakdownHours) : null,
-        fileId: fileId ?? null,
-      })
-      if (!fileId) {
-        addToast({
-          type: 'error',
-          message: t('proj.detail.noLivePhotoAttachedThisPo'),
-        })
-      }
-      setMachineryForm(emptyMachineryForm())
-      setMachineryPhoto(null)
-    } finally {
-      setMachineryUploading(false)
-    }
-  }
-
-  async function attachMachineryPhotoNow(row: MachineryRow, file: File) {
-    setMachineryUploading(true)
-    try {
-      const { data: urlRes } = await api.post<{ fileId: string }>('/files/upload-url', {
-        filename: file.name,
-        mimeType: file.type,
-        sizeBytes: file.size,
-        category: 'attachment',
-      })
-      const fileId = urlRes.fileId
-      const buf = await file.arrayBuffer()
-      await api.post(`/files/${fileId}/content`, buf, {
-        headers: { 'Content-Type': file.type },
-        timeout: 120_000,
-      })
-      onAttachMachineryPhoto({ id: row.id, fileId })
-    } finally {
-      setMachineryUploading(false)
-    }
+  function openDailyReport(r: DailyReportRow) {
+    setDailyReportWindow({ open: true, report: r })
   }
 
   const statusBorderColor = (status: string) => {
@@ -24514,7 +24160,7 @@ export function ExecutionTab({
   ]
 
   // Header (the open section's one main action, and the totals) and the section tabs: the shared project-tab frame, playbook #134
-  const execSummary = summariseExecution({ rfis, ncrs, inspectionRequests, dailyReports })
+  const execSummary = summariseExecution({ rfis, ncrs, inspectionRequests, dailyReports: dailyReports.filter((r) => r.status === 'submitted') })
   const execCounts: Record<string, number> = {
     ifc_drawings: ifcDocs.length,
     rfis: rfis.length,
@@ -26487,190 +26133,14 @@ export function ExecutionTab({
       )}
 
       {sub === 'daily_reports' && (
-        <div>
-          {dailyReports.length === 0 && (
-            <div
-              style={{ textAlign: 'center', padding: '40px', color: th.textMuted, fontSize: '13px' }}
-            >
-              {t('proj.detail.noDailyReportsFiledYet')}
-            </div>
-          )}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {dailyReports.map((r) => (
-              <div
-                key={r.id}
-                style={{ border: `1px solid ${th.border}`, borderRadius: 10, overflow: 'hidden' }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 10,
-                    padding: '10px 16px',
-                    background: th.bgSurface,
-                    borderBottom: `1px solid ${th.border}`,
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <span
-                    style={{
-                      fontFamily: 'monospace',
-                      fontWeight: 700,
-                      fontSize: '13px',
-                      color: th.textPrimary,
-                    }}
-                  >
-                    {r.reportNumber}
-                  </span>
-                  <span style={{ fontSize: '12px', color: th.textMuted }}>{r.reportDate}</span>
-                  {r.scheduleStatus && execBadge(r.scheduleStatus, th)}
-                  {r.costStatus && execBadge(r.costStatus, th)}
-                  {r.safetyStatus && execBadge(r.safetyStatus, th)}
-                  {r.qualityStatus && execBadge(r.qualityStatus, th)}
-                  <div
-                    style={{
-                      marginInlineStart: 'auto',
-                      display: 'flex',
-                      gap: 12,
-                      fontSize: '11px',
-                      color: th.textMuted,
-                    }}
-                  >
-                    {r.preparedBy && <span>{t('proj.detail.preparedBy', { preparedBy: r.preparedBy })}</span>}
-                    {r.weatherConditions && <span>{r.weatherConditions}</span>}
-                  </div>
-                </div>
-                <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {r.keyAccomplishments && (
-                    <div>
-                      <div style={{ fontSize: '10px', fontWeight: 700, color: th.textMuted, textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 4 }}>
-                        {t('proj.detail.keyAccomplishments')}
-                      </div>
-                      <div style={{ fontSize: '13px', color: th.textSecondary, lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
-                        {r.keyAccomplishments}
-                      </div>
-                    </div>
-                  )}
-                  {r.majorConcerns && (
-                    <div
-                      style={{
-                        padding: '12px 14px',
-                        background: '#fffbeb',
-                        border: '1px solid #fde68a',
-                        borderRadius: 8,
-                      }}
-                    >
-                      <div style={{ fontSize: '10px', fontWeight: 700, color: '#92400e', textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 6 }}>
-                        {t('proj.detail.majorConcernsDelays')}
-                      </div>
-                      <div style={{ fontSize: '13px', color: th.textPrimary, lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
-                        {r.majorConcerns}
-                      </div>
-                    </div>
-                  )}
-                  {(r.files.length > 0 || isEditable) && (
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
-                        <span style={{ fontSize: '10px', fontWeight: 700, color: th.textMuted, textTransform: 'uppercase', letterSpacing: '0.06em' }}>{t('proj.detail.photos', { value: r.files.length > 0 && `(${r.files.length})` })}</span>
-                        {isEditable && (
-                          <ExecUploadButton
-                            entityId={r.id}
-                            entityType="daily_report"
-                            onUpload={onUploadDailyReportFile}
-                            th={th}
-                          />
-                        )}
-                      </div>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                        {execFileList(
-                          r.files,
-                          isEditable
-                            ? (aId) => { onDeleteDailyReportFile({ attachmentId: aId, reportId: r.id }); }
-                            : null,
-                          isEditable,
-                          th,
-                        )}
-                        {r.files.length === 0 && (
-                          <div style={{ fontSize: '12px', color: th.textMuted }}>{t('proj.detail.noPhotosAttached2')}</div>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </div>
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    padding: '10px 16px',
-                    background: th.bgSurface,
-                    borderTop: `1px solid ${th.border}`,
-                  }}
-                >
-                  <button
-                    onClick={() => { openDailyReportView(r); }}
-                    style={{
-                      padding: '6px 14px',
-                      borderRadius: 7,
-                      border: `1px solid ${th.border}`,
-                      background: 'none',
-                      color: th.textSecondary,
-                      fontSize: '12px',
-                      fontWeight: 500,
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {t('proj.detail.view')}
-                  </button>
-                  {isEditable && (
-                    <button
-                      onClick={() => { openDailyReportEdit(r); }}
-                      style={{
-                        padding: '6px 14px',
-                        borderRadius: 7,
-                        border: `1px solid ${th.border}`,
-                        background: 'none',
-                        color: th.textSecondary,
-                        fontSize: '12px',
-                        fontWeight: 500,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      {t('proj.detail.edit')}
-                    </button>
-                  )}
-                  {isEditable && (
-                    <button
-                      onClick={() =>
-                        { addToast({
-                          type: 'danger',
-                          message: t('proj.detail.deleteDailyReport', { reportNumber: r.reportNumber }),
-                          actions: [
-                            { label: t('proj.detail.delete'), variant: 'danger', onClick: () => { onDeleteDailyReport(r.id); } },
-                            { label: t('proj.detail.cancel'), onClick: () => { /* toast dismissal is handled by Toast.tsx itself */ } },
-                          ],
-                        }); }
-                      }
-                      style={{
-                        padding: '6px 14px',
-                        borderRadius: 7,
-                        border: '1px solid #fecaca',
-                        background: 'none',
-                        color: '#ef4444',
-                        fontSize: '12px',
-                        fontWeight: 500,
-                        cursor: 'pointer',
-                        marginInlineStart: 'auto',
-                      }}
-                    >
-                      {t('proj.detail.delete')}
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
+        <DailyReportList
+          reports={dailyReports}
+          isEditable={isEditable}
+          onOpen={openDailyReport}
+          onDelete={(r) => {
+            onDeleteDailyReport(r.id)
+          }}
+        />
       )}
 
       {/* ── RFI Modal ── */}
@@ -27853,456 +27323,21 @@ export function ExecutionTab({
           () => { setHseModal({ open: false, row: null }); },
         )}
 
-      {/* ── Daily Report Modal ── */}
-      {dailyReportModal.open &&
-        modalOverlay(
-          <>
-            <h3 style={{ margin: '0 0 4px', fontSize: '16px', color: th.textPrimary }}>
-              {dailyReportModal.row
-                ? t(dailyReportModal.mode === 'view' ? 'proj.detail.viewDailyReport' : 'proj.detail.editDailyReport', { number: dailyReportModal.row.reportNumber })
-                : t('proj.detail.newDailyReport')}
-            </h3>
-            <p style={{ fontSize: '12px', color: th.textMuted, margin: '0 0 4px' }}>
-              {dailyReportModal.row
-                ? t('proj.detail.reportNumberIsAssignedAutomaticallyAnd')
-                : t('proj.detail.aReportNumberWillBeAssigned')}
-            </p>
-            {(!isEditable || dailyReportModal.mode === 'view') && (
-              <p style={{ fontSize: '12px', color: th.accent, margin: '0 0 4px', fontWeight: 600 }}>{t('proj.detail.viewOnly', { value: !isEditable ? t('proj.detail.youDonTHavePermissionTo') : '.' })}</p>
-            )}
-
-            <fieldset disabled={!isEditable || dailyReportModal.mode === 'view'} style={{ border: 'none', margin: 0, padding: 0 }}>
-
-            {sectionTitle(t('proj.detail.reportInfo'))}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-              {field(
-                t('proj.detail.reportDate'),
-                inp(dailyReportForm.reportDate, (v) => { setDailyReportForm((f) => ({ ...f, reportDate: v })); }, '', 'date'),
-              )}
-              {field(t('proj.detail.preparedBy2'), inp(dailyReportForm.preparedBy, (v) => { setDailyReportForm((f) => ({ ...f, preparedBy: v })); }))}
-              {field(t('proj.detail.reviewedBy'), inp(dailyReportForm.reviewedBy, (v) => { setDailyReportForm((f) => ({ ...f, reviewedBy: v })); }))}
-              {field(t('proj.detail.weatherConditions'), inp(dailyReportForm.weatherConditions, (v) => { setDailyReportForm((f) => ({ ...f, weatherConditions: v })); }))}
-              {field(t('proj.detail.temperature'), inp(dailyReportForm.temperature, (v) => { setDailyReportForm((f) => ({ ...f, temperature: v })); }))}
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '12px' }}>
-              {field(t('proj.detail.scheduleStatus'), sel(dailyReportForm.scheduleStatus, (v) => { setDailyReportForm((f) => ({ ...f, scheduleStatus: v })); }, ['on_track', 'at_risk', 'delayed']))}
-              {field(t('proj.detail.costStatus'), sel(dailyReportForm.costStatus, (v) => { setDailyReportForm((f) => ({ ...f, costStatus: v })); }, ['on_budget', 'at_risk', 'over_budget']))}
-              {field(t('proj.detail.safetyStatus'), sel(dailyReportForm.safetyStatus, (v) => { setDailyReportForm((f) => ({ ...f, safetyStatus: v })); }, ['good', 'fair', 'poor']))}
-              {field(t('proj.detail.qualityStatus'), sel(dailyReportForm.qualityStatus, (v) => { setDailyReportForm((f) => ({ ...f, qualityStatus: v })); }, ['good', 'fair', 'poor']))}
-            </div>
-
-            {sectionTitle(t('proj.detail.executiveSummaryOverallProgress'))}
-            {rowsEditor(
-              dailyReportForm.progressMetrics,
-              (rows) => { setDailyReportForm((f) => ({ ...f, progressMetrics: rows })); },
-              [
-                { key: 'metric', label: t('proj.detail.category'), options: ['engineering', 'procurement', 'construction', 'overall'] },
-                { key: 'planned', label: t('proj.detail.planned'), type: 'number' },
-                { key: 'actual', label: t('proj.detail.actual2'), type: 'number' },
-              ],
-              { allowAddRemove: false },
-            )}
-            {field(t('proj.detail.keyAccomplishmentsToday'), textarea(dailyReportForm.keyAccomplishments, (v) => { setDailyReportForm((f) => ({ ...f, keyAccomplishments: v })); }, t('proj.detail.onePerLine')))}
-            {field(t('proj.detail.majorConcernsDelays'), textarea(dailyReportForm.majorConcerns, (v) => { setDailyReportForm((f) => ({ ...f, majorConcerns: v })); }, t('proj.detail.onePerLine')))}
-
-            {sectionTitle(t('proj.detail.hseSafetyStatistics'))}
-            {rowsEditor(
-              dailyReportForm.safetyStats,
-              (rows) => { setDailyReportForm((f) => ({ ...f, safetyStats: rows })); },
-              [
-                { key: 'item', label: t('proj.detail.item'), options: ['Man-hours Worked', 'Lost Time Injuries', 'Medical Cases', 'Near Misses', 'Safety Observations', 'Toolbox Talks Conducted'] },
-                { key: 'today', label: t('proj.detail.today'), type: 'number' },
-                { key: 'mtd', label: t('proj.detail.mtd'), type: 'number' },
-                { key: 'ltd', label: t('proj.detail.ltd'), type: 'number' },
-              ],
-            )}
-            <div style={{ marginBottom: '4px', fontSize: '12px', fontWeight: 600, color: th.textSecondary }}>
-              {t('proj.detail.safetyActivitiesPerformed')}
-            </div>
-            {checkboxGroup(SAFETY_ACTIVITY_OPTIONS, dailyReportForm.safetyActivities, (next) => { setDailyReportForm((f) => ({ ...f, safetyActivities: next })); })}
-            {field(t('proj.detail.safetyRemarks'), textarea(dailyReportForm.safetyRemarks, (v) => { setDailyReportForm((f) => ({ ...f, safetyRemarks: v })); }))}
-
-            {sectionTitle(t('proj.detail.engineering'))}
-            {rowsEditor(
-              dailyReportForm.engineeringProgress,
-              (rows) => { setDailyReportForm((f) => ({ ...f, engineeringProgress: rows })); },
-              [
-                { key: 'discipline', label: t('proj.detail.discipline'), options: DISCIPLINE_OPTIONS },
-                { key: 'planned', label: t('proj.detail.planned'), type: 'number' },
-                { key: 'actual', label: t('proj.detail.actual2'), type: 'number' },
-                { key: 'remarks', label: t('proj.detail.remarks') },
-              ],
-            )}
-            <div style={{ marginBottom: '4px', fontSize: '12px', fontWeight: 600, color: th.textSecondary }}>
-              {t('proj.detail.deliverablesIssuedToday')}
-            </div>
-            {rowsEditor(
-              dailyReportForm.engineeringDeliverables,
-              (rows) => { setDailyReportForm((f) => ({ ...f, engineeringDeliverables: rows })); },
-              [
-                { key: 'docNo', label: t('proj.detail.documentNo') },
-                { key: 'description', label: t('proj.detail.description') },
-                { key: 'status', label: t('proj.detail.status'), options: ['issued', 'pending', 'approved'] },
-              ],
-              { addLabel: t('proj.detail.addDeliverable') },
-            )}
-            {field(t('proj.detail.engineeringIssues'), textarea(dailyReportForm.engineeringIssues, (v) => { setDailyReportForm((f) => ({ ...f, engineeringIssues: v })); }))}
-
-            {sectionTitle(t('proj.detail.procurement'))}
-            <div style={{ marginBottom: '4px', fontSize: '12px', fontWeight: 600, color: th.textSecondary }}>
-              {t('proj.detail.materialEquipmentStatus')}
-            </div>
-            {rowsEditor(
-              dailyReportForm.procurementItems,
-              (rows) => { setDailyReportForm((f) => ({ ...f, procurementItems: rows })); },
-              [
-                { key: 'item', label: t('proj.detail.item') },
-                { key: 'poNo', label: 'PO No.' },
-                { key: 'status', label: t('proj.detail.status'), options: ['ordered', 'in_transit', 'delivered', 'delayed'] },
-                { key: 'expectedDelivery', label: t('proj.detail.expectedDelivery'), type: 'date' },
-              ],
-              { addLabel: t('proj.detail.addItem') },
-            )}
-            <div style={{ marginBottom: '4px', fontSize: '12px', fontWeight: 600, color: th.textSecondary }}>
-              {t('proj.detail.deliveriesReceivedToday')}
-            </div>
-            {rowsEditor(
-              dailyReportForm.deliveriesReceived,
-              (rows) => { setDailyReportForm((f) => ({ ...f, deliveriesReceived: rows })); },
-              [
-                { key: 'material', label: t('proj.detail.material') },
-                { key: 'quantity', label: t('proj.detail.quantity') },
-                { key: 'remarks', label: t('proj.detail.remarks') },
-              ],
-              { addLabel: t('proj.detail.addDelivery') },
-            )}
-            {field(t('proj.detail.procurementConcerns'), textarea(dailyReportForm.procurementConcerns, (v) => { setDailyReportForm((f) => ({ ...f, procurementConcerns: v })); }))}
-
-            {sectionTitle(t('proj.detail.constructionProgress'))}
-            {rowsEditor(
-              dailyReportForm.constructionProgress,
-              (rows) => { setDailyReportForm((f) => ({ ...f, constructionProgress: rows })); },
-              [
-                { key: 'discipline', label: t('proj.detail.discipline'), options: DISCIPLINE_OPTIONS },
-                { key: 'activity', label: t('proj.detail.activity') },
-                { key: 'unit', label: t('proj.detail.unit') },
-                { key: 'planned', label: t('proj.detail.planned2'), type: 'number' },
-                { key: 'actual', label: t('proj.detail.actual'), type: 'number' },
-                { key: 'remarks', label: t('proj.detail.remarks') },
-              ],
-              { addLabel: t('proj.detail.addActivity') },
-            )}
-
-            {sectionTitle(t('proj.detail.qualityControl'))}
-            <div style={{ marginBottom: '4px', fontSize: '12px', fontWeight: 600, color: th.textSecondary }}>
-              {t('proj.detail.inspectionsConducted')}
-            </div>
-            {rowsEditor(
-              dailyReportForm.qcInspections,
-              (rows) => { setDailyReportForm((f) => ({ ...f, qcInspections: rows })); },
-              [
-                { key: 'type', label: t('proj.detail.inspectionType'), options: DISCIPLINE_OPTIONS },
-                { key: 'total', label: t('proj.detail.total'), type: 'number' },
-                { key: 'passed', label: t('proj.detail.passed'), type: 'number' },
-                { key: 'failed', label: t('proj.detail.failed'), type: 'number' },
-              ],
-            )}
-            <div style={{ marginBottom: '4px', fontSize: '12px', fontWeight: 600, color: th.textSecondary }}>
-              {t('proj.detail.ncrStatus')}
-            </div>
-            {rowsEditor(
-              dailyReportForm.ncrStatus,
-              (rows) => { setDailyReportForm((f) => ({ ...f, ncrStatus: rows })); },
-              [
-                { key: 'ncrNo', label: t('proj.detail.ncrNo') },
-                { key: 'description', label: t('proj.detail.description') },
-                { key: 'status', label: t('proj.detail.status'), options: ['open', 'pending', 'closed'] },
-              ],
-              { addLabel: t('proj.detail.addNcr') },
-            )}
-            {field(t('proj.detail.qualityRemarks'), textarea(dailyReportForm.qualityRemarks, (v) => { setDailyReportForm((f) => ({ ...f, qualityRemarks: v })); }))}
-
-            {sectionTitle(t('proj.detail.manpower'))}
-            {rowsEditor(
-              dailyReportForm.manpower,
-              (rows) => { setDailyReportForm((f) => ({ ...f, manpower: rows })); },
-              [
-                { key: 'discipline', label: t('proj.detail.discipline'), options: [...DISCIPLINE_OPTIONS, 'other'] },
-                { key: 'supervisors', label: t('proj.detail.supervisors'), type: 'number' },
-                { key: 'skilled', label: t('proj.detail.skilled'), type: 'number' },
-                { key: 'unskilled', label: t('proj.detail.unskilled'), type: 'number' },
-              ],
-            )}
-            <div style={{ fontSize: '12px', color: th.textMuted, marginBottom: '12px' }}><Trans i18nKey="proj.detail.totalWorkforceToday" values={{ value: dailyReportForm.manpower.reduce( (sum, m) => sum + (Number(m.supervisors) || 0) + (Number(m.skilled) || 0) + (Number(m.unskilled) || 0), 0, ) }} components={[<strong style={{ color: th.textPrimary }} />]} /></div>
-
-            {sectionTitle(t('proj.detail.equipmentUtilization'))}
-            {rowsEditor(
-              dailyReportForm.equipmentUtilization,
-              (rows) => { setDailyReportForm((f) => ({ ...f, equipmentUtilization: rows })); },
-              [
-                { key: 'equipment', label: t('proj.detail.equipment'), options: ['Excavator', 'Crane', 'Forklift', 'Truck', 'Generator'] },
-                { key: 'working', label: t('proj.detail.working'), type: 'number' },
-                { key: 'idle', label: t('proj.detail.idle'), type: 'number' },
-                { key: 'breakdown', label: t('proj.detail.breakdown'), type: 'number' },
-              ],
-            )}
-            {field(t('proj.detail.breakdownDetails'), textarea(dailyReportForm.breakdownDetails, (v) => { setDailyReportForm((f) => ({ ...f, breakdownDetails: v })); }))}
-
-            {sectionTitle(t('proj.detail.machineryPoLinked'))}
-            <p style={{ fontSize: '11px', color: th.textMuted, margin: '0 0 10px' }}>
-              {t('proj.detail.everyMachineryPoLoggedHereNeeds')}
-            </p>
-            {!dailyReportModal.row && (
-              <p style={{ fontSize: '11px', color: th.textMuted, margin: '4px 0 12px' }}>
-                {t('proj.detail.machineryCanBeLinkedAfterThe')}
-              </p>
-            )}
-            {dailyReportModal.row && (
-              <>
-                {dailyReportModal.row.machinery.length > 0 && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 12 }}>
-                    {dailyReportModal.row.machinery.map((m) => (
-                      <div
-                        key={m.id}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 10,
-                          flexWrap: 'wrap',
-                          padding: '8px 12px',
-                          borderRadius: 8,
-                          border: `1px solid ${m.compliant ? th.border : '#fecaca'}`,
-                          background: m.compliant ? th.bgCanvas : '#fef2f2',
-                        }}
-                      >
-                        <span style={{ fontFamily: 'monospace', fontWeight: 700, fontSize: '12px', color: th.textPrimary }}>
-                          {m.poNumber}
-                        </span>
-                        {m.equipmentDescription && (
-                          <span style={{ fontSize: '12px', color: th.textSecondary }}>{m.equipmentDescription}</span>
-                        )}
-                        <span style={{ fontSize: '11px', color: th.textMuted }}>
-                          W:{m.workingHours ?? '—'} I:{m.idleHours ?? '—'} B:{m.breakdownHours ?? '—'}
-                        </span>
-                        {m.compliant ? (
-                          m.livePhotoDownloadUrl && (
-                            <a
-                              href={m.livePhotoDownloadUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              style={{ fontSize: '11px', color: th.accent, marginInlineStart: 'auto' }}
-                            >
-                              {t('proj.detail.viewPhoto')}
-                            </a>
-                          )
-                        ) : (
-                          <span
-                            style={{
-                              marginInlineStart: 'auto',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: 8,
-                            }}
-                          >
-                            <span style={{ fontSize: '11px', fontWeight: 700, color: '#991b1b' }}>
-                              {t('proj.detail.noLivePhotoPoFlagged')}
-                            </span>
-                            <label
-                              style={{
-                                fontSize: '11px',
-                                fontWeight: 600,
-                                color: th.accent,
-                                cursor: machineryUploading ? 'not-allowed' : 'pointer',
-                              }}
-                            >
-                              {t('proj.detail.attachPhoto')}
-                              <input
-                                type="file"
-                                accept="image/*"
-                                capture="environment"
-                                disabled={machineryUploading}
-                                style={{ display: 'none' }}
-                                onChange={(e) => {
-                                  const f = e.target.files?.[0]
-                                  if (f) void attachMachineryPhotoNow(m, f)
-                                  e.target.value = ''
-                                }}
-                              />
-                            </label>
-                          </span>
-                        )}
-                        <button
-                          onClick={() => { onDeleteMachinery(m.id); }}
-                          style={{
-                            border: 'none',
-                            background: 'transparent',
-                            color: th.textMuted,
-                            cursor: 'pointer',
-                            fontSize: '14px',
-                          }}
-                        >
-                          ×
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: '1.4fr 1.4fr 0.8fr 0.8fr 0.8fr 1.2fr auto',
-                    gap: 6,
-                    alignItems: 'center',
-                  }}
-                >
-                  <select
-                    value={machineryForm.poId}
-                    onChange={(e) => { setMachineryForm((f) => ({ ...f, poId: e.target.value })); }}
-                    style={smallCellStyle}
-                  >
-                    <option value="">{t('proj.detail.selectPo')}</option>
-                    {projectPOs.map((po) => (
-                      <option key={po.id} value={po.id}>
-                        {po.poNumber}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    placeholder={t('proj.detail.equipmentDescription')}
-                    value={machineryForm.equipmentDescription}
-                    onChange={(e) => { setMachineryForm((f) => ({ ...f, equipmentDescription: e.target.value })); }}
-                    style={smallCellStyle}
-                  />
-                  <input
-                    type="number"
-                    placeholder={t('proj.detail.working')}
-                    value={machineryForm.workingHours}
-                    onChange={(e) => { setMachineryForm((f) => ({ ...f, workingHours: e.target.value })); }}
-                    style={smallCellStyle}
-                  />
-                  <input
-                    type="number"
-                    placeholder={t('proj.detail.idle')}
-                    value={machineryForm.idleHours}
-                    onChange={(e) => { setMachineryForm((f) => ({ ...f, idleHours: e.target.value })); }}
-                    style={smallCellStyle}
-                  />
-                  <input
-                    type="number"
-                    placeholder={t('proj.detail.breakdown')}
-                    value={machineryForm.breakdownHours}
-                    onChange={(e) => { setMachineryForm((f) => ({ ...f, breakdownHours: e.target.value })); }}
-                    style={smallCellStyle}
-                  />
-                  <label
-                    style={{
-                      ...smallCellStyle,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      cursor: 'pointer',
-                      color: machineryPhoto ? th.textPrimary : th.textMuted,
-                    }}
-                  >
-                    {machineryPhoto ? machineryPhoto.name.slice(0, 14) : t('proj.detail.livePhoto')}
-                    <input
-                      type="file"
-                      accept="image/*"
-                      capture="environment"
-                      style={{ display: 'none' }}
-                      onChange={(e) => { setMachineryPhoto(e.target.files?.[0] ?? null); }}
-                    />
-                  </label>
-                  <button
-                    onClick={() => void submitMachinery()}
-                    disabled={!machineryForm.poId || machineryUploading}
-                    style={{
-                      padding: '7px 12px',
-                      borderRadius: '6px',
-                      border: 'none',
-                      background: th.accent,
-                      color: '#fff',
-                      fontSize: '12px',
-                      fontWeight: 600,
-                      cursor: !machineryForm.poId || machineryUploading ? 'not-allowed' : 'pointer',
-                      opacity: !machineryForm.poId || machineryUploading ? 0.6 : 1,
-                    }}
-                  >
-                    {machineryUploading ? '…' : t('proj.detail.add2')}
-                  </button>
-                </div>
-              </>
-            )}
-
-            {sectionTitle(t('proj.detail.risksIssues'))}
-            {rowsEditor(
-              dailyReportForm.risksIssues,
-              (rows) => { setDailyReportForm((f) => ({ ...f, risksIssues: rows })); },
-              [
-                { key: 'issue', label: t('proj.detail.issue') },
-                { key: 'impact', label: t('proj.detail.impact') },
-                { key: 'responsiblePerson', label: t('proj.detail.responsible') },
-                { key: 'targetDate', label: t('proj.detail.targetDate'), type: 'date' },
-              ],
-              { addLabel: t('proj.detail.addRisk') },
-            )}
-
-            {sectionTitle(t('proj.detail.clientActionsRequired'))}
-            {rowsEditor(
-              dailyReportForm.clientActions,
-              (rows) => { setDailyReportForm((f) => ({ ...f, clientActions: rows })); },
-              [
-                { key: 'item', label: t('proj.detail.item') },
-                { key: 'requiredAction', label: t('proj.detail.requiredAction') },
-                { key: 'dueDate', label: t('proj.detail.dueDate'), type: 'date' },
-              ],
-              { addLabel: t('proj.detail.addAction') },
-            )}
-
-            {sectionTitle(t('proj.detail.lookAheadPlanNext7Days'))}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-              {field(t('proj.detail.engineering'), textarea(dailyReportForm.lookaheadEngineering, (v) => { setDailyReportForm((f) => ({ ...f, lookaheadEngineering: v })); }))}
-              {field(t('proj.detail.procurement'), textarea(dailyReportForm.lookaheadProcurement, (v) => { setDailyReportForm((f) => ({ ...f, lookaheadProcurement: v })); }))}
-              {field(t('proj.detail.construction'), textarea(dailyReportForm.lookaheadConstruction, (v) => { setDailyReportForm((f) => ({ ...f, lookaheadConstruction: v })); }))}
-              {field(t('proj.detail.commissioning'), textarea(dailyReportForm.lookaheadCommissioning, (v) => { setDailyReportForm((f) => ({ ...f, lookaheadCommissioning: v })); }))}
-            </div>
-
-            {sectionTitle(t('proj.detail.managementComments'))}
-            {field(t('proj.detail.projectManagerRemarks'), textarea(dailyReportForm.managementComments, (v) => { setDailyReportForm((f) => ({ ...f, managementComments: v })); }))}
-
-            {!dailyReportModal.row && (
-              <p style={{ fontSize: '11px', color: th.textMuted, margin: '4px 0 0' }}>
-                {t('proj.detail.photosCanBeAttachedToThe')}
-              </p>
-            )}
-
-            </fieldset>
-
-            {isEditable && dailyReportModal.mode === 'edit' ? (
-              modalBtns(saveDailyReport, () => { setDailyReportModal({ open: false, row: null, mode: 'edit' }); })
-            ) : (
-              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '16px' }}>
-                <button
-                  onClick={() => { setDailyReportModal({ open: false, row: null, mode: 'edit' }); }}
-                  style={{
-                    padding: '7px 16px',
-                    borderRadius: '6px',
-                    border: `1px solid ${th.border}`,
-                    background: 'transparent',
-                    color: th.textSecondary,
-                    fontSize: '13px',
-                    cursor: 'pointer',
-                  }}
-                >
-                  {t('proj.detail.close')}
-                </button>
-              </div>
-            )}
-          </>,
-          () => { setDailyReportModal({ open: false, row: null, mode: 'edit' }); },
-          '900px',
-          '92vh',
-        )}
+      {/* ── Daily Site Report window ── */}
+      {dailyReportWindow.open && (
+        <DailyReportWindow
+          key={dailyReportWindow.report?.id ?? 'new'}
+          projectId={projectId}
+          projectName={projectName}
+          report={dailyReportWindow.report}
+          isEditable={isEditable}
+          currentUserName={currentUserName}
+          onClose={() => {
+            setDailyReportWindow({ open: false, report: null })
+          }}
+          onChanged={onDailyReportsChanged}
+        />
+      )}
     </div>
   )
 }

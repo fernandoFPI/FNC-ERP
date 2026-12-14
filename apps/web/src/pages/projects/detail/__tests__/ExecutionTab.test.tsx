@@ -2,13 +2,23 @@
 // six sections as tabs (QA/QC as one tab with three filters), and records that are one line each until they are opened, with status
 // chips and a search box. Renders the real tab with the data and the upload API stubbed.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, within } from '@testing-library/react'
+import { render, screen, fireEvent, within, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import i18n from '../../../../i18n'
 import { ThemeProvider, useTheme } from '../../../../theme/ThemeContext'
 import { ExecutionTab } from '../ProjectDetail'
+import { useToastStore } from '../../../../store/toastStore'
 
 vi.mock('../../../../lib/axios', () => ({ api: { post: vi.fn(), get: vi.fn() } }))
+
+// The report window has its own tests (components/projects/__tests__/DailyReportWindow.test.tsx); here only what the tab hands it is looked at.
+const windowProps = vi.hoisted(() => ({ last: null as null | Record<string, unknown> }))
+vi.mock('../../../../components/projects/DailyReportWindow', () => ({
+  DailyReportWindow: (props: Record<string, unknown>) => {
+    windowProps.last = props
+    return <div data-testid="report-window">{String((props.report as { reportNumber?: string } | null)?.reportNumber ?? 'new report')}</div>
+  },
+}))
 
 type Props = React.ComponentProps<typeof ExecutionTab>
 
@@ -290,45 +300,34 @@ const hseRecords = [
   hse('h-2', 'observation', 'Unprotected stair edge', 'open'),
   hse('h-3', 'ptw', 'Hot work permit', 'open', { ptwStatus: 'pending', ptwNumber: 'PTW-014' }),
 ]
-const dailyReports = [
-  {
-    ...base,
-    id: 'dr-1',
-    reportNumber: 'DR-041',
-    reportDate: '2026-11-12',
-    preparedBy: 'Sara',
-    reviewedBy: null,
-    weatherConditions: null,
-    temperature: null,
-    scheduleStatus: 'on_track',
-    costStatus: null,
-    safetyStatus: null,
-    qualityStatus: null,
-    keyAccomplishments: null,
-    majorConcerns: null,
-    progressMetrics: [],
-    safetyStats: [],
-    safetyActivities: [],
-    safetyRemarks: null,
-    engineeringProgress: [],
-    engineeringDeliverables: [],
-    engineeringIssues: null,
-    procurementItems: [],
-    deliveriesReceived: [],
-    procurementConcerns: null,
-    constructionProgress: [],
-    qcInspections: [],
-    ncrStatus: [],
-    qualityRemarks: null,
-    manpower: [],
-    equipmentUtilization: [],
-    risks: [],
-    clientActions: [],
-    photos: [],
-    files: [],
-    machinery: [],
-  },
-]
+const dailyReport = (over: Record<string, unknown> = {}) => ({
+  ...base,
+  id: 'dr-1',
+  reportNumber: 'DR-041',
+  reportDate: '2026-11-12',
+  preparedBy: 'Sara',
+  weatherConditions: null,
+  siteLocation: null,
+  shift: null,
+  siteSupervisor: null,
+  clientRepresentative: null,
+  status: 'submitted',
+  submittedAt: '2026-11-12T10:00:00Z',
+  submittedByName: 'Sara',
+  activities: [],
+  companyWorkers: [],
+  dailyPaidWorkers: [],
+  equipment: [],
+  stoppages: [],
+  problems: [],
+  incompleteActivities: [],
+  tomorrowPlan: [],
+  createdByName: 'Sara',
+  callerCanReopen: false,
+  photos: [],
+  ...over,
+})
+const dailyReports = [dailyReport()]
 
 function Harness({ over }: { over: Partial<Props> }) {
   const { theme } = useTheme()
@@ -348,7 +347,6 @@ function Harness({ over }: { over: Partial<Props> }) {
     rfqLines: [],
     team: [],
     dailyReports,
-    projectPOs: [],
     ifcDocs: [],
     onCreateRFI: fn,
     onUpdateRFI: fn,
@@ -381,14 +379,9 @@ function Harness({ over }: { over: Partial<Props> }) {
     onDeleteHSE: fn,
     onUploadHSEFile: fn,
     onDeleteHSEFile: fn,
-    onCreateDailyReport: fn,
-    onUpdateDailyReport: fn,
     onDeleteDailyReport: fn,
-    onUploadDailyReportFile: fn,
-    onDeleteDailyReportFile: fn,
-    onAddMachinery: fn,
-    onAttachMachineryPhoto: fn,
-    onDeleteMachinery: fn,
+    onDailyReportsChanged: fn,
+    projectName: 'Mr. Rizgar',
     ...over,
   } as unknown as Props
   return <ExecutionTab {...props} />
@@ -785,5 +778,63 @@ describe('in Arabic', () => {
     } finally {
       await i18n.changeLanguage('en')
     }
+  })
+})
+
+describe('daily reports (playbook #182)', () => {
+  const draft = dailyReport({ id: 'dr-2', reportNumber: 'DR-042', reportDate: '2026-11-13', status: 'draft', submittedAt: null, submittedByName: null })
+
+  it('lists the reports as cards, and opens a new report in the window with the project', () => {
+    show({ dailyReports: [dailyReport(), draft] as never })
+    go(/^Daily Reports/)
+    expect(screen.getByTestId('dsr-card-dr-1')).toBeInTheDocument()
+    expect(screen.getByTestId('dsr-card-dr-2')).toBeInTheDocument()
+    expect(screen.queryByTestId('report-window')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '+ New Report' }))
+    expect(screen.getByTestId('report-window')).toHaveTextContent('new report')
+    expect(windowProps.last).toMatchObject({ projectId: 'p-1', projectName: 'Mr. Rizgar', report: null, isEditable: true })
+  })
+
+  it('opens an existing report in the window, and closes it again', () => {
+    show({ dailyReports: [dailyReport(), draft] as never })
+    go(/^Daily Reports/)
+    fireEvent.click(within(screen.getByTestId('dsr-card-dr-2')).getByRole('button', { name: 'Continue' }))
+    expect(screen.getByTestId('report-window')).toHaveTextContent('DR-042')
+    ;(windowProps.last?.onClose as () => void)()
+    return waitFor(() => expect(screen.queryByTestId('report-window')).toBeNull())
+  })
+
+  it('reloads the list when the window changed something', () => {
+    const changed = vi.fn()
+    show({ dailyReports: [draft] as never, onDailyReportsChanged: changed })
+    go(/^Daily Reports/)
+    fireEvent.click(screen.getByRole('button', { name: '+ New Report' }))
+    ;(windowProps.last?.onChanged as () => void)()
+    expect(changed).toHaveBeenCalledTimes(1)
+  })
+
+  it('deletes a report only after the toast is confirmed, by its id', () => {
+    const del = vi.fn()
+    show({ dailyReports: [draft] as never, onDeleteDailyReport: del })
+    go(/^Daily Reports/)
+    fireEvent.click(within(screen.getByTestId('dsr-card-dr-2')).getByRole('button', { name: 'Delete' }))
+    expect(del).not.toHaveBeenCalled()
+    const toast = useToastStore.getState().toasts.at(-1)
+    toast?.actions?.find((a) => a.label === 'Delete')?.onClick()
+    expect(del).toHaveBeenCalledWith('dr-2')
+  })
+
+  it('counts only a submitted report for the last-report figure: a draft is not filed', () => {
+    show({ dailyReports: [draft] as never })
+    expect(screen.getByTestId('exec-kpi-report')).not.toHaveTextContent('2026-11-13')
+    show({ dailyReports: [dailyReport(), draft] as never })
+    expect(screen.getAllByTestId('exec-kpi-report').at(-1)).toHaveTextContent('2026-11-12')
+  })
+
+  it('gives someone who cannot edit no button to start a report, and only views a draft', () => {
+    show({ dailyReports: [draft] as never, isEditable: false })
+    go(/^Daily Reports/)
+    expect(screen.queryByRole('button', { name: '+ New Report' })).toBeNull()
+    expect(within(screen.getByTestId('dsr-card-dr-2')).getByRole('button', { name: 'View' })).toBeInTheDocument()
   })
 })

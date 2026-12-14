@@ -343,9 +343,6 @@ export interface PO {
     created_at: string
   }[]
   edit_requests: POEditRequest[] | null
-  // True when a Daily Report logged this PO under Machinery without the
-  // required live photo — see MachineryPhotoAlertNotice below.
-  machineryPhotoAlert?: boolean | null
 }
 
 interface LineComment {
@@ -594,33 +591,6 @@ function DraftReceiptsNotice({
           </button>
         ))}
       </div>
-    </div>
-  )
-}
-
-// A Daily Report logged this PO under Machinery without the required live
-// photo (see project_daily_report_machinery). Advisory only — it doesn't
-// block the PO's workflow, just flags it here so management notices; the
-// same gap already triggered a notification to dept heads/admins when it
-// was logged. Clears itself once every gap is backfilled with a photo.
-function MachineryPhotoAlertNotice({ po }: { po: PO }) {
-  const { t } = useTranslation()
-  const { theme } = useTheme()
-  if (!po.machineryPhotoAlert) return null
-  return (
-    <div
-      style={{
-        padding: '10px 14px',
-        borderRadius: '8px',
-        background: theme.dangerBg,
-        border: `1px solid ${theme.dangerBorder}`,
-        fontSize: '13px',
-        color: theme.danger,
-        fontWeight: 600,
-        marginBottom: '12px',
-      }}
-    >
-      {t('po.detail.aDailyReportLoggedMachineryAgainst')}
     </div>
   )
 }
@@ -1863,7 +1833,6 @@ export default function PurchaseOrderDetail() {
         maxWidth: '1800px',
       }}
     >
-      <MachineryPhotoAlertNotice po={po} />
       <PageHeader
         title={po.po_number}
         subtitle={`${po.vendor_name ?? t('po.detail.noVendor')} • ${t('po.detail.createdOnDate', { date: po.created_at.slice(0, 10) })}${
