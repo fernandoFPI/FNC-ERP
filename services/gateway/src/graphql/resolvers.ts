@@ -37,6 +37,17 @@ import {
 } from '../lib/bidPackages.js'
 import { notifyProjectFileUploadGW, notifyProjectEventGW } from '../lib/projectNotify.js'
 import {
+  activityIdFromLabel,
+  activityPhotoLabel,
+  baghdadToday,
+  canReopenReport,
+  checkActivityPhoto,
+  normaliseDailyReport,
+  submissionProblems,
+  type NormalisedDailyReport,
+  type PhotoFileRow,
+} from '../lib/dailySiteReport.js'
+import {
   MESSAGE_ATTACHMENT_ENTITY_TYPE,
   checkFileIds,
   checkMessageFile,
@@ -8913,129 +8924,25 @@ async function logActivity(
   }
 }
 
-interface DailyReportInputArgs {
-  reportDate?: string
-  preparedBy?: string
-  reviewedBy?: string
-  weatherConditions?: string
-  temperature?: string
-  scheduleStatus?: string
-  costStatus?: string
-  safetyStatus?: string
-  qualityStatus?: string
-  keyAccomplishments?: string
-  majorConcerns?: string
-  progressMetrics?: unknown
-  safetyStats?: unknown
-  safetyActivities?: unknown
-  safetyRemarks?: string
-  engineeringProgress?: unknown
-  engineeringDeliverables?: unknown
-  engineeringIssues?: string
-  procurementItems?: unknown
-  deliveriesReceived?: unknown
-  procurementConcerns?: string
-  constructionProgress?: unknown
-  qcInspections?: unknown
-  ncrStatus?: unknown
-  qualityRemarks?: string
-  manpower?: unknown
-  equipmentUtilization?: unknown
-  breakdownDetails?: string
-  risksIssues?: unknown
-  clientActions?: unknown
-  lookaheadEngineering?: string
-  lookaheadProcurement?: string
-  lookaheadConstruction?: string
-  lookaheadCommissioning?: string
-  managementComments?: string
-}
+// ── Daily Site Report (playbook #182) ───────────────────────────────────────
+// One row per report, sections as JSON (migration 356); the rules for what a report may hold and when it can be submitted live in
+// lib/dailySiteReport.ts. A report is a draft until it is submitted and is then locked; photos are attachments tagged to an activity.
+const DAILY_REPORT_PHOTOS_PER_ACTIVITY = 10
 
-// Params shared by createDailyReport/updateDailyReport — the report_date/
-// created_by_id/created_by_name columns aside, both write every column from
-// the DailyReportInput every time (the frontend always submits the whole
-// form, never a partial patch), so one param builder covers both instead of
-// HSE's per-field dynamic-SET pattern used for its inline status dropdowns.
-function dailyReportParams(i: DailyReportInputArgs): unknown[] {
-  const jarr = (v: unknown) => JSON.stringify(v ?? [])
-  return [
-    i.preparedBy ?? null,
-    i.reviewedBy ?? null,
-    i.weatherConditions ?? null,
-    i.temperature ?? null,
-    i.scheduleStatus ?? null,
-    i.costStatus ?? null,
-    i.safetyStatus ?? null,
-    i.qualityStatus ?? null,
-    i.keyAccomplishments ?? null,
-    i.majorConcerns ?? null,
-    jarr(i.progressMetrics),
-    jarr(i.safetyStats),
-    jarr(i.safetyActivities),
-    i.safetyRemarks ?? null,
-    jarr(i.engineeringProgress),
-    jarr(i.engineeringDeliverables),
-    i.engineeringIssues ?? null,
-    jarr(i.procurementItems),
-    jarr(i.deliveriesReceived),
-    i.procurementConcerns ?? null,
-    jarr(i.constructionProgress),
-    jarr(i.qcInspections),
-    jarr(i.ncrStatus),
-    i.qualityRemarks ?? null,
-    jarr(i.manpower),
-    jarr(i.equipmentUtilization),
-    i.breakdownDetails ?? null,
-    jarr(i.risksIssues),
-    jarr(i.clientActions),
-    i.lookaheadEngineering ?? null,
-    i.lookaheadProcurement ?? null,
-    i.lookaheadConstruction ?? null,
-    i.lookaheadCommissioning ?? null,
-    i.managementComments ?? null,
-  ]
+interface DailyReportPhotoRow {
+  id: string
+  fileId: string
+  activityId: string
+  filename: string
+  mimeType: string
+  sizeBytes: number
+  createdAt: unknown
 }
-const DAILY_REPORT_COLUMNS = [
-  'prepared_by',
-  'reviewed_by',
-  'weather_conditions',
-  'temperature',
-  'schedule_status',
-  'cost_status',
-  'safety_status',
-  'quality_status',
-  'key_accomplishments',
-  'major_concerns',
-  'progress_metrics',
-  'safety_stats',
-  'safety_activities',
-  'safety_remarks',
-  'engineering_progress',
-  'engineering_deliverables',
-  'engineering_issues',
-  'procurement_items',
-  'deliveries_received',
-  'procurement_concerns',
-  'construction_progress',
-  'qc_inspections',
-  'ncr_status',
-  'quality_remarks',
-  'manpower',
-  'equipment_utilization',
-  'breakdown_details',
-  'risks_issues',
-  'client_actions',
-  'lookahead_engineering',
-  'lookahead_procurement',
-  'lookahead_construction',
-  'lookahead_commissioning',
-  'management_comments',
-]
 
 function mapDailyReportRow(
   d: Record<string, unknown>,
-  files: unknown[],
-  machinery: unknown[] = [],
+  photos: DailyReportPhotoRow[],
+  viewerRole: string | null | undefined,
 ): Record<string, unknown> {
   return {
     id: d.id,
@@ -9043,125 +8950,137 @@ function mapDailyReportRow(
     reportNumber: d.report_number,
     reportDate: String(d.report_date).slice(0, 10),
     preparedBy: d.prepared_by ?? null,
-    reviewedBy: d.reviewed_by ?? null,
     weatherConditions: d.weather_conditions ?? null,
-    temperature: d.temperature ?? null,
-    scheduleStatus: d.schedule_status ?? null,
-    costStatus: d.cost_status ?? null,
-    safetyStatus: d.safety_status ?? null,
-    qualityStatus: d.quality_status ?? null,
-    keyAccomplishments: d.key_accomplishments ?? null,
-    majorConcerns: d.major_concerns ?? null,
-    progressMetrics: d.progress_metrics ?? [],
-    safetyStats: d.safety_stats ?? [],
-    safetyActivities: d.safety_activities ?? [],
-    safetyRemarks: d.safety_remarks ?? null,
-    engineeringProgress: d.engineering_progress ?? [],
-    engineeringDeliverables: d.engineering_deliverables ?? [],
-    engineeringIssues: d.engineering_issues ?? null,
-    procurementItems: d.procurement_items ?? [],
-    deliveriesReceived: d.deliveries_received ?? [],
-    procurementConcerns: d.procurement_concerns ?? null,
-    constructionProgress: d.construction_progress ?? [],
-    qcInspections: d.qc_inspections ?? [],
-    ncrStatus: d.ncr_status ?? [],
-    qualityRemarks: d.quality_remarks ?? null,
-    manpower: d.manpower ?? [],
-    equipmentUtilization: d.equipment_utilization ?? [],
-    breakdownDetails: d.breakdown_details ?? null,
-    risksIssues: d.risks_issues ?? [],
-    clientActions: d.client_actions ?? [],
-    lookaheadEngineering: d.lookahead_engineering ?? null,
-    lookaheadProcurement: d.lookahead_procurement ?? null,
-    lookaheadConstruction: d.lookahead_construction ?? null,
-    lookaheadCommissioning: d.lookahead_commissioning ?? null,
-    managementComments: d.management_comments ?? null,
+    siteLocation: d.site_location ?? null,
+    shift: d.shift ?? null,
+    siteSupervisor: d.site_supervisor ?? null,
+    clientRepresentative: d.client_representative ?? null,
+    status: d.status,
+    submittedAt: d.submitted_at ?? null,
+    submittedByName: d.submitted_by_name ?? null,
+    activities: d.activities ?? [],
+    companyWorkers: d.company_workers ?? [],
+    dailyPaidWorkers: d.daily_paid_workers ?? [],
+    equipment: d.equipment ?? [],
+    stoppages: d.stoppages ?? [],
+    problems: d.problems ?? [],
+    incompleteActivities: d.incomplete_activities ?? [],
+    tomorrowPlan: d.tomorrow_plan ?? [],
     createdByName: d.created_by_name ?? null,
-    files,
-    machinery,
+    photos,
+    // decided here so the page keeps no copy of the rule (playbook #24)
+    callerCanReopen: canReopenReport(viewerRole),
     createdAt: d.created_at,
     updatedAt: d.updated_at,
   }
 }
 
-async function fetchDailyReportFiles(
+// The activity photos of several reports in ONE query (a project has a report a day, so one query per report would be hundreds).
+// Names, types and sizes only: a link is asked for when somebody opens a photo (fileDownloadUrl), never signed for every photo of a list.
+async function fetchDailyReportPhotos(
+  reportIds: string[],
+  companyId: string,
+): Promise<Map<string, DailyReportPhotoRow[]>> {
+  const out = new Map<string, DailyReportPhotoRow[]>()
+  if (reportIds.length === 0) return out
+  const r = await query(
+    `SELECT da.id, da.entity_id, da.file_id, da.label, da.created_at, f.original_filename, f.mime_type, f.size_bytes
+       FROM document_attachments da JOIN files f ON f.id = da.file_id
+      WHERE da.entity_type = 'daily_report' AND da.entity_id = ANY($1::uuid[]) AND f.company_id = $2 AND f.status != 'deleted'
+        AND da.label LIKE 'activity:%'
+      ORDER BY da.created_at, da.id`,
+    [reportIds, companyId],
+  )
+  for (const row of r.rows as Record<string, unknown>[]) {
+    const activityId = activityIdFromLabel(String(row.label ?? ''))
+    if (!activityId) continue
+    const key = String(row.entity_id)
+    const list = out.get(key) ?? []
+    list.push({
+      id: String(row.id),
+      fileId: String(row.file_id),
+      activityId,
+      filename: String(row.original_filename),
+      mimeType: String(row.mime_type),
+      sizeBytes: Number(row.size_bytes),
+      createdAt: row.created_at,
+    })
+    out.set(key, list)
+  }
+  return out
+}
+
+// A report of the caller's company (through its project), or null. `lock` takes the row lock for a write.
+type DbRunner = { query: (text: string, params?: unknown[]) => Promise<{ rows: Record<string, unknown>[] }> }
+
+async function loadDailyReportGW(
+  runner: DbRunner,
   reportId: string,
   companyId: string,
-): Promise<Record<string, unknown>[]> {
-  const files = await query(
-    `SELECT da.id, da.file_id, f.original_filename, f.mime_type, f.size_bytes, da.label, da.created_at, f.file_key FROM document_attachments da JOIN files f ON f.id=da.file_id WHERE da.entity_type='daily_report' AND da.entity_id=$1 AND f.company_id=$2 AND f.status!='deleted' ORDER BY da.created_at`,
+  lock = false,
+): Promise<Record<string, unknown> | null> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(reportId)) return null
+  const r = await runner.query(
+    `SELECT r.* FROM project_daily_reports r JOIN projects p ON p.id = r.project_id
+      WHERE r.id = $1 AND p.company_id = $2 ${lock ? 'FOR UPDATE OF r' : ''}`,
     [reportId, companyId],
   )
-  return Promise.all(
-    files.rows.map(async (f: Record<string, unknown>) => {
-      let dl: string | null = null
-      try {
-        const r2 = await generateDownloadUrl(f.file_key as string, f.original_filename as string)
-        dl = r2.downloadUrl
-      } catch {
-        /**/
-      }
-      return {
-        id: f.id,
-        fileId: f.file_id,
-        filename: f.original_filename,
-        mimeType: f.mime_type,
-        sizeBytes: f.size_bytes,
-        title: f.label ?? f.original_filename,
-        description: null,
-        createdAt: f.created_at,
-        downloadUrl: dl,
-      }
-    }),
-  )
+  return (r.rows[0] as Record<string, unknown> | undefined) ?? null
 }
 
-async function mapMachineryRow(m: Record<string, unknown>): Promise<Record<string, unknown>> {
-  let downloadUrl: string | null = null
-  if (m.file_key) {
-    try {
-      const r = await generateDownloadUrl(m.file_key as string, m.filename as string)
-      downloadUrl = r.downloadUrl
-    } catch {
-      /**/
-    }
-  }
-  return {
-    id: m.id,
-    dailyReportId: m.daily_report_id,
-    projectId: m.project_id,
-    poId: m.po_id,
-    poNumber: m.po_number ?? null,
-    equipmentDescription: m.equipment_description ?? null,
-    workingHours: m.working_hours != null ? parseFloat(String(m.working_hours)) : null,
-    idleHours: m.idle_hours != null ? parseFloat(String(m.idle_hours)) : null,
-    breakdownHours: m.breakdown_hours != null ? parseFloat(String(m.breakdown_hours)) : null,
-    livePhotoFileId: m.live_photo_file_id ?? null,
-    livePhotoFilename: m.filename ?? null,
-    livePhotoDownloadUrl: downloadUrl,
-    compliant: m.live_photo_file_id != null,
-    createdByName: m.created_by_name ?? null,
-    createdAt: m.created_at,
-  }
+async function dailyReportForReturnGW(
+  reportId: string,
+  auth: GWAuth,
+): Promise<Record<string, unknown>> {
+  const d = await loadDailyReportGW({ query: (text, params) => query(text, params) }, reportId, auth.companyId)
+  if (!d) throw new Error('Daily report not found')
+  const photos = await fetchDailyReportPhotos([reportId], auth.companyId)
+  return mapDailyReportRow(d, photos.get(reportId) ?? [], auth.role)
 }
 
-const MACHINERY_SELECT = `SELECT drm.*, po.po_number, f.original_filename AS filename, f.file_key
-     FROM project_daily_report_machinery drm
-     JOIN purchase_orders po ON po.id=drm.po_id
-     LEFT JOIN files f ON f.id=drm.live_photo_file_id`
+const DAILY_REPORT_LOCKED_MESSAGE =
+  'This report was submitted and is locked. An administrator can reopen it.'
 
-async function fetchDailyReportMachinery(reportId: string): Promise<Record<string, unknown>[]> {
-  const rows = await query(
-    `${MACHINERY_SELECT} WHERE drm.daily_report_id=$1 ORDER BY drm.created_at`,
+// What a save writes: one entry per column the input named. A column the input left out is not in the list, so an update never
+// touches it (and a create leaves it at its default).
+function dailyReportWriteSet(n: NormalisedDailyReport): [string, unknown][] {
+  const j = (v: unknown) => (v === undefined ? undefined : JSON.stringify(v))
+  const all: [string, unknown][] = [
+    ['prepared_by', n.preparedBy],
+    ['weather_conditions', n.weatherConditions],
+    ['site_location', n.siteLocation],
+    ['shift', n.shift],
+    ['site_supervisor', n.siteSupervisor],
+    ['client_representative', n.clientRepresentative],
+    ['activities', j(n.activities)],
+    ['company_workers', j(n.companyWorkers)],
+    ['daily_paid_workers', j(n.dailyPaidWorkers)],
+    ['equipment', j(n.equipment)],
+    ['stoppages', j(n.stoppages)],
+    ['problems', j(n.problems)],
+    ['incomplete_activities', j(n.incompleteActivities)],
+    ['tomorrow_plan', j(n.tomorrowPlan)],
+  ]
+  return all.filter(([, v]) => v !== undefined)
+}
+
+// Takes the photos of a report off it, and releases their files for reuse, when `shouldRemove` says so for the activity a photo belongs
+// to. Inside the caller's transaction.
+async function removeDailyReportPhotosGW(
+  client: PoolClient,
+  reportId: string,
+  shouldRemove: (activityId: string | null) => boolean,
+): Promise<void> {
+  const rows = await client.query<{ id: string; file_id: string; label: string | null }>(
+    `SELECT id, file_id, label FROM document_attachments WHERE entity_type = 'daily_report' AND entity_id = $1`,
     [reportId],
   )
-  return Promise.all(rows.rows.map((m: Record<string, unknown>) => mapMachineryRow(m)))
-}
-
-async function fetchOneMachineryRow(id: string): Promise<Record<string, unknown>> {
-  const r = await query(`${MACHINERY_SELECT} WHERE drm.id=$1`, [id])
-  if (!r.rows[0]) throw new Error('Machinery entry not found')
-  return mapMachineryRow(r.rows[0] as Record<string, unknown>)
+  for (const a of rows.rows) {
+    if (!shouldRemove(activityIdFromLabel(a.label))) continue
+    await client.query(`DELETE FROM document_attachments WHERE id = $1`, [a.id])
+    const left = await client.query(`SELECT 1 FROM document_attachments WHERE file_id = $1 LIMIT 1`, [a.file_id])
+    if (left.rows.length === 0) await client.query(`UPDATE files SET status = 'uploaded' WHERE id = $1`, [a.file_id])
+  }
 }
 
 // The project's withholding tax settings plus the amount they come to on its Bid Price (never stored:
@@ -25395,150 +25314,223 @@ export const resolvers = {
 
     createDailyReport: async (
       _: unknown,
-      args: { projectId: string; input: DailyReportInputArgs },
+      args: { projectId: string; input: unknown },
       ctx: GQLContext,
     ) => {
       if (!ctx.auth) throw new Error('Unauthorized')
       await requirePermGW(ctx.auth, 'projects.execution.edit', 'edit')
-      await query(`SELECT id FROM projects WHERE id=$1 AND company_id=$2`, [
+      const project = await query(`SELECT id FROM projects WHERE id=$1 AND company_id=$2`, [
         args.projectId,
         ctx.auth.companyId,
-      ]).then((r) => {
-        if (!r.rows[0]) throw new Error('Project not found')
-      })
+      ])
+      if (!project.rows[0]) throw new Error('Project not found')
+      // judged before a report number is taken, so a refusal does not use one up
+      const n = normaliseDailyReport(args.input)
       const nameR = await query(
         `SELECT e.first_name||' '||e.last_name AS n FROM users u LEFT JOIN employees e ON e.user_id=u.id WHERE u.id=$1`,
         [ctx.auth.userId],
       )
-      const creatorName = String((nameR.rows[0] as Record<string, unknown>).n ?? 'Unknown')
-      const i = args.input
+      const creatorName = String((nameR.rows[0] as Record<string, unknown> | undefined)?.n ?? 'Unknown')
       const reportNumber = await nextDocumentNumber(ctx.auth.companyId, 'daily_report', 'DPR')
-      const cols = [
-        'project_id',
-        'company_id',
-        'report_number',
-        'report_date',
-        ...DAILY_REPORT_COLUMNS,
-        'created_by_id',
-        'created_by_name',
+      const set = dailyReportWriteSet(n).filter(([c]) => c !== 'prepared_by')
+      const cols = ['project_id', 'company_id', 'report_number', 'report_date', 'status', 'prepared_by', ...set.map(([c]) => c), 'created_by_id', 'created_by_name']
+      const vals: unknown[] = [
+        args.projectId,
+        ctx.auth.companyId,
+        reportNumber,
+        n.reportDate ?? baghdadToday(),
+        'draft',
+        n.preparedBy === undefined ? creatorName : n.preparedBy,
+        ...set.map(([, v]) => v),
+        ctx.auth.userId,
+        creatorName,
       ]
-      const placeholders = cols.map((_, idx) => `$${idx + 1}`).join(',')
       const ins = await query(
-        `INSERT INTO project_daily_reports (${cols.join(',')}) VALUES (${placeholders}) RETURNING *`,
-        [
-          args.projectId,
-          ctx.auth.companyId,
-          reportNumber,
-          i.reportDate ?? new Date().toISOString().slice(0, 10),
-          ...dailyReportParams(i),
-          ctx.auth.userId,
-          creatorName,
-        ],
+        `INSERT INTO project_daily_reports (${cols.join(',')}) VALUES (${cols.map((_c, idx) => `$${idx + 1}`).join(',')}) RETURNING id`,
+        vals,
       )
-      const d = ins.rows[0] as Record<string, unknown>
+      const newId = String((ins.rows[0] as Record<string, unknown>).id)
       await logActivity(
         args.projectId,
         ctx.auth.userId,
         'daily_report_created',
-        `Daily Report ${reportNumber} filed for ${String(d.report_date).slice(0, 10)}`,
+        `Daily Report ${reportNumber} started for ${n.reportDate ?? baghdadToday()}`,
       )
-      return mapDailyReportRow(d, [])
+      return dailyReportForReturnGW(newId, ctx.auth)
     },
 
     updateDailyReport: async (
       _: unknown,
-      args: { id: string; input: DailyReportInputArgs },
+      args: { id: string; input: unknown },
       ctx: GQLContext,
     ) => {
       if (!ctx.auth) throw new Error('Unauthorized')
-      await requirePermGW(ctx.auth, 'projects.execution.edit', 'edit')
-      const i = args.input
-      const reportDateIdx = DAILY_REPORT_COLUMNS.length + 2
-      const idIdx = DAILY_REPORT_COLUMNS.length + 3
-      const sets = [
-        ...DAILY_REPORT_COLUMNS.map((c, idx) => `${c}=$${idx + 2}`),
-        `report_date=$${reportDateIdx}`,
-        `updated_at=NOW()`,
-      ]
-      const upd = await query(
-        `UPDATE project_daily_reports r SET ${sets.join(',')} FROM projects p WHERE p.id=r.project_id AND p.company_id=$1 AND r.id=$${idIdx} RETURNING r.*`,
-        [
-          ctx.auth.companyId,
-          ...dailyReportParams(i),
-          i.reportDate ?? new Date().toISOString().slice(0, 10),
-          args.id,
-        ],
+      const auth = ctx.auth
+      await requirePermGW(auth, 'projects.execution.edit', 'edit')
+      const n = normaliseDailyReport(args.input)
+      const reportId = args.id
+      await withTransaction(auth, async (client) => {
+        const d = await loadDailyReportGW(client, reportId, auth.companyId, true)
+        if (!d) throw new Error('Daily report not found')
+        if (d.status !== 'draft') throw new Error(DAILY_REPORT_LOCKED_MESSAGE)
+        const set = dailyReportWriteSet(n)
+        // a date that is sent keeps the report on that day; left out (or empty) it stays where it is
+        if (n.reportDate) set.push(['report_date', n.reportDate])
+        const sets = [...set.map(([c], idx) => `${c}=$${idx + 1}`), 'updated_at=NOW()']
+        await client.query(`UPDATE project_daily_reports SET ${sets.join(',')} WHERE id=$${set.length + 1}`, [
+          ...set.map(([, v]) => v),
+          reportId,
+        ])
+        // an activity taken off the report takes its photos with it (they could never be shown or counted again). Only when the
+        // input named the activities: a save that leaves them out leaves them, and their photos, alone.
+        const kept = n.activities
+        if (kept !== undefined) {
+          await removeDailyReportPhotosGW(client, reportId, (activityId) => activityId !== null && !kept.some((act) => act.id === activityId))
+        }
+      })
+      const d = await loadDailyReportGW({ query: (text, params) => query(text, params) }, reportId, auth.companyId)
+      if (d) {
+        await logActivity(String(d.project_id), auth.userId, 'daily_report_updated', `Daily Report ${String(d.report_number)} saved`)
+      }
+      return dailyReportForReturnGW(reportId, auth)
+    },
+
+    submitDailyReport: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
+      if (!ctx.auth) throw new Error('Unauthorized')
+      const auth = ctx.auth
+      await requirePermGW(auth, 'projects.execution.edit', 'edit')
+      const nameR = await query(
+        `SELECT e.first_name||' '||e.last_name AS n FROM users u LEFT JOIN employees e ON e.user_id=u.id WHERE u.id=$1`,
+        [auth.userId],
       )
-      if (!upd.rows[0]) throw new Error('Daily report not found')
-      const d = upd.rows[0] as Record<string, unknown>
-      await logActivity(
-        String(d.project_id),
-        ctx.auth.userId,
-        'daily_report_updated',
-        `Daily Report ${String(d.report_number)} updated`,
-      )
-      const files = await fetchDailyReportFiles(args.id, ctx.auth.companyId)
-      const machinery = await fetchDailyReportMachinery(args.id)
-      return mapDailyReportRow(d, files, machinery)
+      const submitterName = String((nameR.rows[0] as Record<string, unknown> | undefined)?.n ?? 'Unknown')
+      const reportId = args.id
+      const info = await withTransaction(auth, async (client) => {
+        const d = await loadDailyReportGW(client, reportId, auth.companyId, true)
+        if (!d) throw new Error('Daily report not found')
+        if (d.status !== 'draft') throw new Error(DAILY_REPORT_LOCKED_MESSAGE)
+        const activities = (Array.isArray(d.activities) ? d.activities : []) as { id: string; name: string }[]
+        const counts = await client.query<{ label: string; n: string }>(
+          `SELECT da.label, COUNT(*) AS n FROM document_attachments da JOIN files f ON f.id = da.file_id
+            WHERE da.entity_type='daily_report' AND da.entity_id=$1 AND f.status != 'deleted' AND da.label LIKE 'activity:%'
+            GROUP BY da.label`,
+          [reportId],
+        )
+        const byActivity = new Map<string, number>()
+        for (const c of counts.rows) {
+          const id = activityIdFromLabel(c.label)
+          if (id) byActivity.set(id, Number(c.n))
+        }
+        const problems = submissionProblems(activities, byActivity)
+        if (problems.length > 0) throw new Error(`This report cannot be submitted yet: ${problems.join('; ')}.`)
+        await client.query(
+          `UPDATE project_daily_reports SET status='submitted', submitted_at=NOW(), submitted_by_id=$1, submitted_by_name=$2, updated_at=NOW() WHERE id=$3`,
+          [auth.userId, submitterName, reportId],
+        )
+        return { projectId: String(d.project_id), number: String(d.report_number) }
+      })
+      await logActivity(info.projectId, auth.userId, 'daily_report_submitted', `Daily Report ${info.number} submitted`)
+      // read after the commit, never inside the transaction's own callback (playbook #27)
+      return dailyReportForReturnGW(reportId, auth)
+    },
+
+    reopenDailyReport: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
+      if (!ctx.auth) throw new Error('Unauthorized')
+      const auth = ctx.auth
+      await requirePermGW(auth, 'projects.execution.edit', 'edit')
+      if (!canReopenReport(auth.role)) throw new Error('Only an administrator can reopen a submitted report')
+      const reportId = args.id
+      const info = await withTransaction(auth, async (client) => {
+        const d = await loadDailyReportGW(client, reportId, auth.companyId, true)
+        if (!d) throw new Error('Daily report not found')
+        if (d.status !== 'submitted') throw new Error('This report is not submitted')
+        await client.query(
+          `UPDATE project_daily_reports SET status='draft', submitted_at=NULL, submitted_by_id=NULL, submitted_by_name=NULL, updated_at=NOW() WHERE id=$1`,
+          [reportId],
+        )
+        await logAudit({
+          userId: auth.userId,
+          companyId: auth.companyId,
+          action: 'daily_report_reopened',
+          tableName: 'project_daily_reports',
+          recordId: reportId,
+          oldValues: { status: 'submitted', submitted_by: d.submitted_by_name ?? null },
+          newValues: { status: 'draft' },
+          client,
+        })
+        return { projectId: String(d.project_id), number: String(d.report_number) }
+      })
+      await logActivity(info.projectId, auth.userId, 'daily_report_reopened', `Daily Report ${info.number} reopened to draft`)
+      return dailyReportForReturnGW(reportId, auth)
     },
 
     deleteDailyReport: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
       if (!ctx.auth) throw new Error('Unauthorized')
-      await requirePermGW(ctx.auth, 'projects.execution.edit', 'edit')
-      const r = await query(
-        `DELETE FROM project_daily_reports r USING projects p WHERE p.id=r.project_id AND p.company_id=$1 AND r.id=$2 RETURNING r.project_id, r.report_number`,
-        [ctx.auth.companyId, args.id],
-      )
-      if (!r.rows[0]) throw new Error('Daily report not found')
-      const row = r.rows[0] as Record<string, unknown>
-      await logActivity(
-        String(row.project_id),
-        ctx.auth.userId,
-        'daily_report_deleted',
-        `Daily Report ${String(row.report_number)} deleted`,
-      )
+      const auth = ctx.auth
+      await requirePermGW(auth, 'projects.execution.edit', 'edit')
+      const reportId = args.id
+      const info = await withTransaction(auth, async (client) => {
+        const d = await loadDailyReportGW(client, reportId, auth.companyId, true)
+        if (!d) throw new Error('Daily report not found')
+        // an engineer deletes their own draft; a submitted report is a record, so only an administrator may remove it
+        if (d.status === 'submitted' && !canReopenReport(auth.role)) {
+          throw new Error('Only an administrator can delete a submitted report')
+        }
+        await removeDailyReportPhotosGW(client, reportId, () => true)
+        await client.query(`DELETE FROM project_daily_reports WHERE id=$1`, [reportId])
+        return { projectId: String(d.project_id), number: String(d.report_number) }
+      })
+      await logActivity(info.projectId, auth.userId, 'daily_report_deleted', `Daily Report ${info.number} deleted`)
       return true
     },
 
-    uploadDailyReportFile: async (
+    addDailyReportPhoto: async (
       _: unknown,
-      args: { reportId: string; fileId: string; title?: string },
+      args: { reportId: string; activityId: string; fileId: string },
       ctx: GQLContext,
     ) => {
       if (!ctx.auth) throw new Error('Unauthorized')
-      await requirePermGW(ctx.auth, 'projects.execution.edit', 'edit')
-      const drR = await query(
-        `SELECT r.*, p.company_id FROM project_daily_reports r JOIN projects p ON p.id=r.project_id WHERE r.id=$1 AND p.company_id=$2`,
-        [args.reportId, ctx.auth.companyId],
+      const auth = ctx.auth
+      await requirePermGW(auth, 'projects.execution.edit', 'edit')
+      // the file is judged before anything is written: this company's, a picture, confirmed and unused, uploaded by the caller
+      const fileId = String(args.fileId)
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(fileId)) throw new Error('File not found')
+      const fr = await query<PhotoFileRow>(
+        `SELECT original_filename, mime_type, size_bytes, status, uploaded_by, category FROM files WHERE id=$1 AND company_id=$2`,
+        [fileId, auth.companyId],
       )
-      if (!drR.rows[0]) throw new Error('Daily report not found')
-      const d = drR.rows[0] as Record<string, unknown>
-      const fileR = await query(
-        `SELECT * FROM files WHERE id=$1 AND company_id=$2 AND status!='deleted'`,
-        [args.fileId, ctx.auth.companyId],
-      )
-      if (!fileR.rows[0]) throw new Error('File not found')
-      const f = fileR.rows[0] as Record<string, unknown>
-      await query(
-        `INSERT INTO document_attachments (file_id,entity_type,entity_id,label,uploaded_by) VALUES ($1,'daily_report',$2,$3,$4)`,
-        [args.fileId, args.reportId, args.title ?? f.original_filename, ctx.auth.userId],
-      )
-      await logActivity(
-        String(d.project_id),
-        ctx.auth.userId,
-        'daily_report_file',
-        `Photo attached to Daily Report ${String(d.report_number)}: ${String(args.title ?? f.original_filename)}`,
-      )
-      void notifyProjectFileUploadGW(
-        String(d.project_id),
-        ctx.auth.companyId,
-        ctx.auth.userId,
-        'Daily Report Photo',
-        `${String(args.title ?? f.original_filename)} (${String(d.report_number)})`,
-      )
-      const files = await fetchDailyReportFiles(args.reportId, ctx.auth.companyId)
-      const machinery = await fetchDailyReportMachinery(args.reportId)
-      return mapDailyReportRow(d, files, machinery)
+      const file = fr.rows[0]
+      if (!file) throw new Error('File not found')
+      const fileProblem = checkActivityPhoto(file, auth.userId)
+      if (fileProblem) throw new Error(fileProblem)
+      const reportId = args.reportId
+      await withTransaction(auth, async (client) => {
+        const d = await loadDailyReportGW(client, reportId, auth.companyId, true)
+        if (!d) throw new Error('Daily report not found')
+        if (d.status !== 'draft') throw new Error(DAILY_REPORT_LOCKED_MESSAGE)
+        const activities = (Array.isArray(d.activities) ? d.activities : []) as { id: string }[]
+        if (!activities.some((a) => a.id === args.activityId)) {
+          throw new Error('That activity is not on the report yet: save the report first')
+        }
+        const label = activityPhotoLabel(args.activityId)
+        const have = await client.query<{ n: string }>(
+          `SELECT COUNT(*) AS n FROM document_attachments da JOIN files f ON f.id = da.file_id
+            WHERE da.entity_type='daily_report' AND da.entity_id=$1 AND da.label=$2 AND f.status != 'deleted'`,
+          [reportId, label],
+        )
+        if (Number(have.rows[0]?.n ?? 0) >= DAILY_REPORT_PHOTOS_PER_ACTIVITY) {
+          throw new Error(`An activity can have at most ${DAILY_REPORT_PHOTOS_PER_ACTIVITY} photos`)
+        }
+        // names the status it expects: a file taken by something else since the check above fails here instead of being shared
+        const taken = await client.query(`UPDATE files SET status='attached' WHERE id=$1 AND status='uploaded' RETURNING id`, [fileId])
+        if (taken.rows.length === 0) throw new Error(`"${file.original_filename}" is not available to attach (upload it again)`)
+        await client.query(
+          `INSERT INTO document_attachments (file_id, entity_type, entity_id, label, is_primary, uploaded_by) VALUES ($1,'daily_report',$2,$3,false,$4)`,
+          [fileId, reportId, label, auth.userId],
+        )
+        await client.query(`UPDATE project_daily_reports SET updated_at=NOW() WHERE id=$1`, [reportId])
+      })
+      return dailyReportForReturnGW(reportId, auth)
     },
 
     deleteDailyReportFile: async (
@@ -25547,137 +25539,22 @@ export const resolvers = {
       ctx: GQLContext,
     ) => {
       if (!ctx.auth) throw new Error('Unauthorized')
-      await requirePermGW(ctx.auth, 'projects.execution.edit', 'edit')
-      await query(
-        `DELETE FROM document_attachments da USING project_daily_reports r JOIN projects p ON p.id=r.project_id WHERE r.id=da.entity_id AND da.entity_type='daily_report' AND p.company_id=$1 AND da.id=$2`,
-        [ctx.auth.companyId, args.attachmentId],
-      )
-      return true
-    },
-
-    addDailyReportMachinery: async (
-      _: unknown,
-      args: {
-        dailyReportId: string
-        poId: string
-        equipmentDescription?: string
-        workingHours?: number
-        idleHours?: number
-        breakdownHours?: number
-        fileId?: string
-      },
-      ctx: GQLContext,
-    ) => {
-      if (!ctx.auth) throw new Error('Unauthorized')
-      await requirePermGW(ctx.auth, 'projects.execution.edit', 'edit')
-      for (const [label, hrs] of [
-        ['workingHours', args.workingHours],
-        ['idleHours', args.idleHours],
-        ['breakdownHours', args.breakdownHours],
-      ] as const) {
-        if (hrs != null && (hrs < 0 || hrs > 24)) {
-          throw new Error(`${label} must be between 0 and 24`)
-        }
-      }
-      const drR = await query(
-        `SELECT r.id, r.project_id, r.report_number FROM project_daily_reports r JOIN projects p ON p.id=r.project_id WHERE r.id=$1 AND p.company_id=$2`,
-        [args.dailyReportId, ctx.auth.companyId],
-      )
-      if (!drR.rows[0]) throw new Error('Daily report not found')
-      const dr = drR.rows[0] as Record<string, unknown>
-      const poR = await query(
-        `SELECT po.id, po.po_number FROM purchase_orders po WHERE po.id=$1 AND po.project_id=$2`,
-        [args.poId, dr.project_id],
-      )
-      if (!poR.rows[0]) throw new Error('Purchase order not found on this project')
-      const poNumber = String((poR.rows[0] as Record<string, unknown>).po_number)
-      if (args.fileId) {
-        const fileR = await query(
-          `SELECT id FROM files WHERE id=$1 AND company_id=$2 AND status!='deleted'`,
-          [args.fileId, ctx.auth.companyId],
+      const auth = ctx.auth
+      await requirePermGW(auth, 'projects.execution.edit', 'edit')
+      await withTransaction(auth, async (client) => {
+        const d = await loadDailyReportGW(client, args.reportId, auth.companyId, true)
+        if (!d) throw new Error('Daily report not found')
+        if (d.status !== 'draft') throw new Error(DAILY_REPORT_LOCKED_MESSAGE)
+        const a = await client.query<{ id: string; file_id: string }>(
+          `SELECT id, file_id FROM document_attachments WHERE id=$1 AND entity_type='daily_report' AND entity_id=$2`,
+          [args.attachmentId, args.reportId],
         )
-        if (!fileR.rows[0]) throw new Error('File not found')
-      }
-      const nameR = await query(
-        `SELECT e.first_name||' '||e.last_name AS n FROM users u LEFT JOIN employees e ON e.user_id=u.id WHERE u.id=$1`,
-        [ctx.auth.userId],
-      )
-      const creatorName = String((nameR.rows[0] as Record<string, unknown>).n ?? 'Unknown')
-      const ins = await query(
-        `INSERT INTO project_daily_report_machinery
-           (daily_report_id, project_id, po_id, equipment_description, working_hours, idle_hours, breakdown_hours, live_photo_file_id, created_by_id, created_by_name)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
-        [
-          args.dailyReportId,
-          dr.project_id,
-          args.poId,
-          args.equipmentDescription ?? null,
-          args.workingHours ?? null,
-          args.idleHours ?? null,
-          args.breakdownHours ?? null,
-          args.fileId ?? null,
-          ctx.auth.userId,
-          creatorName,
-        ],
-      )
-      const newId = String((ins.rows[0] as Record<string, unknown>).id)
-      if (!args.fileId) {
-        void notifyDeptHeadsAndAdminsGW(args.poId, {
-          type: 'PO_MACHINERY_PHOTO_MISSING',
-          title: 'Machinery PO missing live photo',
-          body: `Daily Report ${String(dr.report_number)} logged PO ${poNumber} without a live photo. This PO is flagged until a photo is attached.`,
-        })
-      }
-      await logActivity(
-        String(dr.project_id),
-        ctx.auth.userId,
-        'daily_report_machinery',
-        `Machinery logged on Daily Report ${String(dr.report_number)}: PO ${poNumber}${args.fileId ? '' : ' (missing live photo)'}`,
-      )
-      return fetchOneMachineryRow(newId)
-    },
-
-    attachDailyReportMachineryPhoto: async (
-      _: unknown,
-      args: { id: string; fileId: string },
-      ctx: GQLContext,
-    ) => {
-      if (!ctx.auth) throw new Error('Unauthorized')
-      await requirePermGW(ctx.auth, 'projects.execution.edit', 'edit')
-      const fileR = await query(
-        `SELECT id FROM files WHERE id=$1 AND company_id=$2 AND status!='deleted'`,
-        [args.fileId, ctx.auth.companyId],
-      )
-      if (!fileR.rows[0]) throw new Error('File not found')
-      const upd = await query(
-        `UPDATE project_daily_report_machinery drm SET live_photo_file_id=$1
-         FROM project_daily_reports r JOIN projects p ON p.id=r.project_id
-         WHERE drm.daily_report_id=r.id AND p.company_id=$2 AND drm.id=$3
-         RETURNING drm.project_id, drm.po_id`,
-        [args.fileId, ctx.auth.companyId, args.id],
-      )
-      if (!upd.rows[0]) throw new Error('Machinery entry not found')
-      const row = upd.rows[0] as Record<string, unknown>
-      await logActivity(
-        String(row.project_id),
-        ctx.auth.userId,
-        'daily_report_machinery_photo',
-        `Live photo attached to a machinery entry — PO alert cleared if this was the last gap`,
-      )
-      return fetchOneMachineryRow(args.id)
-    },
-
-    deleteDailyReportMachinery: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
-      if (!ctx.auth) throw new Error('Unauthorized')
-      await requirePermGW(ctx.auth, 'projects.execution.edit', 'edit')
-      const r = await query(
-        `DELETE FROM project_daily_report_machinery drm
-         USING project_daily_reports rpt JOIN projects p ON p.id=rpt.project_id
-         WHERE drm.daily_report_id=rpt.id AND p.company_id=$1 AND drm.id=$2
-         RETURNING drm.id`,
-        [ctx.auth.companyId, args.id],
-      )
-      if (!r.rows[0]) throw new Error('Machinery entry not found')
+        if (!a.rows[0]) throw new Error('Photo not found')
+        await client.query(`DELETE FROM document_attachments WHERE id=$1`, [a.rows[0].id])
+        const left = await client.query(`SELECT 1 FROM document_attachments WHERE file_id=$1 LIMIT 1`, [a.rows[0].file_id])
+        if (left.rows.length === 0) await client.query(`UPDATE files SET status='uploaded' WHERE id=$1`, [a.rows[0].file_id])
+        await client.query(`UPDATE project_daily_reports SET updated_at=NOW() WHERE id=$1`, [args.reportId])
+      })
       return true
     },
 
@@ -35743,24 +35620,22 @@ const phase5QueryResolvers = {
 
   projectDailyReports: async (_: unknown, args: { projectId: string }, ctx: GQLContext) => {
     if (!ctx.auth) throw new Error('Unauthorized')
-    await requirePermGW(ctx.auth, 'projects.execution.view', 'view')
-    await query(`SELECT id FROM projects WHERE id=$1 AND company_id=$2`, [
-      args.projectId,
-      ctx.auth.companyId,
-    ]).then((r) => {
+    const auth = ctx.auth
+    await requirePermGW(auth, 'projects.execution.view', 'view')
+    await query(`SELECT id FROM projects WHERE id=$1 AND company_id=$2`, [args.projectId, auth.companyId]).then((r) => {
       if (!r.rows[0]) throw new Error('Not found')
     })
+    // company_id on the report row is the second guard: a project id of another company never reaches here, and a report row
+    // never leaves its own company even if a project were ever shared
     const rows = await query(
-      `SELECT * FROM project_daily_reports WHERE project_id=$1 ORDER BY report_date DESC, created_at DESC`,
-      [args.projectId],
+      `SELECT * FROM project_daily_reports WHERE project_id=$1 AND company_id=$2 ORDER BY report_date DESC, created_at DESC`,
+      [args.projectId, auth.companyId],
     )
-    return Promise.all(
-      rows.rows.map(async (d: Record<string, unknown>) => {
-        const files = await fetchDailyReportFiles(String(d.id), requireAuth(ctx).companyId)
-        const machinery = await fetchDailyReportMachinery(String(d.id))
-        return mapDailyReportRow(d, files, machinery)
-      }),
+    const photos = await fetchDailyReportPhotos(
+      rows.rows.map((d: Record<string, unknown>) => String(d.id)),
+      auth.companyId,
     )
+    return rows.rows.map((d: Record<string, unknown>) => mapDailyReportRow(d, photos.get(String(d.id)) ?? [], auth.role))
   },
 
   // ── Cost Control Queries ──────────────────────────────────────────────────
@@ -46012,15 +45887,6 @@ Object.assign(resolvers, {
         [parent.id],
       )
       return r.rows[0]?.is_legacy ?? true
-    },
-    machineryPhotoAlert: async (parent: { id: string }): Promise<boolean> => {
-      const r = await query<{ has_gap: boolean }>(
-        `SELECT EXISTS (
-           SELECT 1 FROM project_daily_report_machinery WHERE po_id=$1 AND live_photo_file_id IS NULL
-         ) AS has_gap`,
-        [parent.id],
-      )
-      return r.rows[0]?.has_gap ?? false
     },
     // D10: fetchFullPurchaseOrderGW (purchaseOrder(id) detail fetch) and the
     // viewerRestricted stub above both already attach currencyTotals to the

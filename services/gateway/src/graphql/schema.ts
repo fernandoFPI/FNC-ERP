@@ -571,11 +571,6 @@
     # po_line_purchases-backed entries; always false for anything
     # finishBuyingRequisition forks. Resolved lazily, not stored.
     isLegacyNoPurchaseRecord: Boolean!
-    # True when a Daily Report logged this PO under Machinery without the
-    # required live photo. Resolved lazily against
-    # project_daily_report_machinery, not stored on the PO row, so it clears
-    # itself the moment every gap is backfilled with a photo.
-    machineryPhotoAlert: Boolean!
   }
 
   type POPositionAssignment {
@@ -5836,115 +5831,76 @@
     acceptanceCriteria: String
   }
 
-  # ─── EPC Daily Progress Report ─────────────────────────────────────────────
-  # Header fields are plain columns; the template's ~14 repeating-row
-  # sections (progress %, HSE stats, engineering/procurement/construction
-  # rows, manpower, equipment, risks, client actions, look-ahead) are stored
-  # and exchanged as JSON — each is always read/written as part of one
-  # report snapshot, never queried independently.
+  # ─── Daily Site Report (playbook #182, migration 356) ──────────────────────
+  # The site engineer's report of the day. A DRAFT until submitted, then locked (an administrator can reopen it). The sections are
+  # exchanged as JSON, each always read and written as part of one report; their shapes are checked by the gateway
+  # (lib/dailySiteReport.ts) before anything is stored. A photo is an attachment tagged with the activity it proves.
   type ProjectDailyReport {
-    id:                       ID!
-    projectId:                ID!
-    reportNumber:             String!
-    reportDate:               String!
-    preparedBy:               String
-    reviewedBy:               String
-    weatherConditions:        String
-    temperature:              String
-    scheduleStatus:           String
-    costStatus:               String
-    safetyStatus:             String
-    qualityStatus:            String
-    keyAccomplishments:       String
-    majorConcerns:            String
-    progressMetrics:          JSON
-    safetyStats:              JSON
-    safetyActivities:         JSON
-    safetyRemarks:            String
-    engineeringProgress:      JSON
-    engineeringDeliverables:  JSON
-    engineeringIssues:        String
-    procurementItems:         JSON
-    deliveriesReceived:       JSON
-    procurementConcerns:      String
-    constructionProgress:     JSON
-    qcInspections:            JSON
-    ncrStatus:                JSON
-    qualityRemarks:           String
-    manpower:                 JSON
-    equipmentUtilization:     JSON
-    breakdownDetails:         String
-    risksIssues:              JSON
-    clientActions:            JSON
-    lookaheadEngineering:     String
-    lookaheadProcurement:     String
-    lookaheadConstruction:    String
-    lookaheadCommissioning:   String
-    managementComments:       String
-    createdByName:            String
-    files:                    [RFQPhaseFile!]!
-    machinery:                [ProjectDailyReportMachinery!]!
-    createdAt:                String!
-    updatedAt:                String!
-  }
-
-  # A machinery PO logged against one Daily Report — the live photo is the
-  # compliance evidence: compliant is false whenever livePhotoFileId is null,
-  # which is also what PurchaseOrder.machineryPhotoAlert checks for that PO.
-  type ProjectDailyReportMachinery {
     id:                   ID!
-    dailyReportId:        ID!
     projectId:            ID!
-    poId:                 ID!
-    poNumber:             String
-    equipmentDescription: String
-    workingHours:         Float
-    idleHours:            Float
-    breakdownHours:       Float
-    livePhotoFileId:      ID
-    livePhotoFilename:    String
-    livePhotoDownloadUrl: String
-    compliant:            Boolean!
+    reportNumber:         String!
+    reportDate:           String!
+    preparedBy:           String
+    weatherConditions:    String
+    siteLocation:         String
+    shift:                String
+    siteSupervisor:       String
+    clientRepresentative: String
+    # 'draft' | 'submitted'
+    status:               String!
+    submittedAt:          String
+    submittedByName:      String
+    # [{ id, name, qty, unit, progress }]
+    activities:           JSON
+    # [{ trade, number, hours }]
+    companyWorkers:       JSON
+    dailyPaidWorkers:     JSON
+    # [{ name, plateNo, qty, unit, worked, idle, ownership }]
+    equipment:            JSON
+    # [{ reason, from, to, hours, activity, remarks }]
+    stoppages:            JSON
+    # [{ problem, actionBy }]
+    problems:             JSON
+    # [{ activity, reason, newDate }]
+    incompleteActivities: JSON
+    # [{ activity, qty, unit, workersNeeded, equipment }]
+    tomorrowPlan:         JSON
     createdByName:        String
+    photos:               [DailyReportPhoto!]!
+    # Decided on the server (administrators only), so the page keeps no copy of the rule.
+    callerCanReopen:      Boolean!
     createdAt:            String!
+    updatedAt:            String!
   }
 
+  # One photo of one activity. Names and sizes only: a link is asked for when the photo is opened (fileDownloadUrl).
+  type DailyReportPhoto {
+    id:         ID!
+    fileId:     ID!
+    activityId: String!
+    filename:   String!
+    mimeType:   String!
+    sizeBytes:  Int!
+    createdAt:  String!
+  }
+
+  # The whole report as the form holds it; a header field that is left out stays empty and an omitted section is an empty list.
   input DailyReportInput {
-    reportDate:              String
-    preparedBy:              String
-    reviewedBy:              String
-    weatherConditions:       String
-    temperature:             String
-    scheduleStatus:          String
-    costStatus:              String
-    safetyStatus:            String
-    qualityStatus:           String
-    keyAccomplishments:      String
-    majorConcerns:           String
-    progressMetrics:         JSON
-    safetyStats:             JSON
-    safetyActivities:        JSON
-    safetyRemarks:           String
-    engineeringProgress:     JSON
-    engineeringDeliverables: JSON
-    engineeringIssues:       String
-    procurementItems:        JSON
-    deliveriesReceived:      JSON
-    procurementConcerns:     String
-    constructionProgress:    JSON
-    qcInspections:           JSON
-    ncrStatus:               JSON
-    qualityRemarks:          String
-    manpower:                JSON
-    equipmentUtilization:    JSON
-    breakdownDetails:        String
-    risksIssues:             JSON
-    clientActions:           JSON
-    lookaheadEngineering:    String
-    lookaheadProcurement:    String
-    lookaheadConstruction:   String
-    lookaheadCommissioning:  String
-    managementComments:      String
+    reportDate:           String
+    preparedBy:           String
+    weatherConditions:    String
+    siteLocation:         String
+    shift:                String
+    siteSupervisor:       String
+    clientRepresentative: String
+    activities:           JSON
+    companyWorkers:       JSON
+    dailyPaidWorkers:     JSON
+    equipment:            JSON
+    stoppages:            JSON
+    problems:             JSON
+    incompleteActivities: JSON
+    tomorrowPlan:         JSON
   }
 
   extend type Query {
@@ -6001,18 +5957,16 @@
     uploadHSEFile(hseId: ID!, fileId: ID!, title: String): ProjectHSERecord!
     deleteHSEFile(attachmentId: ID!, hseId: ID!): Boolean!
 
-    # Daily Progress Reports
+    # Daily Site Report: a draft until submitted. Submit needs at least one activity and a photo on every one; a submitted
+    # report cannot be changed until an administrator reopens it.
     createDailyReport(projectId: ID!, input: DailyReportInput!): ProjectDailyReport!
     updateDailyReport(id: ID!, input: DailyReportInput!): ProjectDailyReport!
+    submitDailyReport(id: ID!): ProjectDailyReport!
+    reopenDailyReport(id: ID!): ProjectDailyReport!
     deleteDailyReport(id: ID!): Boolean!
-    uploadDailyReportFile(reportId: ID!, fileId: ID!, title: String): ProjectDailyReport!
+    # The file must be a picture the caller uploaded and nothing else uses; the activity must already be saved on the report.
+    addDailyReportPhoto(reportId: ID!, activityId: String!, fileId: ID!): ProjectDailyReport!
     deleteDailyReportFile(attachmentId: ID!, reportId: ID!): Boolean!
-
-    # Machinery POs logged against a Daily Report — a live photo is required;
-    # omitting fileId flags the PO and alerts dept heads/admins.
-    addDailyReportMachinery(dailyReportId: ID!, poId: ID!, equipmentDescription: String, workingHours: Float, idleHours: Float, breakdownHours: Float, fileId: ID): ProjectDailyReportMachinery!
-    attachDailyReportMachineryPhoto(id: ID!, fileId: ID!): ProjectDailyReportMachinery!
-    deleteDailyReportMachinery(id: ID!): Boolean!
 
   }
 

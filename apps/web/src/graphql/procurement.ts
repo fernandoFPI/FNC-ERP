@@ -624,7 +624,6 @@ export const PO_LIFECYCLE_QUERY = gql`
       created_by_email
       created_at
       updated_at
-      machineryPhotoAlert
       lines {
         id
         product_id
