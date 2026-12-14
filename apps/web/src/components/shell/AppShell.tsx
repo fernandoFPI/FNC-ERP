@@ -7,7 +7,7 @@ import { BottomNav } from './BottomNav'
 import { Toast } from '../ui/Toast'
 import { HelpDrawer } from '../help/HelpDrawer'
 import { TourModeBanner } from '../help/TourModeBanner'
-import { ImpersonationBanner } from './ImpersonationBanner'
+import { ImpersonationBanner, IMPERSONATION_BANNER_HEIGHT } from './ImpersonationBanner'
 import { SearchPalette } from '../search/SearchPalette'
 import { useTheme } from '../../theme/ThemeContext'
 import { useWebSocket } from '../../hooks/useWebSocket'
@@ -39,6 +39,14 @@ export function AppShell() {
   // further to the currently active company to avoid a pointless refetch when
   // the change was for a company the user isn't even looking at right now.
   const currentUserId = useAuthStore((s) => s.user?.id)
+  // Same condition as the banner itself: while it is drawn, the whole shell sits below it.
+  const impersonating = useAuthStore((s) => Boolean(s.impersonatedBy && s.user))
+  const bannerSpace = {
+    boxSizing: 'border-box' as const,
+    paddingTop: impersonating ? IMPERSONATION_BANNER_HEIGHT : 0,
+    // read by the phone drawer, which is fixed and so ignores the padding
+    '--banner-h': `${impersonating ? IMPERSONATION_BANNER_HEIGHT : 0}px`,
+  }
   useSubscription<PermissionsChangedData>(PERMISSIONS_CHANGED_SUBSCRIPTION, {
     variables: { userId: currentUserId ?? '' },
     skip: !currentUserId,
@@ -163,6 +171,7 @@ export function AppShell() {
       <div
         ref={pageRef}
         style={{
+          ...bannerSpace,
           height: '100dvh',
           display: 'flex',
           flexDirection: 'column',
@@ -247,6 +256,7 @@ export function AppShell() {
     return (
       <div
         style={{
+          ...bannerSpace,
           height: '100dvh',
           display: 'flex',
           position: 'relative',
@@ -315,6 +325,7 @@ export function AppShell() {
   return (
     <div
       style={{
+        ...bannerSpace,
         display: 'flex',
         height: '100vh',
         position: 'relative',
