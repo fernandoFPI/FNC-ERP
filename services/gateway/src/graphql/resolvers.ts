@@ -10183,6 +10183,9 @@ export const resolvers = {
       // cross-currency blend or an arbitrary "biggest line" label pick.
       let sql = `-- currency-safe: NULL unless every line of the entry shares one currency_code (COUNT(DISTINCT)=1), never a cross-currency blend
                  SELECT je.*,
+                   -- who made it: the list page shows this column and searches it (the detail query below already
+                   -- returned it; this list did not, so "Created by" was always blank)
+                   COALESCE(u.first_name || ' ' || u.last_name, u.email) AS created_by_email,
                    (SELECT CASE WHEN COUNT(DISTINCT jl2.currency_code) = 1 THEN SUM(jl2.debit) ELSE NULL END
                     FROM journal_lines jl2 WHERE jl2.journal_entry_id = je.id) AS total_debit,
                    (SELECT CASE WHEN COUNT(DISTINCT jl2.currency_code) = 1 THEN SUM(jl2.credit) ELSE NULL END
@@ -10190,6 +10193,7 @@ export const resolvers = {
                    (SELECT CASE WHEN COUNT(DISTINCT jl2.currency_code) = 1 THEN MIN(jl2.currency_code) ELSE NULL END
                     FROM journal_lines jl2 WHERE jl2.journal_entry_id = je.id) AS payment_currency
                  FROM journal_entries je
+                 LEFT JOIN users u ON u.id = je.created_by
                  WHERE je.company_id = $1`
       const params: unknown[] = [ctx.auth.companyId]
       let idx = 2
@@ -10205,7 +10209,9 @@ export const resolvers = {
         sql += ` AND je.entry_date <= $${idx++}`
         params.push(to_date)
       }
-      sql += ' ORDER BY je.entry_date DESC LIMIT 100'
+      // entry_date alone left entries of one day in no fixed order, so which ones fell inside the limit could change
+      // between two loads; created_at (then id, for rows made in one transaction) makes it the same every time
+      sql += ' ORDER BY je.entry_date DESC, je.created_at DESC, je.id LIMIT 100'
       const result = await query(sql, params)
       return result.rows
     },
