@@ -1,6 +1,8 @@
 import { GetObjectCommand } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import { getB2Client, getBucket } from './client.js'
+import { spoolHas } from './spool.js'
+import { buildSpoolDownloadUrl } from './spool-links.js'
 
 function isDevMode(): boolean {
   return process.env['B2_KEY_ID'] === 'dev-placeholder' || !process.env['B2_KEY_ID']
@@ -28,6 +30,18 @@ export async function generateDownloadUrl(
   }
 
   const ttl = parseInt(process.env['PRESIGNED_URL_TTL_SECONDS'] ?? '900')
+
+  // A file that is still waiting in the server's disk spool is not in the bucket
+  // yet, so a presigned URL would point at nothing. Hand out a signed link to the
+  // gateway instead (see spool-links.ts); it is made under the same access check
+  // the caller already passed to get here.
+  if (await spoolHas(fileKey)) {
+    return {
+      downloadUrl: buildSpoolDownloadUrl(fileKey, originalFilename, disposition, ttl),
+      expiresInSeconds: ttl,
+      filename: originalFilename,
+    }
+  }
 
   const command = new GetObjectCommand({
     Bucket: await getBucket(),

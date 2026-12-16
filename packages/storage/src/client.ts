@@ -29,7 +29,22 @@ export async function getB2Client(): Promise<S3Client> {
       secretAccessKey: secretAccessKey ?? '',
     },
     forcePathStyle: true,
+    // Without these the SDK waits for the operating system to give up on a provider
+    // that does not answer (minutes), which freezes every screen that touches a
+    // file. The connect timeout is short; the request timeout is an idle limit, so
+    // a slow but progressing 50 MB upload is not cut off.
+    requestHandler: {
+      connectionTimeout: envMs('STORAGE_CONNECT_TIMEOUT_MS', 5_000),
+      requestTimeout: envMs('STORAGE_REQUEST_TIMEOUT_MS', 120_000),
+    },
+    maxAttempts: 2,
   })
+}
+
+function envMs(name: string, fallback: number): number {
+  const raw = process.env[name]
+  const n = raw === undefined ? NaN : Number(raw)
+  return Number.isFinite(n) && n > 0 ? n : fallback
 }
 
 export async function getBucket(): Promise<string> {
