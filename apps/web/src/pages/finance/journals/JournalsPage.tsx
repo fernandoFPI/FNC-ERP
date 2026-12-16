@@ -21,6 +21,7 @@ import { useFilterPresets } from '../../../hooks/useFilterPresets'
 import { useEntityChanged } from '../../../hooks/useEntityChanged'
 import { EntityAttachments } from '../../../components/inventory/EntityAttachments'
 import { useToastStore } from '../../../store/toastStore'
+import { monthBounds } from '../../../lib/monthBounds'
 import type {
   AuditTrailQuery,
   AuditTrailQueryVariables,
@@ -212,17 +213,21 @@ const SOURCE_OPTIONS = Array.from(
 // status under the hood (status stays 'posted' in the DB; this is display
 // only). A genuinely 'cancelled' entry is the ORIGINAL row that got voided,
 // kept separate ("Cancelled", gray) since it's a different fact.
+// Called once per row while the table is drawn, so it must NOT call a hook: React needs the same number of hook
+// calls on every render, and a hook in here made the page throw "Rendered more hooks than during the previous
+// render" as soon as the number of rows changed (playbook #187). i18n.t reads the current language each render.
 function statusDisplay(entry: { status: string; source_type?: string | null }): {
   label: string
   variant: BadgeVariant
 } {
-  const { t } = useTranslation()
   if (entry.status === 'posted' && entry.source_type === 'cancellation') {
-    return { label: t('fin.jrnList.reversed'), variant: 'warning' }
+    return { label: i18n.t('fin.jrnList.reversed'), variant: 'warning' }
   }
-  if (entry.status === 'posted') return { label: t('fin.jrnList.posted'), variant: 'success' }
-  if (entry.status === 'draft') return { label: t('fin.jrnList.draft'), variant: 'info' }
-  if (entry.status === 'cancelled') return { label: t('fin.jrnList.cancelled'), variant: 'neutral' }
+  if (entry.status === 'posted') return { label: i18n.t('fin.jrnList.posted'), variant: 'success' }
+  if (entry.status === 'draft') return { label: i18n.t('fin.jrnList.draft'), variant: 'info' }
+  if (entry.status === 'cancelled') {
+    return { label: i18n.t('fin.jrnList.cancelled'), variant: 'neutral' }
+  }
   return { label: entry.status, variant: 'neutral' }
 }
 
@@ -233,14 +238,6 @@ function rowSubtitle(entry: { source_type?: string | null; cancel_reason?: strin
     return entry.cancel_reason.trim()
   }
   return sourceMeta(entry.source_type).blurb
-}
-
-function monthBounds(offsetMonths: number): { from: string; to: string } {
-  const now = new Date()
-  const first = new Date(now.getFullYear(), now.getMonth() + offsetMonths, 1)
-  const last = new Date(now.getFullYear(), now.getMonth() + offsetMonths + 1, 0)
-  const fmt = (d: Date) => d.toISOString().slice(0, 10)
-  return { from: fmt(first), to: fmt(last) }
 }
 
 function formatDateShort(iso: string): string {
