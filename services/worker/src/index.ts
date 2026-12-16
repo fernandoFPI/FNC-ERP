@@ -14,6 +14,7 @@ import { sendPayrollReminders } from './jobs/payroll-reminder.js'
 import { sendLowStockAlerts } from './jobs/low-stock-alert.js'
 import { processRentalBilling } from './jobs/rental-billing.js'
 import { cleanupPendingFiles, reviewUnattachedFiles } from './jobs/file-cleanup.js'
+import { syncFileSpool } from './jobs/file-spool-sync.js'
 import { sendContractExpiryAlerts } from './jobs/contract-expiry-alerts.js'
 import { runMonthlyDepreciation } from './jobs/asset-depreciation.js'
 // Side-effect imports: register cron jobs on module load (instrumented internally)
@@ -108,9 +109,27 @@ async function start() {
   cron.schedule('0 3 * * *', wrapCron('file-cleanup-unattached', reviewUnattachedFiles))
   log.info({ cron: '0 3 * * *' }, 'Unattached file review cron registered')
 
+  // File spool: while the storage provider is unreachable the gateway keeps new
+  // uploads on the server disk; this copies them to the bucket once it is back.
+  // Every minute; with nothing waiting it only reads a directory. One run at a time.
+  let spoolSyncRunning = false
+  const spoolTimer = setInterval(() => {
+    if (spoolSyncRunning) return
+    spoolSyncRunning = true
+    void syncFileSpool()
+      .catch((err: unknown) => {
+        log.error({ err }, 'file spool sync failed')
+      })
+      .finally(() => {
+        spoolSyncRunning = false
+      })
+  }, 60_000)
+  log.info('File spool sync started — checking every minute')
+
   const shutdown = async () => {
     log.info('Worker shutting down')
     clearInterval(outboxTimer)
+    clearInterval(spoolTimer)
     await pool.end()
     process.exit(0)
   }

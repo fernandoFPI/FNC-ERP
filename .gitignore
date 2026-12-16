@@ -39,6 +39,9 @@ redis_data/
 
 # User uploads (runtime files, not source code)
 services/gateway/dev-uploads/
+# Files kept on the server disk while the storage provider is unreachable
+# (packages/storage spool); copied to the bucket by the worker, never committed
+storage-spool/
 
 # Odoo source extraction (reference only, not part of the project)
 odoo_deb_extracted/

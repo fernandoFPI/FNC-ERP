@@ -11,6 +11,7 @@ import {
   validateFile,
   uploadBuffer,
   downloadBuffer,
+  StorageUnavailableError,
 } from '@fnc-erp/storage'
 import { notifyProjectFileUploadGW } from '../lib/projectNotify.js'
 import { MESSAGE_ATTACHMENT_ENTITY_TYPE } from '../lib/conversationAttachments.js'
@@ -274,6 +275,14 @@ filesRouter.get('/:fileId/content', requireAuth(), asyncHandler(async (req, res)
     res.setHeader('Content-Type', file.rows[0].mime_type)
     res.send(buffer)
   } catch (err) {
+    if (err instanceof StorageUnavailableError) {
+      // The storage provider cannot be reached: say so plainly, so the screen can
+      // tell the person to try again later instead of showing a network error.
+      res
+        .status(503)
+        .json({ success: false, error: { code: 'STORAGE_UNAVAILABLE', message: err.message } })
+      return
+    }
     res
       .status(500)
       .json({ success: false, error: { code: 'DOWNLOAD_FAILED', message: (err as Error).message } })

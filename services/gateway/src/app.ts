@@ -16,6 +16,7 @@ import { entityContextMiddleware } from './middleware/entityContext.js'
 import { typeDefs } from './graphql/schema.js'
 import { resolvers } from './graphql/resolvers.js'
 import { filesRouter } from './routes/files.js'
+import { spoolDownloadRouter } from './routes/spool-download.js'
 import { adminOutboxRouter } from './routes/admin-outbox.js'
 import { mobileSyncRouter } from './routes/mobile-sync.js'
 import { inventoryImportRouter } from './routes/inventory-import.js'
@@ -99,6 +100,11 @@ export async function createApp(): Promise<express.Application> {
       express.static(uploadsDir),
     )
   }
+
+  // ── 6a-2. Signed downloads of files waiting in the disk spool ───────────────
+  // Must be before auth: opened by a plain browser request, authorised by its
+  // signature (see routes/spool-download.ts).
+  app.use('/api/v1/files/spool', spoolDownloadRouter)
 
   // ── 6. Health check (no auth, no rate limit) ────────────────
   app.get('/health', asyncHandler(async (_req, res) => {
