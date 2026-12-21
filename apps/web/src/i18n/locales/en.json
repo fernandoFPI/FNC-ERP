@@ -6776,7 +6776,33 @@
       "value": "Value",
       "view": "View"
     },
+    "bidPricing": {
+      "bidPrice": "Bid Price ({{currency}})",
+      "errDecimals": "At most two decimals",
+      "errLarge": "That figure is too large",
+      "errNegative": "Cannot be negative",
+      "errNumber": "Enter a number",
+      "hint": "Set when the bid is prepared. The withholding tax is worked out from the Bid Price.",
+      "internalCost": "Internal Cost Estimate ({{currency}})",
+      "internalCostHint": "Pricing material: hidden from technical-only team members.",
+      "notSet": "Not set",
+      "readOnlyHint": "You can view this but not change it.",
+      "reset": "Discard changes",
+      "save": "Save bid pricing",
+      "saved": "Bid pricing saved",
+      "saving": "Saving...",
+      "title": "Bid pricing"
+    },
+    "plannedDates": {
+      "awardHint": "You can leave these empty. Both stay editable later from the Overview.",
+      "awardTitle": "Planned dates for execution (optional)",
+      "edit": "Edit dates",
+      "endBeforeStart": "The planned end date cannot be before the planned start date.",
+      "save": "Save dates",
+      "saved": "Dates saved"
+    },
     "form": {
+      "currentLocationValue": "{{value}} (current value)",
       "add": "Add",
       "addNewType": "＋ Add new type…",
       "additionalTeamMembersTechnicalCommercialSite": "Additional team members (technical, commercial, site) can be added from the Team tab after creation.",

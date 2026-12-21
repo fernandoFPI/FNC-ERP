@@ -279,16 +279,64 @@ export const CREATE_RFQ = gql`
 `
 
 export const APPROVE_RFQ = gql`
-  mutation ApproveRFQ($id: ID!, $notes: String) {
-    approveRFQ(id: $id, notes: $notes) {
+  mutation ApproveRFQ(
+    $id: ID!
+    $notes: String
+    $plannedStartDate: String
+    $plannedEndDate: String
+  ) {
+    approveRFQ(
+      id: $id
+      notes: $notes
+      plannedStartDate: $plannedStartDate
+      plannedEndDate: $plannedEndDate
+    ) {
       id
       status
       lifecyclePhase
       isRfq
       rfqOutcome
       approvedAt
+      plannedStartDate
+      plannedEndDate
       allowedActions
       statusHistory
+    }
+  }
+`
+
+// The Bid pricing panel of the Bidding tab: only the fields that changed are sent (omitted = unchanged, null = clear).
+export const SET_PROJECT_BID_PRICING = gql`
+  mutation SetProjectBidPricing($projectId: ID!, $input: ProjectBidPricingInput!) {
+    setProjectBidPricing(projectId: $projectId, input: $input) {
+      id
+      projectValue
+      rfqEstimatedCost
+      whtApplies
+      whtScenario
+      whtRate
+      whtAmount
+      updatedAt
+    }
+  }
+`
+
+// The planned start / end dates (Overview). A variable left out is unchanged, an explicit null clears it.
+export const SET_PROJECT_PLANNED_DATES = gql`
+  mutation SetProjectPlannedDates(
+    $projectId: ID!
+    $plannedStartDate: String
+    $plannedEndDate: String
+  ) {
+    setProjectPlannedDates(
+      projectId: $projectId
+      plannedStartDate: $plannedStartDate
+      plannedEndDate: $plannedEndDate
+    ) {
+      id
+      plannedStartDate
+      plannedEndDate
+      updatedAt
     }
   }
 `

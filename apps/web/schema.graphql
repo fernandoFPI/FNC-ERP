@@ -3923,6 +3923,14 @@
     rfqLines: [RFQLineInput!]
   }
 
+  input ProjectBidPricingInput {
+    projectValue: Float
+    rfqEstimatedCost: Float
+    whtApplies: Boolean
+    whtScenario: String
+    whtRate: Float
+  }
+
   input ProjectUpdateInput {
     name: String
     description: String
@@ -4445,7 +4453,13 @@
     resumeProject(id: ID!): Project!
     submitProject(id: ID!): Project!
     approveProject(id: ID!): Project!
-    approveRFQ(id: ID!, notes: String): Project!
+    # plannedStartDate / plannedEndDate: optional, set at the award step (playbook #188). Left out = unchanged.
+    approveRFQ(id: ID!, notes: String, plannedStartDate: String, plannedEndDate: String): Project!
+    # The Bid pricing panel of the Bidding tab: Bid Price, Internal Cost Estimate and withholding tax.
+    # A field left out of the input is unchanged; an explicit null clears it.
+    setProjectBidPricing(projectId: ID!, input: ProjectBidPricingInput!): Project!
+    # The planned start / end dates (Overview). A date left out is unchanged; an explicit null clears it.
+    setProjectPlannedDates(projectId: ID!, plannedStartDate: String, plannedEndDate: String): Project!
     rejectRFQ(id: ID!, reason: String!): Project!
     rejectBackProject(id: ID!, reason: String!): Project!
     completeProject(id: ID!): Project!

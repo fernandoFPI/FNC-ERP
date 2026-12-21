@@ -2745,6 +2745,8 @@ export type Mutation = {
   setPOPriority: PurchaseOrder;
   setPOReceiver: PurchaseOrder;
   setPOVendor: PurchaseOrder;
+  setProjectBidPricing: Project;
+  setProjectPlannedDates: Project;
   setRechargeAccounts: Scalars['Boolean']['output'];
   setRechargeCostCenter: Scalars['Boolean']['output'];
   setRequisitionLineOwner: PoLine;
@@ -3120,6 +3122,8 @@ export type MutationApproveProjectArgs = {
 export type MutationApproveRfqArgs = {
   id: Scalars['ID']['input'];
   notes?: InputMaybe<Scalars['String']['input']>;
+  plannedEndDate?: InputMaybe<Scalars['String']['input']>;
+  plannedStartDate?: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -5179,6 +5183,19 @@ export type MutationSetPoVendorArgs = {
 };
 
 
+export type MutationSetProjectBidPricingArgs = {
+  input: ProjectBidPricingInput;
+  projectId: Scalars['ID']['input'];
+};
+
+
+export type MutationSetProjectPlannedDatesArgs = {
+  plannedEndDate?: InputMaybe<Scalars['String']['input']>;
+  plannedStartDate?: InputMaybe<Scalars['String']['input']>;
+  projectId: Scalars['ID']['input'];
+};
+
+
 export type MutationSetRechargeAccountsArgs = {
   expenseAccountId?: InputMaybe<Scalars['ID']['input']>;
   fundingAccountId?: InputMaybe<Scalars['ID']['input']>;
@@ -7186,6 +7203,14 @@ export type ProjectBaseline = {
   isActive: Scalars['Boolean']['output'];
   name: Scalars['String']['output'];
   projectId: Scalars['ID']['output'];
+};
+
+export type ProjectBidPricingInput = {
+  projectValue?: InputMaybe<Scalars['Float']['input']>;
+  rfqEstimatedCost?: InputMaybe<Scalars['Float']['input']>;
+  whtApplies?: InputMaybe<Scalars['Boolean']['input']>;
+  whtRate?: InputMaybe<Scalars['Float']['input']>;
+  whtScenario?: InputMaybe<Scalars['String']['input']>;
 };
 
 export type ProjectCompletionBlockers = {

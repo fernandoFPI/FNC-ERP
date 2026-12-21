@@ -1,11 +1,17 @@
-// The new-RFQ / edit-project form after Budget Amount was replaced by withholding tax (WHT).
+// The new-RFQ / edit-project form.
 //
 //   * Budget Amount is gone (nothing sends budgetAmount any more; an edit keeps the budget the project has).
+//   * Playbook #188: Financials (Bid Price, Internal Cost Estimate, withholding tax) and Execution Dates are NOT on the
+//     form for a normal project: bid pricing lives on the Bidding tab, the planned dates are asked at the award step.
+//     A Direct Supply project starts in Execution with no Bidding stage, so for that type, and only that type, the form
+//     keeps both cards. The WHT and Bid Price tests below therefore run with Project Type = Direct Supply.
+//   * Project Location is a dropdown of the governorates of Iraq (a legacy free-text value is kept, never blanked).
 //   * A Withholding Tax block carries the three settings an invoice has (applies, scenario, rate), and shows
 //     the estimate, Bid Price x rate, while the Bid Price is typed.
 //   * The one Currency selector labels the Bid Price as well, so the tax carries the right currency.
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import i18n from '../../../../i18n'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import type * as ApolloClientModule from '@apollo/client'
 import { ThemeProvider } from '../../../../theme/ThemeContext'
@@ -95,6 +101,11 @@ const tickWht = () => {
   fireEvent.click(screen.getByLabelText('Apply WHT to this project'))
 }
 const estimate = () => screen.getByTestId('estimated-wht').textContent
+/** Project Type starts as Construction on a new form; Direct Supply is the one type that keeps the Financials card. */
+const chooseDirectSupply = () => {
+  fireEvent.click(screen.getByText('Construction'))
+  fireEvent.mouseDown(screen.getByText('Direct Supply'))
+}
 
 function fillRequired() {
   fireEvent.change(screen.getByPlaceholderText('Enter project name'), {
@@ -134,6 +145,7 @@ beforeEach(() => {
 describe('Financials: Budget Amount is gone', () => {
   it('shows Bid Price and Internal Cost Estimate, and no Budget Amount', () => {
     renderForm()
+    chooseDirectSupply()
     expect(screen.getByText('Bid Price (Project Value)')).toBeInTheDocument()
     expect(screen.getByText('Internal Cost Estimate')).toBeInTheDocument()
     expect(screen.queryByText(/budget amount/i)).not.toBeInTheDocument()
@@ -148,6 +160,7 @@ describe('Financials: Budget Amount is gone', () => {
 describe('the withholding tax block', () => {
   it('starts off: a hint, and no scenario or rate to fill in', () => {
     renderForm()
+    chooseDirectSupply()
     expect(screen.getByLabelText('Apply WHT to this project')).not.toBeChecked()
     expect(screen.getByText(/No withholding tax on this project/)).toBeInTheDocument()
     expect(screen.queryByText('WHT scenario')).not.toBeInTheDocument()
@@ -156,6 +169,7 @@ describe('the withholding tax block', () => {
 
   it('ticking it shows the scenario (client withholds), a 3% rate like the invoice wizard, and no estimate yet', () => {
     renderForm()
+    chooseDirectSupply()
     tickWht()
     expect(screen.getByText('WHT scenario')).toBeInTheDocument()
     expect(screen.getByText('Client withholds & pays tax authority')).toBeInTheDocument()
@@ -166,6 +180,7 @@ describe('the withholding tax block', () => {
 
   it('the estimate follows the Bid Price, the rate and the currency as they are typed', () => {
     renderForm()
+    chooseDirectSupply()
     tickWht()
     type('Bid Price (Project Value)', '200000')
     expect(estimate()).toMatch(/^6,?000(\.00)? IQD$/)
@@ -183,6 +198,7 @@ describe('the withholding tax block', () => {
 describe('creating an RFQ', () => {
   it('sends the WHT settings, the currency on the Bid Price, and no Budget Amount', async () => {
     renderForm()
+    chooseDirectSupply()
     fillRequired()
     type('Bid Price (Project Value)', '200000')
     tickWht()
@@ -192,6 +208,7 @@ describe('creating an RFQ', () => {
     const input = await submitNew()
     expect(input).toMatchObject({
       name: 'Pipe Supply',
+      projectType: 'direct_supply',
       projectValue: 200000,
       budgetCurrency: 'USD',
       projectValueCurrency: 'USD',
@@ -207,6 +224,7 @@ describe('creating an RFQ', () => {
 
   it('sends the other scenario when it is chosen', async () => {
     renderForm()
+    chooseDirectSupply()
     fillRequired()
     tickWht()
     fireEvent.click(screen.getByText('Client withholds & pays tax authority'))
@@ -217,6 +235,7 @@ describe('creating an RFQ', () => {
 
   it('with WHT off it sends off, no scenario and a zero rate', async () => {
     renderForm()
+    chooseDirectSupply()
     fillRequired()
     tickWht()
     type('WHT rate (%)', '7')
@@ -232,6 +251,7 @@ describe('creating an RFQ', () => {
 
   it('refuses a rate the server would refuse, says so, and sends nothing', () => {
     renderForm()
+    chooseDirectSupply()
     fillRequired()
     tickWht()
     for (const bad of ['150', '3.456', '-1', '']) {
@@ -244,6 +264,7 @@ describe('creating an RFQ', () => {
 
   it('a bad rate does not matter while WHT is off', async () => {
     renderForm()
+    chooseDirectSupply()
     fillRequired()
     tickWht()
     type('WHT rate (%)', '999')
@@ -254,7 +275,7 @@ describe('creating an RFQ', () => {
 
 describe('editing a project', () => {
   const editWith = (over: Record<string, unknown>) => {
-    answerProject(over)
+    answerProject({ projectType: 'direct_supply', ...over })
     renderForm('/projects/p-1/edit')
   }
   const submitEdit = async () => {
@@ -316,5 +337,272 @@ describe('editing a project', () => {
     tickWht()
     const v = await submitEdit()
     expect(v.input).toMatchObject({ whtApplies: false, whtScenario: null, whtRate: 0 })
+  })
+})
+
+// ── Playbook #188 ──────────────────────────────────────────────────────────────────────────────────────────────
+
+const PRICING_LABELS = [
+  'Bid Price (Project Value)',
+  'Internal Cost Estimate',
+  'Withholding Tax (WHT)',
+  'Planned Start Date',
+  'Planned End Date',
+]
+const PRICING_KEYS = [
+  'projectValue',
+  'rfqEstimatedCost',
+  'whtApplies',
+  'whtScenario',
+  'whtRate',
+  'plannedStartDate',
+  'plannedEndDate',
+]
+
+describe('a normal project no longer has Financials or Execution Dates on the form', () => {
+  it('a new RFQ shows neither card, but keeps the Currency, the RFQ dates and the rest', () => {
+    renderForm()
+    for (const label of PRICING_LABELS)
+      expect(screen.queryByText(label), label).not.toBeInTheDocument()
+    expect(screen.queryByText('Financials')).not.toBeInTheDocument()
+    expect(screen.queryByText('Execution Dates')).not.toBeInTheDocument()
+    expect(screen.getByText('Currency')).toBeInTheDocument()
+    expect(screen.getByText('RFQ Dates')).toBeInTheDocument()
+    expect(screen.getByText('Project Manager')).toBeInTheDocument()
+  })
+
+  it('choosing Direct Supply brings both cards back, choosing another type takes them away again', () => {
+    renderForm()
+    chooseDirectSupply()
+    for (const label of PRICING_LABELS) expect(screen.getByText(label), label).toBeInTheDocument()
+
+    fireEvent.click(screen.getByText('Direct Supply'))
+    fireEvent.mouseDown(screen.getByText('Supply'))
+    for (const label of PRICING_LABELS)
+      expect(screen.queryByText(label), label).not.toBeInTheDocument()
+  })
+
+  it('creating one sends no bid price, estimate, tax or planned date, only the currency that labels the project', async () => {
+    renderForm()
+    fillRequired()
+    const input = await submitNew()
+    expect(input).toMatchObject({
+      name: 'Pipe Supply',
+      projectType: 'construction',
+      budgetCurrency: 'IQD',
+      projectValueCurrency: 'IQD',
+    })
+    for (const key of PRICING_KEYS) expect(key in input, key).toBe(false)
+  })
+
+  it('a Direct Supply typed value is not sent if the type is changed back before saving', async () => {
+    renderForm()
+    chooseDirectSupply()
+    fillRequired()
+    type('Bid Price (Project Value)', '5000')
+    fireEvent.click(screen.getByText('Direct Supply'))
+    fireEvent.mouseDown(screen.getByText('Construction'))
+    const input = await submitNew()
+    for (const key of PRICING_KEYS) expect(key in input, key).toBe(false)
+  })
+
+  it('editing one leaves what is stored alone: nothing about price, tax or dates is sent', async () => {
+    answerProject({
+      whtApplies: true,
+      whtScenario: 'fnc_pays',
+      whtRate: 0.05,
+      plannedStartDate: '2026-12-01',
+      plannedEndDate: '2027-03-01',
+      rfqEstimatedCost: 700,
+    })
+    renderForm('/projects/p-1/edit')
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('Tagline Rope')).toBeInTheDocument()
+    })
+    expect(screen.queryByText('Execution Dates')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => {
+      expect(mocks.updateProject).toHaveBeenCalledTimes(1)
+    })
+    const input = mocks.updateProject.mock.calls.at(0)?.[0].variables.input ?? {}
+    expect(input).toMatchObject({ name: 'Tagline Rope', budgetCurrency: 'USD' })
+    for (const key of PRICING_KEYS) expect(key in input, key).toBe(false)
+  })
+
+  it('a stored tax rate the form would refuse (150%) cannot stop a normal project from being saved', async () => {
+    answerProject({ whtApplies: true, whtScenario: 'fnc_pays', whtRate: 1.5 })
+    renderForm('/projects/p-1/edit')
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('Tagline Rope')).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => {
+      expect(mocks.updateProject).toHaveBeenCalledTimes(1)
+    })
+  })
+})
+
+describe('Project Location is a dropdown of the governorates of Iraq', () => {
+  const box = (): HTMLElement => {
+    const el = screen
+      .getByText('Project Location')
+      .parentElement?.querySelector<HTMLElement>('[aria-haspopup="listbox"]')
+    if (!el) throw new Error('no Project Location dropdown')
+    return el
+  }
+  const optionTexts = () =>
+    within(screen.getByRole('listbox', { name: 'Project Location' }))
+      .getAllByRole('option')
+      .map((o) => o.textContent)
+  const pick = (name: string) => {
+    fireEvent.click(box())
+    fireEvent.mouseDown(
+      within(screen.getByRole('listbox', { name: 'Project Location' })).getByText(name),
+    )
+  }
+
+  it('is a dropdown, not a text box', () => {
+    renderForm()
+    expect(box()).toBeInTheDocument()
+    expect(screen.queryByPlaceholderText(/location/i)).not.toBeInTheDocument()
+  })
+
+  it('lists none, then the 18 governorates and Halabja, in English', () => {
+    renderForm()
+    fireEvent.click(box())
+    const texts = optionTexts()
+    expect(texts).toHaveLength(20)
+    expect(texts[0]).toBe('— None —')
+    expect(texts.slice(1)).toContain('Halabja')
+    expect(texts.slice(1)).toEqual(
+      expect.arrayContaining([
+        'Baghdad',
+        'Basra',
+        'Erbil',
+        'Sulaymaniyah',
+        'Duhok',
+        'Wasit',
+        'Salah ad-Din',
+      ]),
+    )
+  })
+
+  it('what is chosen is what is sent: the English name', async () => {
+    renderForm()
+    fillRequired()
+    pick('Basra')
+    const input = await submitNew()
+    expect(input.projectLocation).toBe('Basra')
+  })
+
+  it('left alone it sends no location', async () => {
+    renderForm()
+    fillRequired()
+    const input = await submitNew()
+    expect(input.projectLocation).toBeNull()
+  })
+
+  it('opening an old project whose location is free text keeps it, named as the current value, and saving does not change it', async () => {
+    answerProject({ projectLocation: 'Hamrin' })
+    renderForm('/projects/p-1/edit')
+    await waitFor(() => {
+      expect(screen.getByText('Hamrin (current value)')).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => {
+      expect(mocks.updateProject).toHaveBeenCalledTimes(1)
+    })
+    expect(mocks.updateProject.mock.calls.at(0)?.[0].variables.input.projectLocation).toBe('Hamrin')
+  })
+
+  it('the old free text stays a choice while the box is open, next to the governorates', async () => {
+    answerProject({ projectLocation: 'DDP Basra' })
+    renderForm('/projects/p-1/edit')
+    await waitFor(() => {
+      expect(screen.getByText('DDP Basra (current value)')).toBeInTheDocument()
+    })
+    fireEvent.click(box())
+    expect(optionTexts()).toEqual(
+      expect.arrayContaining(['DDP Basra (current value)', 'Basra', 'Baghdad']),
+    )
+  })
+
+  it('a location that is a governorate in other capitals or another spelling becomes the governorate', async () => {
+    for (const [stored, shown] of [
+      ['basra', 'Basra'],
+      [' BAGHDAD ', 'Baghdad'],
+      ['Basrah', 'Basra'],
+      ['Hawler', 'Erbil'],
+    ] as const) {
+      mocks.updateProject.mockClear()
+      answerProject({ projectLocation: stored })
+      const { unmount } = renderForm('/projects/p-1/edit')
+      await waitFor(() => {
+        expect(screen.getByDisplayValue('Tagline Rope')).toBeInTheDocument()
+      })
+      expect(screen.queryByText(/current value/), stored).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+      await waitFor(() => {
+        expect(mocks.updateProject).toHaveBeenCalledTimes(1)
+      })
+      expect(
+        mocks.updateProject.mock.calls.at(0)?.[0].variables.input.projectLocation,
+        stored,
+      ).toBe(shown)
+      unmount()
+    }
+  })
+
+  it('a site or an incoterm is NOT guessed into a governorate', async () => {
+    for (const stored of ['Tawke', 'Ankawa', 'EXW', 'Iraq, Kurdistan', 'Jordan']) {
+      answerProject({ projectLocation: stored })
+      const { unmount } = renderForm('/projects/p-1/edit')
+      await waitFor(() => {
+        expect(screen.getByText(`${stored} (current value)`)).toBeInTheDocument()
+      })
+      unmount()
+    }
+  })
+
+  it('a project whose location is empty or unset shows none', async () => {
+    answerProject({ projectLocation: null })
+    renderForm('/projects/p-1/edit')
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('Tagline Rope')).toBeInTheDocument()
+    })
+    expect(screen.queryByText(/current value/)).not.toBeInTheDocument()
+  })
+
+  describe('in Arabic', () => {
+    afterEach(async () => {
+      await i18n.changeLanguage('en')
+    })
+
+    it('the names are shown in Arabic and the English name is still what is sent', async () => {
+      await i18n.changeLanguage('ar')
+      renderForm()
+      fireEvent.change(screen.getByPlaceholderText(i18n.t('proj.form.enterProjectName')), {
+        target: { value: 'Pipe Supply' },
+      })
+      const label = i18n.t('proj.form.projectLocation')
+      const field = screen
+        .getByText(label)
+        .parentElement?.querySelector<HTMLElement>('[aria-haspopup="listbox"]')
+      if (!field) throw new Error('no dropdown')
+      fireEvent.click(field)
+      const list = screen.getByRole('listbox', { name: label })
+      expect(within(list).getByText('البصرة')).toBeInTheDocument()
+      expect(within(list).getByText('حلبجة')).toBeInTheDocument()
+      expect(within(list).queryByText('Basra')).not.toBeInTheDocument()
+      fireEvent.mouseDown(within(list).getByText('البصرة'))
+      for (const el of document.querySelectorAll<HTMLInputElement>('input[type="date"]')) {
+        fireEvent.change(el, { target: { value: '2026-11-10' } })
+      }
+      fireEvent.click(screen.getByRole('button', { name: i18n.t('proj.form.createRfq') }))
+      await waitFor(() => {
+        expect(mocks.createRFQ).toHaveBeenCalledTimes(1)
+      })
+      expect(mocks.createRFQ.mock.calls.at(0)?.[0].variables.input.projectLocation).toBe('Basra')
+    })
   })
 })

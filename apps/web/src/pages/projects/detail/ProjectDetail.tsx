@@ -249,6 +249,8 @@ import {
   type BidPackageKind,
 } from '../../../lib/bidPackageTabs'
 import { BiddingHeader } from '../../../components/projects/BiddingHeader'
+import { BidPricingPanel } from '../../../components/projects/BidPricingPanel'
+import { PlannedDatesEditor } from '../../../components/projects/PlannedDatesEditor'
 import { summariseBidFiles } from '../../../lib/bidFiles'
 import { OtherCurrencyBudgets } from '../../../components/projects/OtherCurrencyBudgets'
 import { uploadMimeType, uploadFailureMessage } from '../../../lib/uploadMimeType'
@@ -3005,6 +3007,13 @@ export default function ProjectDetail() {
                                 )}
                               {infoRow(t('proj.detail.startDate'), fmtDate(p.plannedStartDate))}
                               {infoRow(t('proj.detail.completionDate'), fmtDate(p.plannedEndDate))}
+                              {/* The planned dates are asked at the award step; corrected here (playbook #188). */}
+                              <PlannedDatesEditor
+                                projectId={p.id}
+                                startDate={p.plannedStartDate}
+                                endDate={p.plannedEndDate}
+                                canEdit={isAdmin || isPM}
+                              />
                               {infoRow(t('proj.detail.projectManager2'), p.managerName ?? '—')}
                               {p.contractName && infoRow(t('proj.detail.contractNo'), p.contractName)}
                               <div
@@ -5417,6 +5426,16 @@ export default function ProjectDetail() {
                   })()}
 
                 {/* ── Bidding tab ── */}
+                {/* Bid pricing (Bid Price, Internal Cost Estimate, withholding tax) lives here since playbook #188.
+                    Pricing material, so, like the Commercial bid, not shown to a plain technical member. */}
+                {key === 'bidding' && id && (isAdmin || projectRole !== 'technical') && (
+                  <BidPricingPanel
+                    projectId={id}
+                    currency={String(p.projectValueCurrency ?? p.budgetCurrency ?? 'IQD')}
+                    project={p}
+                    canEdit={canEdit.bidding}
+                  />
+                )}
                 {key === 'bidding' && id && (
                   <BiddingTab
                     projectId={id}

@@ -29,6 +29,7 @@ import {
   projectWhtFromRow,
   resolveProjectWht,
 } from '../lib/projectWht.js'
+import { assertDayOrder, dayText, parseBidMoney, parseProjectDay } from '../lib/projectBidPricing.js'
 import {
   BID_PACKAGE_TYPES,
   bidPackageEntityTypes,
@@ -9890,6 +9891,24 @@ async function callerCanCloseOutProjectGW(
   if (isPermissionBypassGW(auth.role)) return true
   const perms = await loadPermissions(auth.userId, auth.companyId)
   if (meetsLevel(perms['projects.approve'], 'approve')) return true
+  const pm = await query(
+    `SELECT 1 FROM projects p
+      WHERE p.id=$1 AND p.company_id=$2
+        AND p.project_manager_id IN (SELECT id FROM employees WHERE user_id=$3)`,
+    [projectId, auth.companyId, auth.userId],
+  )
+  return pm.rows.length > 0
+}
+
+// Who may change a project's planned start / end dates after the award: an administrator, a holder of the
+// company-wide projects.edit grant, or the project's own manager (playbook #188).
+async function callerCanEditProjectDatesGW(
+  auth: { userId: string; companyId: string; role: string },
+  projectId: string,
+): Promise<boolean> {
+  if (isPermissionBypassGW(auth.role)) return true
+  const perms = await loadPermissions(auth.userId, auth.companyId)
+  if (meetsLevel(perms['projects.edit'], 'edit')) return true
   const pm = await query(
     `SELECT 1 FROM projects p
       WHERE p.id=$1 AND p.company_id=$2
@@ -20200,14 +20219,33 @@ export const resolvers = {
       return true
     },
 
-    approveRFQ: async (_: unknown, args: { id: string; notes?: string }, ctx: GQLContext) => {
+    approveRFQ: async (
+      _: unknown,
+      args: { id: string; notes?: string; plannedStartDate?: string | null; plannedEndDate?: string | null },
+      ctx: GQLContext,
+    ) => {
       if (!ctx.auth) throw new Error('Unauthorized')
       await requirePermGW(ctx.auth, 'projects.bidding.approve', 'approve')
       const proj = await query(
-        `SELECT id, name, code, status, is_rfq, analytic_account_id FROM projects WHERE id=$1 AND company_id=$2`,
+        `SELECT id, name, code, status, is_rfq, analytic_account_id, planned_start_date, planned_end_date
+           FROM projects WHERE id=$1 AND company_id=$2`,
         [args.id, ctx.auth.companyId],
       )
       if (!proj.rows[0]) throw new Error('Project not found')
+      // The planned dates asked for at the award step are optional; judged BEFORE anything is written, and an
+      // omitted or empty date leaves the stored one as it is (the award never wipes a date set earlier).
+      const awardStart =
+        args.plannedStartDate == null || args.plannedStartDate === ''
+          ? null
+          : parseProjectDay(args.plannedStartDate, 'The planned start date')
+      const awardEnd =
+        args.plannedEndDate == null || args.plannedEndDate === ''
+          ? null
+          : parseProjectDay(args.plannedEndDate, 'The planned end date')
+      assertDayOrder(
+        awardStart ?? dayText(proj.rows[0].planned_start_date),
+        awardEnd ?? dayText(proj.rows[0].planned_end_date),
+      )
       if (
         !(
           proj.rows[0].is_rfq === true ||
@@ -20229,9 +20267,12 @@ export const resolvers = {
         analyticAccountId = aa.rows[0].id as string
       }
       const r = await query(
-        `UPDATE projects SET status='approved', analytic_account_id=$1, rfq_outcome='won', approved_at=NOW(), lifecycle_phase='execution', updated_at=NOW()
+        `UPDATE projects SET status='approved', analytic_account_id=$1, rfq_outcome='won', approved_at=NOW(), lifecycle_phase='execution',
+                planned_start_date = COALESCE($4::date, planned_start_date),
+                planned_end_date   = COALESCE($5::date, planned_end_date),
+                updated_at=NOW()
          WHERE id=$2 AND company_id=$3 RETURNING *`,
-        [analyticAccountId, args.id, ctx.auth.companyId],
+        [analyticAccountId, args.id, ctx.auth.companyId, awardStart, awardEnd],
       )
       await query(
         `INSERT INTO project_status_history (project_id, from_status, to_status, changed_by, reason) VALUES ($1,'submitted','approved',$2,$3)`,
@@ -20269,6 +20310,115 @@ export const resolvers = {
         'email.project_lifecycle',
       )
       return projectRowToGQL(approvedRow)
+    },
+
+    // The Bid pricing panel of the Bidding tab (playbook #188): Bid Price, Internal Cost Estimate and the
+    // withholding tax settings, which used to be typed on the New RFQ / Edit Project form. A field the input
+    // leaves out is unchanged; an explicit null clears it (updateProject cannot clear a value: COALESCE).
+    // Pricing material, so the same people who see the Commercial bid package may use it: a plain technical
+    // member of the project is refused, whatever their permission says.
+    setProjectBidPricing: async (
+      _: unknown,
+      args: { projectId: string; input: Record<string, unknown> },
+      ctx: GQLContext,
+    ) => {
+      if (!ctx.auth) throw new Error('Unauthorized')
+      await requirePermGW(ctx.auth, 'projects.bidding.edit', 'edit')
+      const i = args.input
+      const cur = await query(`SELECT * FROM projects WHERE id=$1 AND company_id=$2`, [
+        args.projectId,
+        ctx.auth.companyId,
+      ])
+      if (!cur.rows[0]) throw new Error('Project not found')
+      if (!(await canSeeProjectCommercialFilesGW(ctx.auth, args.projectId))) {
+        throw new Error("Bid pricing is not available to technical team members of this project")
+      }
+      const setValue = 'projectValue' in i
+      const value = setValue ? parseBidMoney(i.projectValue, 'The Bid Price') : null
+      const setCost = 'rfqEstimatedCost' in i
+      const cost = setCost ? parseBidMoney(i.rfqEstimatedCost, 'The Internal Cost Estimate') : null
+      const wht = resolveProjectWht(i, projectWhtFromRow(cur.rows[0] as Record<string, unknown>))
+      if (!setValue && !setCost && wht === null) throw new Error('Nothing to change')
+      const r = await query(
+        `UPDATE projects SET
+          project_value      = CASE WHEN $3::boolean THEN $4::numeric ELSE project_value END,
+          rfq_estimated_cost = CASE WHEN $5::boolean THEN $6::numeric ELSE rfq_estimated_cost END,
+          wht_applies        = CASE WHEN $7::boolean THEN $8::boolean ELSE wht_applies END,
+          wht_scenario       = CASE WHEN $7::boolean THEN $9::varchar(20) ELSE wht_scenario END,
+          wht_rate           = CASE WHEN $7::boolean THEN $10::numeric ELSE wht_rate END,
+          updated_at         = NOW()
+        WHERE id = $1 AND company_id = $2 RETURNING *`,
+        [
+          args.projectId,
+          ctx.auth.companyId,
+          setValue,
+          value,
+          setCost,
+          cost,
+          wht !== null,
+          wht?.applies ?? false,
+          wht?.scenario ?? null,
+          wht?.rate ?? 0,
+        ],
+      )
+      if (!r.rows[0]) throw new Error('Project not found')
+      await logProjectFieldChangesGW(
+        args.projectId,
+        ctx.auth.userId,
+        cur.rows[0] as Record<string, unknown>,
+        r.rows[0] as Record<string, unknown>,
+        ['project_value', 'rfq_estimated_cost', 'wht_applies', 'wht_scenario', 'wht_rate'],
+      )
+      void publishEntityChanged(ctx.auth.companyId, 'project', args.projectId, 'updated')
+      return projectRowToGQL(r.rows[0] as Record<string, unknown>)
+    },
+
+    // The planned start / end dates, edited from the Overview after the project is awarded (they are first
+    // asked for at the award step). The project's manager, a holder of projects.edit and administrators may
+    // change them. A date left out is unchanged, an explicit null clears it, and the end cannot precede the start.
+    setProjectPlannedDates: async (
+      _: unknown,
+      args: { projectId: string; plannedStartDate?: string | null; plannedEndDate?: string | null },
+      ctx: GQLContext,
+    ) => {
+      if (!ctx.auth) throw new Error('Unauthorized')
+      const cur = await query(
+        `SELECT planned_start_date, planned_end_date FROM projects WHERE id=$1 AND company_id=$2`,
+        [args.projectId, ctx.auth.companyId],
+      )
+      if (!cur.rows[0]) throw new Error('Project not found')
+      if (!(await callerCanEditProjectDatesGW(ctx.auth, args.projectId))) {
+        throw new Error("Requires 'edit' access to 'projects.edit', or being this project's manager")
+      }
+      const setStart = 'plannedStartDate' in args
+      const setEnd = 'plannedEndDate' in args
+      if (!setStart && !setEnd) throw new Error('Nothing to change')
+      const start = setStart
+        ? parseProjectDay(args.plannedStartDate ?? null, 'The planned start date')
+        : null
+      const end = setEnd ? parseProjectDay(args.plannedEndDate ?? null, 'The planned end date') : null
+      assertDayOrder(
+        setStart ? start : dayText(cur.rows[0].planned_start_date),
+        setEnd ? end : dayText(cur.rows[0].planned_end_date),
+      )
+      const r = await query(
+        `UPDATE projects SET
+          planned_start_date = CASE WHEN $3::boolean THEN $4::date ELSE planned_start_date END,
+          planned_end_date   = CASE WHEN $5::boolean THEN $6::date ELSE planned_end_date END,
+          updated_at         = NOW()
+        WHERE id = $1 AND company_id = $2 RETURNING *`,
+        [args.projectId, ctx.auth.companyId, setStart, start, setEnd, end],
+      )
+      if (!r.rows[0]) throw new Error('Project not found')
+      await logProjectFieldChangesGW(
+        args.projectId,
+        ctx.auth.userId,
+        cur.rows[0] as Record<string, unknown>,
+        r.rows[0] as Record<string, unknown>,
+        ['planned_start_date', 'planned_end_date'],
+      )
+      void publishEntityChanged(ctx.auth.companyId, 'project', args.projectId, 'updated')
+      return projectRowToGQL(r.rows[0] as Record<string, unknown>)
     },
 
     rejectRFQ: async (_: unknown, args: { id: string; reason: string }, ctx: GQLContext) => {
