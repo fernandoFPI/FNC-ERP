@@ -235,6 +235,7 @@ import { RevisionHistory } from '../../../components/ui/RevisionHistory'
 import { ProjectStatusBar } from '../../../components/projects/ProjectStatusBar'
 import { TeamReadyPrompt } from '../../../components/projects/TeamReadyPrompt'
 import { titleFromFilename } from '../../../lib/titleFromFilename'
+import { ContractFilesCard } from '../../../components/projects/ContractFilesCard'
 import { StageEditDrawer } from '../../../components/projects/StageEditDrawer'
 import { formatCurrency } from '../../../lib/format'
 import { api } from '../../../lib/axios'
@@ -1674,6 +1675,7 @@ export default function ProjectDetail() {
     clientDocs: cap.can('client_documents', 'edit'),
     engineering: cap.can('engineering', 'edit'),
     bidding: cap.can('bidding', 'edit'),
+    contracts: cap.can('contracts', 'edit'),
     team: cap.can('team', 'edit'),
     execution: cap.can('execution', 'edit'),
     procurement: cap.can('procurement', 'edit'),
@@ -2641,6 +2643,7 @@ export default function ProjectDetail() {
                     theme={theme}
                     isAdmin={isAdmin}
                     canOpenInvoices={can('projects.invoices.view')}
+                    canEditFiles={canEdit.contracts}
                     onReachMilestone={(contractId, milestoneId) =>
                       void reachMilestone({ variables: { contractId, milestoneId } })
                     }
@@ -21215,6 +21218,8 @@ interface ContractMgmtProps {
   isAdmin: boolean
   /** Whether the caller may open an invoice (the invoice page needs projects.invoices.view): rows are links only then. */
   canOpenInvoices?: boolean
+  /** Whether the caller may attach and remove contract files (Manage Contracts); the server checks it again. */
+  canEditFiles?: boolean
   onReachMilestone: (contractId: string, milestoneId: string) => void
   onCreateMilestone: (contractId: string, input: Record<string, unknown>) => void
   onUpdateMilestone: (id: string, input: Record<string, unknown>) => void
@@ -21315,6 +21320,7 @@ export function ContractManagementTab({
   theme,
   isAdmin,
   canOpenInvoices = false,
+  canEditFiles = false,
   onReachMilestone,
   onCreateMilestone,
   onUpdateMilestone,
@@ -21328,9 +21334,9 @@ export function ContractManagementTab({
   const { isPhone } = useBreakpoint()
   const navigate = useNavigate()
   // The contract's own sections are tabs under its card (playbook #136); the card, the forms and the buttons are as they were.
-  const [section, setSection] = React.useState<'milestones' | 'invoices' | 'revisions'>(
-    'milestones',
-  )
+  const [section, setSection] = React.useState<
+    'milestones' | 'invoices' | 'revisions' | 'documents' | 'retention'
+  >('milestones')
   const [selectedContractId, setSelectedContractId] = React.useState<string | null>(
     contracts[0]?.id ?? null,
   )
@@ -22099,12 +22105,24 @@ export function ContractManagementTab({
                 label: t('proj.detail.contractRevisions'),
                 count: selectedContract.revisions.length,
               },
+              // no count here: the files are read only when this section is open
+              { key: 'documents', label: t('proj.detail.contractDocuments'), count: 0 },
             ]}
-            primaryKeys={['milestones', 'invoices', 'revisions']}
+            primaryKeys={['milestones', 'invoices', 'revisions', 'documents', 'retention']}
             active={section}
             onChange={setSection}
             ariaLabel={t('proj.detail.contractSectionsLabel')}
           />
+
+          {/* The contract's files: the signed contract, amendments, letters (playbook #193) */}
+          {section === 'documents' && (
+            <ContractFilesCard
+              key={selectedContract.id}
+              contractId={selectedContract.id}
+              contractStatus={selectedContract.status}
+              canEdit={canEditFiles}
+            />
+          )}
 
           {/* Revision history */}
           {section === 'revisions' && selectedContract.revisions.length === 0 && (

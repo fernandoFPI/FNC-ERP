@@ -32,6 +32,14 @@ import {
 import { assertDayOrder, dayText, parseBidMoney, parseProjectDay } from '../lib/projectBidPricing.js'
 import { planTenderSchedule } from '../lib/tenderSchedule.js'
 import {
+  CONTRACT_FILE_ENTITY_TYPE,
+  CONTRACT_FILE_MAX_PER_CONTRACT,
+  checkContractFile,
+  contractFileTitle,
+  contractFilesLockedReason,
+  isContractFileUuid,
+} from '../lib/contractFiles.js'
+import {
   CLIENT_SELECT,
   assertClientNameFree,
   clientRowToGQL,
@@ -6727,6 +6735,10 @@ async function verifyAttachmentEntityOwnershipGW(
     // a message's files are attached and read only by the conversation resolvers (the document's own gate decides who sees
     // them); the generic routes check nothing beyond the company, so for this type they never answer yes (playbook #162)
     case MESSAGE_ATTACHMENT_ENTITY_TYPE:
+      return false
+    // a contract's files are attached, listed and removed by the contract resolvers, which check the permission, the
+    // company, the commercial rule and that the contract is still open (playbook #193)
+    case CONTRACT_FILE_ENTITY_TYPE:
       return false
     case 'employee': {
       const r = await query(`SELECT id FROM employees WHERE id=$1 AND company_id=$2`, [
@@ -35259,6 +35271,14 @@ const phase5QueryResolvers = {
     })
   },
 
+  // The files on one contract (the signed contract, amendments, letters), newest first.
+  contractFiles: async (_: unknown, args: { contractId: string }, ctx: GQLContext) => {
+    if (!ctx.auth) throw new Error('Unauthorized')
+    await requirePermGW(ctx.auth, 'projects.contracts.view', 'view')
+    await loadContractForFilesGW(ctx.auth, args.contractId)
+    return listContractFilesGW(args.contractId, ctx.auth.companyId)
+  },
+
   // ── Client Documents ─────────────────────────────────────────────────────
 
   clientDocuments: async (
@@ -46951,6 +46971,125 @@ Object.assign(resolvers.Mutation, {
     const saved = await getInvoicePrintAttachment(args.invoiceId, auth.companyId)
     if (!saved) throw new Error('The attachment was not saved')
     return saved
+  },
+
+  attachContractFile: async (
+    _: unknown,
+    args: { contractId: string; fileId: string; title?: string | null },
+    ctx: GQLContext,
+  ) => {
+    if (!ctx.auth) throw new Error('Unauthorized')
+    await requirePermGW(ctx.auth, 'projects.contracts.edit', 'edit')
+    const auth = ctx.auth
+    const saved = await withTransaction(
+      { companyId: auth.companyId, userId: auth.userId, role: auth.role },
+      async (client) => {
+        const contract = await loadContractForFilesGW(auth, args.contractId, client as never, true)
+        const locked = contractFilesLockedReason(contract.status)
+        if (locked) throw new Error(locked)
+        const count = await client.query<{ n: string }>(
+          `SELECT COUNT(*) AS n FROM document_attachments WHERE entity_type=$1 AND entity_id=$2`,
+          [CONTRACT_FILE_ENTITY_TYPE, contract.id],
+        )
+        if (Number(count.rows[0]?.n ?? 0) >= CONTRACT_FILE_MAX_PER_CONTRACT)
+          throw new Error(`A contract can hold at most ${CONTRACT_FILE_MAX_PER_CONTRACT} files`)
+        if (!isContractFileUuid(args.fileId)) throw new Error('File not found')
+        const file = await client.query<{
+          original_filename: string
+          size_bytes: string
+          status: string
+          uploaded_by: string
+          category: string
+        }>(
+          `SELECT original_filename, size_bytes, status, uploaded_by, category FROM files
+            WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+          [args.fileId, auth.companyId],
+        )
+        if (!file.rows[0]) throw new Error('File not found')
+        const problem = checkContractFile(file.rows[0], auth.userId)
+        if (problem) throw new Error(problem)
+        const title = contractFileTitle(args.title, file.rows[0].original_filename)
+        await createAttachment(client, {
+          entityType: CONTRACT_FILE_ENTITY_TYPE,
+          entityId: contract.id,
+          fileId: args.fileId,
+          label: title,
+          isPrimary: false,
+          uploadedBy: auth.userId,
+        })
+        // plain SQL, in this transaction: logAudit swallows its own errors (playbook #48)
+        await client.query(
+          `INSERT INTO audit_log (user_id, company_id, action, table_name, record_id, old_values, new_values)
+           VALUES ($1,$2,'UPDATE','project_contracts',$3,$4::jsonb,$5::jsonb)`,
+          [
+            auth.userId,
+            auth.companyId,
+            contract.id,
+            JSON.stringify({ contract_file: null }),
+            JSON.stringify({ contract_file: { file_id: args.fileId, title } }),
+          ],
+        )
+        return { contract, title }
+      },
+    )
+    await logActivity(
+      saved.contract.projectId,
+      auth.userId,
+      'contract_file_added',
+      `Contract ${saved.contract.number}: file "${saved.title}" added`,
+    )
+    // read after the commit, never inside the callback (playbook #27)
+    const added = await query<{ id: string }>(
+      `SELECT id FROM document_attachments WHERE entity_type=$1 AND entity_id=$2 AND file_id=$3 ORDER BY created_at DESC LIMIT 1`,
+      [CONTRACT_FILE_ENTITY_TYPE, saved.contract.id, args.fileId],
+    )
+    const row = (await listContractFilesGW(saved.contract.id, auth.companyId, added.rows[0]?.id))[0]
+    if (!row) throw new Error('The file was not saved')
+    return row
+  },
+
+  removeContractFile: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
+    if (!ctx.auth) throw new Error('Unauthorized')
+    await requirePermGW(ctx.auth, 'projects.contracts.edit', 'edit')
+    const auth = ctx.auth
+    if (!isContractFileUuid(args.id)) throw new Error('File not found')
+    const done = await withTransaction(
+      { companyId: auth.companyId, userId: auth.userId, role: auth.role },
+      async (client) => {
+        const found = await client.query<{ contract_id: string; label: string | null; file_id: string }>(
+          `SELECT da.entity_id AS contract_id, da.label, da.file_id
+             FROM document_attachments da
+             JOIN project_contracts c ON c.id = da.entity_id AND c.company_id = $2
+            WHERE da.id = $1 AND da.entity_type = $3`,
+          [args.id, auth.companyId, CONTRACT_FILE_ENTITY_TYPE],
+        )
+        const hit = found.rows[0]
+        if (!hit) throw new Error('File not found')
+        const contract = await loadContractForFilesGW(auth, hit.contract_id, client as never, true)
+        const locked = contractFilesLockedReason(contract.status)
+        if (locked) throw new Error(locked)
+        await removeAttachment(client, args.id, CONTRACT_FILE_ENTITY_TYPE, contract.id)
+        await client.query(
+          `INSERT INTO audit_log (user_id, company_id, action, table_name, record_id, old_values, new_values)
+           VALUES ($1,$2,'UPDATE','project_contracts',$3,$4::jsonb,$5::jsonb)`,
+          [
+            auth.userId,
+            auth.companyId,
+            contract.id,
+            JSON.stringify({ contract_file: { file_id: hit.file_id, title: hit.label } }),
+            JSON.stringify({ contract_file: null }),
+          ],
+        )
+        return { contract, title: hit.label ?? '' }
+      },
+    )
+    await logActivity(
+      done.contract.projectId,
+      auth.userId,
+      'contract_file_removed',
+      `Contract ${done.contract.number}: file "${done.title}" removed`,
+    )
+    return true
   },
 
   removeInvoicePrintAttachment: async (

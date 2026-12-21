@@ -4474,6 +4474,8 @@
 
   extend type Query {
     projectFiles(projectId: ID!, tabs: [String!]): [ProjectFile!]!
+    # The files on one contract (several allowed), newest first. Needs View Contracts and the commercial-files rule.
+    contractFiles(contractId: ID!): [ContractFile!]!
   }
 
   extend type Mutation {
@@ -5549,6 +5551,9 @@
     setInvoicePaymentType(invoiceId: ID!, paymentType: String!): Boolean!
     # Needs projects.invoices.edit. fileId is a file the caller just uploaded; a new one replaces the old.
     setInvoicePrintAttachment(invoiceId: ID!, fileId: ID!): ProjectInvoicePrintAttachment!
+    # Add a file to a contract (Manage Contracts; only while the contract is draft or active). The title defaults to the file name.
+    attachContractFile(contractId: ID!, fileId: ID!, title: String): ContractFile!
+    removeContractFile(id: ID!): Boolean!
     removeInvoicePrintAttachment(invoiceId: ID!): Boolean!
   }
 
@@ -5726,6 +5731,18 @@
     changeSummary:     String!
     createdByName:     String
     createdAt:         String!
+  }
+
+  type ContractFile {
+    id:             ID!
+    fileId:         String!
+    filename:       String!
+    mimeType:       String!
+    sizeBytes:      Int!
+    title:          String!
+    uploadedByName: String
+    createdAt:      String!
+    downloadUrl:    String
   }
 
   type BidPackageFile {

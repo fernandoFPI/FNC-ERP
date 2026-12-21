@@ -5453,3 +5453,42 @@ export const DELETE_HANDOVER_ITEM = gql`
     deleteHandoverItem(id: $id)
   }
 `
+
+// Files on a contract (playbook #193): several per contract, kept on the contract's own Contract Documents section.
+export const CONTRACT_FILES_QUERY = gql`
+  query ContractFiles($contractId: ID!) {
+    contractFiles(contractId: $contractId) {
+      id
+      fileId
+      filename
+      mimeType
+      sizeBytes
+      title
+      uploadedByName
+      createdAt
+      downloadUrl
+    }
+  }
+`
+
+export const ATTACH_CONTRACT_FILE = gql`
+  mutation AttachContractFile($contractId: ID!, $fileId: ID!, $title: String) {
+    attachContractFile(contractId: $contractId, fileId: $fileId, title: $title) {
+      id
+      fileId
+      filename
+      mimeType
+      sizeBytes
+      title
+      uploadedByName
+      createdAt
+      downloadUrl
+    }
+  }
+`
+
+export const REMOVE_CONTRACT_FILE = gql`
+  mutation RemoveContractFile($id: ID!) {
+    removeContractFile(id: $id)
+  }
+`

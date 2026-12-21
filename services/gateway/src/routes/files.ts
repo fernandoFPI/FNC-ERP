@@ -15,6 +15,7 @@ import {
 } from '@fnc-erp/storage'
 import { notifyProjectFileUploadGW } from '../lib/projectNotify.js'
 import { MESSAGE_ATTACHMENT_ENTITY_TYPE } from '../lib/conversationAttachments.js'
+import { CONTRACT_FILE_ENTITY_TYPE } from '../lib/contractFiles.js'
 
 export const filesRouter: IRouter = Router()
 
@@ -304,6 +305,11 @@ filesRouter.get('/attachments', requireAuth(), asyncHandler(async (req, res) => 
     res.json({ success: true, data: [] })
     return
   }
+  // a contract's files are read through the contract resolvers (permission, company, commercial rule; playbook #193)
+  if (entityType === CONTRACT_FILE_ENTITY_TYPE) {
+    res.json({ success: true, data: [] })
+    return
+  }
   try {
     const rows = await query(
       `SELECT da.id, da.file_id, f.original_filename, f.mime_type, f.size_bytes, f.category,
@@ -365,6 +371,13 @@ filesRouter.post('/attach', requireAuth(), asyncHandler(async (req, res) => {
     res.status(403).json({
       success: false,
       error: { code: 'FORBIDDEN', message: 'Files are attached to a message when it is sent' },
+    })
+    return
+  }
+  if (entityType === CONTRACT_FILE_ENTITY_TYPE) {
+    res.status(403).json({
+      success: false,
+      error: { code: 'FORBIDDEN', message: "Contract files are added on the project's Contract Management tab" },
     })
     return
   }
@@ -478,6 +491,13 @@ filesRouter.delete('/attachments/:attachmentId', requireAuth(), asyncHandler(asy
     res.status(403).json({
       success: false,
       error: { code: 'FORBIDDEN', message: 'A message and its files cannot be changed after it is sent' },
+    })
+    return
+  }
+  if (entityType === CONTRACT_FILE_ENTITY_TYPE) {
+    res.status(403).json({
+      success: false,
+      error: { code: 'FORBIDDEN', message: "Contract files are removed on the project's Contract Management tab" },
     })
     return
   }

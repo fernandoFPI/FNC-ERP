@@ -814,6 +814,28 @@ export type ConsolidatedTrialBalanceLine = {
   total_debit_iqd: Scalars['String']['output'];
 };
 
+export type ContractFile = {
+  createdAt: Scalars['String']['output'];
+  downloadUrl?: Maybe<Scalars['String']['output']>;
+  fileId: Scalars['String']['output'];
+  filename: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  mimeType: Scalars['String']['output'];
+  sizeBytes: Scalars['Int']['output'];
+  title: Scalars['String']['output'];
+  uploadedByName?: Maybe<Scalars['String']['output']>;
+};
+
+export type ContractRetention = {
+  billed: Array<RetentionInvoiceRef>;
+  contractId: Scalars['ID']['output'];
+  dueDate?: Maybe<Scalars['String']['output']>;
+  dueDays?: Maybe<Scalars['Int']['output']>;
+  held: Array<RetentionAmount>;
+  isDue: Scalars['Boolean']['output'];
+  projectClosedOn?: Maybe<Scalars['String']['output']>;
+};
+
 export type ContractRevision = {
   changeSummary: Scalars['String']['output'];
   contractValue: Scalars['Float']['output'];
@@ -2483,6 +2505,7 @@ export type Mutation = {
   assignResource: ActivityResourceAssignment;
   assignRole: UserRole;
   assignShift?: Maybe<EmployeeShift>;
+  attachContractFile: ContractFile;
   attachFile: DocumentAttachment;
   attachReceiptPhoto: ReceiptPhoto;
   attachReviewPurchaseReceipt: Requisition;
@@ -2734,6 +2757,7 @@ export type Mutation = {
   rejectVariationOrder: VariationOrder;
   /** Explicitly release a lock you hold (navigating away, closing the editor, saving). */
   releaseLock: Scalars['Boolean']['output'];
+  removeContractFile: Scalars['Boolean']['output'];
   removeInvoicePrintAttachment: Scalars['Boolean']['output'];
   removePOPosition: Scalars['Boolean']['output'];
   removeProjectBudget: Scalars['Boolean']['output'];
@@ -3261,6 +3285,13 @@ export type MutationAssignShiftArgs = {
   effective_from: Scalars['String']['input'];
   employee_id: Scalars['ID']['input'];
   shift_id: Scalars['ID']['input'];
+};
+
+
+export type MutationAttachContractFileArgs = {
+  contractId: Scalars['ID']['input'];
+  fileId: Scalars['ID']['input'];
+  title?: InputMaybe<Scalars['String']['input']>;
 };
 
 
@@ -4881,6 +4912,11 @@ export type MutationRejectVariationOrderArgs = {
 export type MutationReleaseLockArgs = {
   entityId: Scalars['ID']['input'];
   entityType: Scalars['String']['input'];
+};
+
+
+export type MutationRemoveContractFileArgs = {
+  id: Scalars['ID']['input'];
 };
 
 
@@ -8006,6 +8042,8 @@ export type Query = {
   consolidatedBS: ConsolidatedBsResult;
   consolidatedPL: ConsolidatedPlResult;
   consolidatedTrialBalance: ConsolidatedTbResult;
+  contractFiles: Array<ContractFile>;
+  contractRetention?: Maybe<ContractRetention>;
   conversationParticipants?: Maybe<Array<ConversationPerson>>;
   costCenters: Array<CostCenter>;
   dashboardKPIs: DashboardKpIs;
@@ -8391,6 +8429,16 @@ export type QueryConsolidatedPlArgs = {
 export type QueryConsolidatedTrialBalanceArgs = {
   asOfDate: Scalars['String']['input'];
   currencyCode?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type QueryContractFilesArgs = {
+  contractId: Scalars['ID']['input'];
+};
+
+
+export type QueryContractRetentionArgs = {
+  contractId: Scalars['ID']['input'];
 };
 
 

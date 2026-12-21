@@ -5200,6 +5200,29 @@ export type DeleteHandoverItemMutationVariables = Exact<{
 
 export type DeleteHandoverItemMutation = { deleteHandoverItem: boolean };
 
+export type ContractFilesQueryVariables = Exact<{
+  contractId: string | number;
+}>;
+
+
+export type ContractFilesQuery = { contractFiles: Array<{ id: string, fileId: string, filename: string, mimeType: string, sizeBytes: number, title: string, uploadedByName: string | null, createdAt: string, downloadUrl: string | null }> };
+
+export type AttachContractFileMutationVariables = Exact<{
+  contractId: string | number;
+  fileId: string | number;
+  title?: string | null | undefined;
+}>;
+
+
+export type AttachContractFileMutation = { attachContractFile: { id: string, fileId: string, filename: string, mimeType: string, sizeBytes: number, title: string, uploadedByName: string | null, createdAt: string, downloadUrl: string | null } };
+
+export type RemoveContractFileMutationVariables = Exact<{
+  id: string | number;
+}>;
+
+
+export type RemoveContractFileMutation = { removeContractFile: boolean };
+
 export type RechargeRequestFieldsFragment = { id: string, companyId: string, companyName: string | null, requestedBy: string | null, requestedByEmail: string | null, requestedForName: string | null, createdBy: string, createdByEmail: string | null, costCenterId: string, costCenterName: string | null, bundleId: string, bundleName: string | null, bundleAmount: number | null, bundleCurrencyCode: string | null, phoneNumber: string, notes: string | null, status: string, fulfilledBy: string | null, fulfilledByEmail: string | null, fulfilledAt: string | null, photoDownloadUrl: string | null, confirmedAt: string | null, photoPendingConfirmation: boolean, createdAt: string, updatedAt: string };
 
 export type RechargeBundlesQueryVariables = Exact<{
