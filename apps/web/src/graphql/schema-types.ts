@@ -2604,6 +2604,7 @@ export type Mutation = {
   createRentalContract: RentalContract;
   createRequisition: Requisition;
   createResource: ProjectResource;
+  createRetentionInvoices: Array<ProjectInvoice>;
   createRisk: Risk;
   createRoleTemplate: RoleTemplate;
   createShiftConfig?: Maybe<ShiftConfig>;
@@ -4007,6 +4008,11 @@ export type MutationCreateResourceArgs = {
 };
 
 
+export type MutationCreateRetentionInvoicesArgs = {
+  contractId: Scalars['ID']['input'];
+};
+
+
 export type MutationCreateRiskArgs = {
   category: Scalars['String']['input'];
   cause?: InputMaybe<Scalars['String']['input']>;
@@ -5111,7 +5117,7 @@ export type MutationReviseContractArgs = {
   effectiveDate?: InputMaybe<Scalars['String']['input']>;
   endDate?: InputMaybe<Scalars['String']['input']>;
   id: Scalars['ID']['input'];
-  retentionPct: Scalars['Float']['input'];
+  retentionPct?: InputMaybe<Scalars['Float']['input']>;
 };
 
 
@@ -5927,6 +5933,7 @@ export type MutationUpdateProjectInvoiceArgs = {
   invoiceDate?: InputMaybe<Scalars['String']['input']>;
   lines?: InputMaybe<Array<InvoiceLineEditInput>>;
   periodOfPerformance?: InputMaybe<Scalars['String']['input']>;
+  retentionPct?: InputMaybe<Scalars['Float']['input']>;
 };
 
 
@@ -7354,6 +7361,7 @@ export type ProjectContract = {
   projectCode: Scalars['String']['output'];
   projectId: Scalars['ID']['output'];
   projectName: Scalars['String']['output'];
+  retentionDueDays?: Maybe<Scalars['Int']['output']>;
   retentionPct: Scalars['Float']['output'];
   revision: Scalars['Int']['output'];
   revisions: Array<ContractRevision>;
@@ -7369,6 +7377,7 @@ export type ProjectContractInput = {
   currencyCode?: InputMaybe<Scalars['String']['input']>;
   defaultBillingMethod?: InputMaybe<Scalars['String']['input']>;
   defaultMarginPct?: InputMaybe<Scalars['Float']['input']>;
+  retentionDueDays?: InputMaybe<Scalars['Int']['input']>;
   retentionPct?: InputMaybe<Scalars['Float']['input']>;
   status?: InputMaybe<Scalars['String']['input']>;
 };
@@ -7613,6 +7622,7 @@ export type ProjectInvoice = {
   id: Scalars['ID']['output'];
   invoiceDate: Scalars['String']['output'];
   invoiceNumber: Scalars['String']['output'];
+  isRetentionInvoice?: Maybe<Scalars['Boolean']['output']>;
   lines: Array<ProjectInvoiceLine>;
   netPayable: Scalars['Float']['output'];
   paymentTermsDays?: Maybe<Scalars['Int']['output']>;
@@ -7626,6 +7636,10 @@ export type ProjectInvoice = {
   rejectedByName?: Maybe<Scalars['String']['output']>;
   rejectionReason?: Maybe<Scalars['String']['output']>;
   retentionAmount: Scalars['Float']['output'];
+  retentionBilledInvoiceId?: Maybe<Scalars['ID']['output']>;
+  retentionBilledInvoiceNumber?: Maybe<Scalars['String']['output']>;
+  retentionDueDate?: Maybe<Scalars['String']['output']>;
+  retentionDueDays?: Maybe<Scalars['Int']['output']>;
   retentionPct?: Maybe<Scalars['Float']['output']>;
   status: Scalars['String']['output'];
   verificationToken?: Maybe<Scalars['String']['output']>;
@@ -7656,6 +7670,7 @@ export type ProjectInvoiceInput = {
   lines: Array<ProjectInvoiceLineInput>;
   notes?: InputMaybe<Scalars['String']['input']>;
   periodOfPerformance?: InputMaybe<Scalars['String']['input']>;
+  retentionPct?: InputMaybe<Scalars['Float']['input']>;
   whtApplies?: InputMaybe<Scalars['Boolean']['input']>;
   whtRate?: InputMaybe<Scalars['Float']['input']>;
   whtScenario?: InputMaybe<Scalars['String']['input']>;
@@ -9916,6 +9931,20 @@ export type ResourceDayLoading = {
   isOverloaded: Scalars['Boolean']['output'];
   maxUnits: Scalars['Float']['output'];
   totalUnits: Scalars['Float']['output'];
+};
+
+export type RetentionAmount = {
+  amount: Scalars['Float']['output'];
+  currencyCode: Scalars['String']['output'];
+  invoiceCount: Scalars['Int']['output'];
+};
+
+export type RetentionInvoiceRef = {
+  amount: Scalars['Float']['output'];
+  currencyCode: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  invoiceNumber: Scalars['String']['output'];
+  status: Scalars['String']['output'];
 };
 
 export type ReturnableDirectDeliveryLine = {

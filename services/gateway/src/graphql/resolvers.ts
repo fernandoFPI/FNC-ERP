@@ -31,6 +31,20 @@ import {
 } from '../lib/projectWht.js'
 import { assertDayOrder, dayText, parseBidMoney, parseProjectDay } from '../lib/projectBidPricing.js'
 import { planTenderSchedule } from '../lib/tenderSchedule.js'
+import { computeInvoiceTotals, parseRetentionPct } from '../lib/invoiceTotals.js'
+import {
+  RETENTION_CLOSED_ON_SQL,
+  RETENTION_DUE_DATE_SQL,
+  RETENTION_HELD_WHERE_SQL,
+  RETENTION_INVOICE_LIVE_EXCLUDED,
+  RETENTION_TODAY_SQL,
+  agreedWht,
+  groupByCurrency,
+  heldParams,
+  loadHeldRetentionInvoices,
+  parseRetentionDueDays,
+  retentionLineDescription,
+} from '../lib/retentionInvoice.js'
 import { changedRefIds, describeProjectChanges, type RefKind, type RefNames } from '../lib/projectChangeLog.js'
 import {
   CONTRACT_FILE_ENTITY_TYPE,
@@ -12653,6 +12667,7 @@ export const resolvers = {
         currencyCode: r.currency_code,
         defaultBillingMethod: r.default_billing_method,
         defaultMarginPct: parseFloat(String(r.default_margin_pct)),
+        retentionDueDays: r.retention_due_days ?? null,
         retentionPct: parseFloat(String(r.retention_pct)),
         status: r.status,
         revision: Number(r.revision ?? 1),
@@ -12699,6 +12714,7 @@ export const resolvers = {
         currencyCode: r.currency_code,
         defaultBillingMethod: r.default_billing_method,
         defaultMarginPct: parseFloat(String(r.default_margin_pct)),
+        retentionDueDays: r.retention_due_days ?? null,
         retentionPct: parseFloat(String(r.retention_pct)),
         status: r.status,
         totalInvoiced: parseFloat(String(r.total_invoiced)),
@@ -12771,7 +12787,7 @@ export const resolvers = {
       const inv = await query(
         `SELECT pi.*,
                 p.code  AS project_code,  p.name  AS project_name,
-                pc.contract_number, pc.client_name, pc.retention_pct,
+                pc.contract_number, pc.client_name,
                 co.name AS company_name,  co.legal_name AS company_legal_name,
                 co.country_code AS company_country, co.stamp_image AS company_stamp,
                 co.letterhead_image AS company_letterhead,
@@ -12779,10 +12795,14 @@ export const resolvers = {
                 cb.name AS branch_name, cb.address AS branch_address,
                 cb.city AS branch_city, cb.phone AS branch_phone,
                 COALESCE(sc.default_payment_terms_days, 30) AS payment_terms_days,
+                rb.invoice_number AS retention_billed_number,
+                pc.retention_due_days,
+                CASE WHEN pi.retention_amount > 0 AND NOT pi.is_retention_invoice THEN ${RETENTION_DUE_DATE_SQL} END AS retention_due_date,
                 ${INVOICE_HEADER_PROJECT_COLUMNS}
          FROM project_invoices pi
          LEFT JOIN projects          p  ON p.id  = pi.project_id
          LEFT JOIN project_contracts pc ON pc.id = pi.contract_id
+         LEFT JOIN project_invoices  rb ON rb.id = pi.retention_billed_invoice_id
          LEFT JOIN companies         co ON co.id = pi.company_id
          LEFT JOIN system_configuration sc ON sc.company_id = pi.company_id
          LEFT JOIN LATERAL (
@@ -12841,6 +12861,11 @@ export const resolvers = {
         companyBranchPhone: i.branch_phone ?? null,
         paymentTermsDays: parseInt(String(i.payment_terms_days ?? 30)),
         verificationToken: i.verification_token ?? null,
+        isRetentionInvoice: Boolean(i.is_retention_invoice),
+        retentionBilledInvoiceId: i.retention_billed_invoice_id ?? null,
+        retentionBilledInvoiceNumber: i.retention_billed_number ?? null,
+        retentionDueDate: i.retention_due_date ?? null,
+        retentionDueDays: i.retention_due_days ?? null,
         ...resolveInvoiceHeader(i),
         ...(await invoiceRejectionFields(i)),
         ...(await invoiceHeaderFlagFields(i.id)),
@@ -12851,6 +12876,61 @@ export const resolvers = {
           amount: parseFloat(String(p.amount)),
           paymentReference: p.payment_reference ?? null,
           paymentMethod: p.payment_method ?? null,
+        })),
+      }
+    },
+
+    // What retention a contract holds, when it falls due and what has been billed (migration 361, playbook #196).
+    contractRetention: async (_: unknown, args: { contractId: string }, ctx: GQLContext) => {
+      if (!ctx.auth) return null
+      await requirePermGW(ctx.auth, 'projects.invoices.view', 'view')
+      const c = await query(
+        `SELECT pc.id, pc.retention_due_days AS due_days,
+                ${RETENTION_CLOSED_ON_SQL} AS closed_on,
+                ${RETENTION_DUE_DATE_SQL} AS due_date,
+                COALESCE((${RETENTION_DUE_DATE_SQL}) <= ${RETENTION_TODAY_SQL}, false) AS is_due
+           FROM project_contracts pc JOIN projects p ON p.id = pc.project_id
+          WHERE pc.id=$1 AND pc.company_id=$2`,
+        [args.contractId, ctx.auth.companyId],
+      )
+      const row = c.rows[0] as Record<string, unknown> | undefined
+      if (!row) return null
+      const [held, billed] = await Promise.all([
+        query(
+          `SELECT pi.currency_code,
+                  -- currency-safe: grouped by currency_code
+                  SUM(pi.retention_amount) AS amount, COUNT(*) AS n
+             FROM project_invoices pi
+            WHERE ${RETENTION_HELD_WHERE_SQL}
+            GROUP BY pi.currency_code ORDER BY pi.currency_code`,
+          heldParams(ctx.auth.companyId, args.contractId),
+        ),
+        query(
+          `SELECT pi.id, pi.invoice_number, pi.status, pi.currency_code, pi.gross_total AS amount
+             FROM project_invoices pi
+            WHERE pi.company_id=$1 AND pi.contract_id=$2 AND pi.is_retention_invoice
+              AND pi.status <> ALL($3::text[])
+            ORDER BY pi.created_at, pi.id`,
+          [ctx.auth.companyId, args.contractId, [...RETENTION_INVOICE_LIVE_EXCLUDED]],
+        ),
+      ])
+      return {
+        contractId: row.id,
+        dueDays: row.due_days ?? null,
+        projectClosedOn: row.closed_on ?? null,
+        dueDate: row.due_date ?? null,
+        isDue: Boolean(row.is_due),
+        held: (held.rows as Record<string, unknown>[]).map((h) => ({
+          currencyCode: String(h.currency_code).trim(),
+          amount: parseFloat(String(h.amount)),
+          invoiceCount: Number(h.n),
+        })),
+        billed: (billed.rows as Record<string, unknown>[]).map((b) => ({
+          id: b.id,
+          invoiceNumber: b.invoice_number,
+          status: b.status,
+          currencyCode: String(b.currency_code).trim(),
+          amount: parseFloat(String(b.amount)),
         })),
       }
     },
@@ -31227,6 +31307,8 @@ export const resolvers = {
         if (!r.rows[0]) throw new Error('Project not found')
       })
       const i = args.input
+      // Judged before a document number is taken (playbook #196).
+      const retentionDueDays = parseRetentionDueDays(i.retentionDueDays) ?? null
       const num = await nextDocumentNumber(ctx.auth.companyId, 'project_contract', 'CTR')
       // No method given -> fixed lump sum; a method that is given but unknown is rejected.
       const billingMethod =
@@ -31235,8 +31317,8 @@ export const resolvers = {
           : resolveContractBillingMethod(i.defaultBillingMethod)
       const r = await query(
         `INSERT INTO project_contracts (company_id,project_id,contract_number,contract_name,client_name,
-           contract_value,currency_code,default_billing_method,default_margin_pct,retention_pct,contract_date,status,created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,CURRENT_DATE,$11,$12) RETURNING *`,
+           contract_value,currency_code,default_billing_method,default_margin_pct,retention_pct,contract_date,status,created_by,retention_due_days)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,CURRENT_DATE,$11,$12,$13) RETURNING *`,
         [
           ctx.auth.companyId,
           args.projectId,
@@ -31247,9 +31329,10 @@ export const resolvers = {
           i.currencyCode ?? 'IQD',
           billingMethod,
           i.defaultMarginPct ?? 0,
-          i.retentionPct ?? 0,
+          0, // retention moved to the invoice (playbook #195)
           i.status ?? 'draft',
           ctx.auth.userId,
+          retentionDueDays,
         ],
       )
       const row = r.rows[0] as Record<string, unknown>
@@ -31262,6 +31345,7 @@ export const resolvers = {
         currencyCode: row.currency_code,
         defaultBillingMethod: row.default_billing_method,
         defaultMarginPct: parseFloat(String(row.default_margin_pct)),
+        retentionDueDays: row.retention_due_days ?? null,
         retentionPct: parseFloat(String(row.retention_pct)),
         status: row.status,
         revision: Number(row.revision ?? 1),
@@ -31285,12 +31369,18 @@ export const resolvers = {
       // Not sent -> leave the stored method alone; sent but unknown -> rejected.
       const billingMethod =
         i.defaultBillingMethod != null ? resolveContractBillingMethod(i.defaultBillingMethod) : null
+      // Left out keeps the stored days; null (or an empty box) clears them (playbook #196).
+      const retentionDueDaysEdit = parseRetentionDueDays(i.retentionDueDays)
       const r = await query(
         `UPDATE project_contracts SET contract_name=COALESCE($3,contract_name), client_name=COALESCE($4,client_name),
            contract_value=COALESCE($5,contract_value), default_billing_method=COALESCE($6,default_billing_method),
-           default_margin_pct=COALESCE($7,default_margin_pct), retention_pct=COALESCE($8,retention_pct),
-           status=COALESCE($9,status), updated_at=NOW()
+           default_margin_pct=COALESCE($7,default_margin_pct),
+           status=COALESCE($8,status),
+           retention_due_days=CASE WHEN $9::boolean THEN $10::int ELSE retention_due_days END,
+           updated_at=NOW()
          WHERE id=$1 AND company_id=$2 RETURNING *`,
+        // A contract no longer carries a retention: it is set on each invoice, and a retentionPct sent by an older browser
+        // tab is ignored (playbook #195).
         [
           args.id,
           ctx.auth.companyId,
@@ -31299,8 +31389,9 @@ export const resolvers = {
           i.contractValue ?? null,
           billingMethod,
           i.defaultMarginPct ?? null,
-          i.retentionPct ?? null,
           i.status ?? null,
+          retentionDueDaysEdit !== undefined,
+          retentionDueDaysEdit ?? null,
         ],
       )
       if (!r.rows[0]) throw new Error('Contract not found')
@@ -31314,6 +31405,7 @@ export const resolvers = {
         currencyCode: row.currency_code,
         defaultBillingMethod: row.default_billing_method,
         defaultMarginPct: parseFloat(String(row.default_margin_pct)),
+        retentionDueDays: row.retention_due_days ?? null,
         retentionPct: parseFloat(String(row.retention_pct)),
         status: row.status,
         revision: Number(row.revision ?? 1),
@@ -31331,7 +31423,8 @@ export const resolvers = {
       args: {
         id: string
         contractValue: number
-        retentionPct: number
+        // Ignored: a contract no longer carries a retention (playbook #195). Kept optional so an older tab still works.
+        retentionPct?: number | null
         endDate?: string
         changeSummary: string
         effectiveDate?: string
@@ -31359,7 +31452,7 @@ export const resolvers = {
           nextRev,
           args.contractValue,
           c.currency_code,
-          args.retentionPct,
+          c.retention_pct,
           args.endDate ?? null,
           args.changeSummary,
           args.effectiveDate ?? null,
@@ -31367,16 +31460,9 @@ export const resolvers = {
         ],
       )
       await query(
-        `UPDATE project_contracts SET contract_value=$1, retention_pct=$2, end_date=COALESCE($3,end_date),
-           revision=$4, updated_at=NOW() WHERE id=$5 AND company_id=$6`,
-        [
-          args.contractValue,
-          args.retentionPct,
-          args.endDate ?? null,
-          nextRev,
-          args.id,
-          ctx.auth.companyId,
-        ],
+        `UPDATE project_contracts SET contract_value=$1, end_date=COALESCE($2,end_date),
+           revision=$3, updated_at=NOW() WHERE id=$4 AND company_id=$5`,
+        [args.contractValue, args.endDate ?? null, nextRev, args.id, ctx.auth.companyId],
       )
 
       // Return the updated contract with its full revision history.
@@ -31397,7 +31483,8 @@ export const resolvers = {
         currencyCode: c.currency_code,
         defaultBillingMethod: c.default_billing_method,
         defaultMarginPct: parseFloat(String(c.default_margin_pct)),
-        retentionPct: args.retentionPct,
+        retentionDueDays: c.retention_due_days ?? null,
+        retentionPct: parseFloat(String(c.retention_pct ?? 0)),
         status: c.status,
         revision: nextRev,
         milestones: [],
@@ -31455,6 +31542,8 @@ export const resolvers = {
           )
 
           const lines = (i.lines as Record<string, unknown>[]) ?? []
+          // The retention is judged before a document number is taken too (playbook #195).
+          const retentionPct = parseRetentionPct(i.retentionPct)
           // Checked before a document number is taken, so a bad unit does not burn one.
           const lineUnits = lines.map((l) => normalizeInvoiceUnit(l.uom))
           lines.forEach((l, idx) => assertInvoiceLineDescription(l.description, idx + 1))
@@ -31470,22 +31559,25 @@ export const resolvers = {
           const grossTotal = subtotalBeforeTax + taxTotal
           const discountPct = Number(i.discountPct ?? 0)
           const discountAmount = Number(i.discountAmount ?? 0)
-          const discountTotal = discountAmount + (grossTotal * discountPct) / 100
-          const basePayable = Math.max(0, grossTotal - discountTotal)
           const whtApplies = Boolean(i.whtApplies ?? false)
           const whtScenario = whtApplies ? String(i.whtScenario ?? '') : null
           const whtRate = whtApplies ? Number(i.whtRate ?? 0) : 0
-          const whtAmount = whtApplies ? Math.round(basePayable * whtRate * 10000) / 10000 : 0
-          const netPayable = basePayable // AR = gross (WHT handled at payment receipt)
+          // One rule for creating and editing: net payable = (gross - discount) - retention; the withholding tax is shown and
+          // collected at payment, as before (playbook #195).
+          const {
+            retentionAmount,
+            netPayable,
+            whtAmount,
+          } = computeInvoiceTotals({ gross: grossTotal, discountPct, discountAmount, retentionPct, whtApplies, whtRate })
 
           const inv = await client.query(
             `INSERT INTO project_invoices
              (company_id,project_id,contract_id,invoice_number,billing_method,display_mode,
-              gross_total,discount_pct,discount_amount,retention_amount,net_payable,currency_code,
+              gross_total,discount_pct,discount_amount,retention_pct,retention_amount,net_payable,currency_code,
               wht_applies,wht_scenario,wht_rate,wht_amount,
               status,invoice_date,due_date,created_by,
               client_contract_no,bill_to_address,deliver_to_address,delivery_date,period_of_performance)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,0,$10,$11,$12,$13,$14,$15,'draft',NOW(),$16,$17,$18,$19,$20,$21,$22) RETURNING *`,
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$23,$24,$10,$11,$12,$13,$14,$15,'draft',NOW(),$16,$17,$18,$19,$20,$21,$22) RETURNING *`,
             [
               requireAuth(ctx).companyId,
               projectId,
@@ -31509,6 +31601,8 @@ export const resolvers = {
               header.deliverToAddress,
               header.deliveryDate,
               header.periodOfPerformance,
+              retentionPct,
+              retentionAmount,
             ],
           )
           const invId = inv.rows[0].id
@@ -31549,6 +31643,7 @@ export const resolvers = {
             grossTotal: parseFloat(String(r.gross_total)),
             discountPct: parseFloat(String(r.discount_pct ?? 0)),
             discountAmount: parseFloat(String(r.discount_amount ?? 0)),
+            retentionPct: parseFloat(String(r.retention_pct ?? 0)),
             retentionAmount: parseFloat(String(r.retention_amount ?? 0)),
             netPayable: parseFloat(String(r.net_payable)),
             currencyCode: r.currency_code ?? 'IQD',
@@ -31593,6 +31688,7 @@ export const resolvers = {
         deliverToAddress?: string | null
         deliveryDate?: string | null
         periodOfPerformance?: string | null
+        retentionPct?: number | null
       },
       ctx: GQLContext,
     ) => {
@@ -31607,6 +31703,8 @@ export const resolvers = {
       const inv = invRow.rows[0] as Record<string, unknown>
       // Validated before anything is written; only the keys that were sent change.
       const headerEdit = normalizeInvoiceHeaderInput(args as unknown as Record<string, unknown>)
+      // Retention: left out keeps the stored one, null clears it to 0, a number sets it (judged before anything is written).
+      const retentionEdit = args.retentionPct === undefined ? undefined : parseRetentionPct(args.retentionPct)
       // A unit left out keeps the stored one (undefined); anything sent is cleaned, and empty or null clears it.
       const lineUnits = (args.lines ?? []).map((l) =>
         l.uom === undefined ? undefined : normalizeInvoiceUnit(l.uom),
@@ -31704,18 +31802,39 @@ export const resolvers = {
         const newSubtotal = parseFloat(String(t.sub))
         const newGross = parseFloat(String(t.gross))
         const newMargin = parseFloat(String(t.margin))
-        const retentionAmt = parseFloat(String(inv.retention_amount ?? 0))
-        const whtAmt = parseFloat(String(inv.wht_amount ?? 0))
-        const newNetPayable = newGross - retentionAmt - whtAmt
+        // The same totals rule as creating an invoice (playbook #195): the discount counts, the retention comes off the
+        // amount payable, and the withholding tax follows the new base.
+        const newRetentionPct = retentionEdit ?? Number(inv.retention_pct ?? 0)
+        const totals2 = computeInvoiceTotals({
+          gross: newGross,
+          discountPct: Number(inv.discount_pct ?? 0),
+          discountAmount: Number(inv.discount_amount ?? 0),
+          retentionPct: newRetentionPct,
+          whtApplies: Boolean(inv.wht_applies),
+          whtRate: Number(inv.wht_rate ?? 0),
+        })
+        const whtAmt = totals2.whtAmount
+        const newNetPayable = totals2.netPayable
 
         const headerSets: string[] = [
           `subtotal=$1`,
           `margin_total=$2`,
           `gross_total=$3`,
           `net_payable=$4`,
+          `retention_pct=$5`,
+          `retention_amount=$6`,
+          `wht_amount=$7`,
           `updated_at=NOW()`,
         ]
-        const headerParams: unknown[] = [newSubtotal, newMargin, newGross, newNetPayable]
+        const headerParams: unknown[] = [
+          newSubtotal,
+          newMargin,
+          newGross,
+          newNetPayable,
+          newRetentionPct,
+          totals2.retentionAmount,
+          whtAmt,
+        ]
         if (args.invoiceDate) {
           headerSets.push(`invoice_date=$${headerParams.length + 1}`)
           headerParams.push(args.invoiceDate)
@@ -31780,7 +31899,7 @@ export const resolvers = {
 
       // Re-fetch and return full invoice shape
       const updated = await query(
-        `SELECT pi.*, p.code AS project_code, p.name AS project_name, pc.contract_number, pc.client_name, pc.retention_pct,
+        `SELECT pi.*, p.code AS project_code, p.name AS project_name, pc.contract_number, pc.client_name,
                 co.name AS company_name, co.legal_name AS company_legal_name, co.country_code AS company_country,
                 co.stamp_image AS company_stamp, co.letterhead_image AS company_letterhead,
                 co.address AS company_address, co.phone AS company_phone, co.email AS company_email,
@@ -31815,6 +31934,8 @@ export const resolvers = {
         billingMethod: u.billing_method,
         displayMode: u.display_mode,
         grossTotal: parseFloat(String(u.gross_total)),
+        discountPct: parseFloat(String(u.discount_pct ?? 0)),
+        discountAmount: parseFloat(String(u.discount_amount ?? 0)),
         retentionAmount: parseFloat(String(u.retention_amount)),
         netPayable: parseFloat(String(u.net_payable)),
         whtApplies: Boolean(u.wht_applies ?? false),
@@ -31876,8 +31997,16 @@ export const resolvers = {
       if (curStatus === 'issued' || curStatus === 'partial' || curStatus === 'paid') {
         throw new Error('Issued or paid invoices cannot be voided — raise a credit note instead')
       }
+      // A voided retention invoice frees the retention it billed, in the same statement (playbook #196).
       const r = await query(
-        `UPDATE project_invoices SET status='void', void_reason=$3, updated_at=NOW() WHERE id=$1 AND company_id=$2 RETURNING *`,
+        `WITH v AS (
+           UPDATE project_invoices SET status='void', void_reason=$3, updated_at=NOW()
+            WHERE id=$1 AND company_id=$2 RETURNING *
+         ), freed AS (
+           UPDATE project_invoices SET retention_billed_invoice_id=NULL, updated_at=NOW()
+            WHERE retention_billed_invoice_id IN (SELECT id FROM v) AND company_id=$2
+         )
+         SELECT * FROM v`,
         [args.id, ctx.auth.companyId, args.reason ?? null],
       )
       if (!r.rows[0]) throw new Error('Invoice not found')
@@ -31898,6 +32027,166 @@ export const resolvers = {
         lines: [],
         payments: [],
       }
+    },
+
+    // Bills the retention held on a contract's issued invoices, one invoice per currency (migration 361, playbook #196).
+    // Any time: the due date is a reminder, not a gate (the user's rule). The new invoices are DRAFTS.
+    createRetentionInvoices: async (_: unknown, args: { contractId: string }, ctx: GQLContext) => {
+      if (!ctx.auth) throw new Error('Unauthorized')
+      await requirePermGW(ctx.auth, 'projects.invoices.edit', 'edit')
+      const auth = ctx.auth
+      const created = await withTransaction(
+        { companyId: auth.companyId, userId: auth.userId, role: auth.role },
+        async (client) => {
+          const run = (sql: string, params?: unknown[]) =>
+            client.query(sql, params) as Promise<{ rows: Record<string, unknown>[] }>
+          // The contract row is the lock: two people pressing the button together bill the retention once.
+          const contract = await client.query(
+            `SELECT id, project_id FROM project_contracts WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+            [args.contractId, auth.companyId],
+          )
+          if (!contract.rows[0]) throw new Error('Contract not found')
+          const projectId = (contract.rows[0] as Record<string, unknown>).project_id
+          const held = await loadHeldRetentionInvoices(run, auth.companyId, args.contractId, true)
+          if (held.length === 0)
+            throw new Error(
+              'There is no retention to bill: none is held on this contract\'s issued invoices, or it has all been billed already.',
+            )
+          const headerSource = await client.query(INVOICE_HEADER_DEFAULTS_SQL, [
+            args.contractId,
+            auth.companyId,
+          ])
+          const header = invoiceHeaderForCreate({}, (headerSource.rows[0] ?? {}) as Record<string, unknown>)
+          const termsDays = Number(
+            (
+              await client.query(
+                `SELECT COALESCE((SELECT default_payment_terms_days FROM system_configuration WHERE company_id=$1), 30) AS d`,
+                [auth.companyId],
+              )
+            ).rows[0]!.d,
+          )
+          const out: Record<string, unknown>[] = []
+          for (const group of groupByCurrency(held)) {
+            const ids = group.rows.map((r) => String(r.id))
+            const sum = await client.query(
+              `-- currency-safe: one currency group
+               SELECT COALESCE(SUM(retention_amount), 0)::text AS s FROM project_invoices WHERE id = ANY($1::uuid[])`,
+              [ids],
+            )
+            const gross = Number((sum.rows[0] as Record<string, unknown>).s)
+            const wht = agreedWht(group.rows)
+            const totals = computeInvoiceTotals({
+              gross,
+              discountPct: 0,
+              discountAmount: 0,
+              retentionPct: 0,
+              whtApplies: wht.applies,
+              whtRate: wht.rate,
+            })
+            const lastSource = group.rows[group.rows.length - 1]!
+            const num = await nextDocumentNumber(auth.companyId, 'project_invoice', 'INV')
+            const inv = await client.query(
+              `INSERT INTO project_invoices
+                 (company_id,project_id,contract_id,invoice_number,billing_method,display_mode,
+                  gross_total,discount_pct,discount_amount,retention_pct,retention_amount,net_payable,currency_code,
+                  wht_applies,wht_scenario,wht_rate,wht_amount,
+                  status,invoice_date,due_date,created_by,
+                  client_contract_no,bill_to_address,deliver_to_address,delivery_date,period_of_performance,
+                  is_retention_invoice,bank_account_id,payment_type)
+               VALUES ($1,$2,$3,$4,'fixed_lump_sum','detailed',$5,0,0,0,0,$6,$7,$8,$9,$10,$11,
+                  'draft',NOW(),CURRENT_DATE + $12::int,$13,$14,$15,$16,$17,$18,true,$19,$20)
+               RETURNING *`,
+              [
+                auth.companyId,
+                projectId,
+                args.contractId,
+                num,
+                gross,
+                totals.netPayable,
+                group.currencyCode,
+                wht.applies,
+                wht.scenario,
+                wht.rate,
+                totals.whtAmount,
+                termsDays,
+                auth.userId,
+                header.clientContractNo,
+                header.billToAddress,
+                header.deliverToAddress,
+                header.deliveryDate,
+                header.periodOfPerformance,
+                lastSource.bank_account_id ?? null,
+                lastSource.payment_type ?? 'wire_transfer',
+              ],
+            )
+            const invId = String((inv.rows[0] as Record<string, unknown>).id)
+            for (let idx = 0; idx < group.rows.length; idx++) {
+              const src = group.rows[idx]!
+              await client.query(
+                `INSERT INTO project_invoice_lines
+                   (invoice_id,line_number,description,source_type,qty,unit_cost,subtotal,margin_pct,margin_amount,tax_pct,tax_amount,line_total,source_id,uom)
+                 VALUES ($1,$2,$3,'manual',1,$4,$4,0,0,0,0,$4,$5,NULL)`,
+                [invId, idx + 1, retentionLineDescription(src), src.retention_amount, src.id],
+              )
+            }
+            // Mark what was billed: the rows are locked, so this must touch every one of them.
+            const marked = await client.query(
+              `UPDATE project_invoices SET retention_billed_invoice_id=$1, updated_at=NOW()
+                WHERE id = ANY($2::uuid[]) AND company_id=$3 AND retention_billed_invoice_id IS NULL`,
+              [invId, ids, auth.companyId],
+            )
+            if (marked.rowCount !== ids.length)
+              throw new Error('The retention changed while it was being billed. Please try again.')
+            await client.query(
+              `INSERT INTO audit_log (user_id, company_id, action, table_name, record_id, old_values, new_values)
+               VALUES ($1,$2,'CREATE','project_invoices',$3,NULL,$4::jsonb)`,
+              [
+                auth.userId,
+                auth.companyId,
+                invId,
+                JSON.stringify({
+                  retention_invoice: true,
+                  contract_id: args.contractId,
+                  currency_code: group.currencyCode,
+                  amount: gross,
+                  source_invoices: ids,
+                }),
+              ],
+            )
+            const r = inv.rows[0] as Record<string, unknown>
+            out.push({
+              id: r.id,
+              invoiceNumber: r.invoice_number,
+              billingMethod: r.billing_method,
+              displayMode: r.display_mode,
+              grossTotal: parseFloat(String(r.gross_total)),
+              discountPct: 0,
+              discountAmount: 0,
+              retentionPct: 0,
+              retentionAmount: 0,
+              netPayable: parseFloat(String(r.net_payable)),
+              currencyCode: r.currency_code,
+              whtApplies: Boolean(r.wht_applies),
+              whtScenario: r.wht_scenario ?? null,
+              whtRate: parseFloat(String(r.wht_rate ?? 0)),
+              whtAmount: parseFloat(String(r.wht_amount ?? 0)),
+              status: r.status,
+              invoiceDate: r.invoice_date,
+              dueDate: r.due_date,
+              paymentType: r.payment_type ?? 'wire_transfer',
+              bankAccountId: r.bank_account_id ?? null,
+              isRetentionInvoice: true,
+              ...header,
+              lines: [],
+              payments: [],
+            })
+          }
+          return out
+        },
+      )
+      for (const inv of created)
+        void publishEntityChanged(auth.companyId, 'project_invoice', String(inv.id), 'created')
+      return created
     },
 
     // ── HR Mutations ─────────────────────────────────────────────

@@ -2646,26 +2646,25 @@ export type ProjectContractsQueryVariables = Exact<{
 }>;
 
 
-export type ProjectContractsQuery = { projectContracts: Array<{ id: string, projectId: string, projectCode: string, projectName: string, contractNumber: string, contractName: string, clientName: string, contractValue: number, currencyCode: string, defaultBillingMethod: string, retentionPct: number, status: string, revision: number, totalInvoiced: number, totalPaid: number, outstanding: number, milestones: Array<{ id: string, name: string, sequence: number, billableAmount: number, currencyCode: string, status: string, reachedAt: string | null }>, invoices: Array<{ id: string, invoiceNumber: string, billingMethod: string, grossTotal: number, netPayable: number, status: string, invoiceDate: string, dueDate: string }>, revisions: Array<{ id: string, revision: number, contractValue: number, currencyCode: string, retentionPct: number, endDate: string | null, changeSummary: string, effectiveDate: string | null, createdByName: string | null, createdAt: string }> }> };
+export type ProjectContractsQuery = { projectContracts: Array<{ id: string, projectId: string, projectCode: string, projectName: string, contractNumber: string, contractName: string, clientName: string, contractValue: number, currencyCode: string, defaultBillingMethod: string, retentionDueDays: number | null, status: string, revision: number, totalInvoiced: number, totalPaid: number, outstanding: number, milestones: Array<{ id: string, name: string, sequence: number, billableAmount: number, currencyCode: string, status: string, reachedAt: string | null }>, invoices: Array<{ id: string, invoiceNumber: string, billingMethod: string, grossTotal: number, netPayable: number, status: string, invoiceDate: string, dueDate: string }>, revisions: Array<{ id: string, revision: number, contractValue: number, currencyCode: string, endDate: string | null, changeSummary: string, effectiveDate: string | null, createdByName: string | null, createdAt: string }> }> };
 
 export type ReviseContractMutationVariables = Exact<{
   id: string | number;
   contractValue: number;
-  retentionPct: number;
   endDate?: string | null | undefined;
   changeSummary: string;
   effectiveDate?: string | null | undefined;
 }>;
 
 
-export type ReviseContractMutation = { reviseContract: { id: string, revision: number, contractValue: number, retentionPct: number, revisions: Array<{ id: string, revision: number, contractValue: number, currencyCode: string, retentionPct: number, endDate: string | null, changeSummary: string, effectiveDate: string | null, createdByName: string | null, createdAt: string }> } };
+export type ReviseContractMutation = { reviseContract: { id: string, revision: number, contractValue: number, revisions: Array<{ id: string, revision: number, contractValue: number, currencyCode: string, endDate: string | null, changeSummary: string, effectiveDate: string | null, createdByName: string | null, createdAt: string }> } };
 
 export type ProjectContractQueryVariables = Exact<{
   id: string | number;
 }>;
 
 
-export type ProjectContractQuery = { projectContract: { id: string, contractNumber: string, contractName: string, clientName: string, contractValue: number, currencyCode: string, defaultBillingMethod: string, defaultMarginPct: number, retentionPct: number, status: string, totalInvoiced: number, totalPaid: number, outstanding: number, milestones: Array<{ id: string, name: string, sequence: number, billableAmount: number, currencyCode: string, status: string, reachedAt: string | null }>, invoices: Array<{ id: string, invoiceNumber: string, billingMethod: string, displayMode: string, grossTotal: number, retentionAmount: number, netPayable: number, status: string, invoiceDate: string, dueDate: string, lines: Array<{ id: string, lineNumber: number, description: string, sourceType: string, qty: number, unitCost: number, subtotal: number, marginPct: number, marginAmount: number, taxPct: number, taxAmount: number, lineTotal: number }>, payments: Array<{ id: string, paymentDate: string, amount: number, paymentReference: string | null, paymentMethod: string | null }> }> } | null };
+export type ProjectContractQuery = { projectContract: { id: string, contractNumber: string, contractName: string, clientName: string, contractValue: number, currencyCode: string, defaultBillingMethod: string, defaultMarginPct: number, retentionDueDays: number | null, status: string, totalInvoiced: number, totalPaid: number, outstanding: number, milestones: Array<{ id: string, name: string, sequence: number, billableAmount: number, currencyCode: string, status: string, reachedAt: string | null }>, invoices: Array<{ id: string, invoiceNumber: string, billingMethod: string, displayMode: string, grossTotal: number, retentionAmount: number, netPayable: number, status: string, invoiceDate: string, dueDate: string, lines: Array<{ id: string, lineNumber: number, description: string, sourceType: string, qty: number, unitCost: number, subtotal: number, marginPct: number, marginAmount: number, taxPct: number, taxAmount: number, lineTotal: number }>, payments: Array<{ id: string, paymentDate: string, amount: number, paymentReference: string | null, paymentMethod: string | null }> }> } | null };
 
 export type ProjectInvoicesQueryVariables = Exact<{
   projectId?: string | number | null | undefined;
@@ -2681,7 +2680,7 @@ export type ProjectInvoiceQueryVariables = Exact<{
 }>;
 
 
-export type ProjectInvoiceQuery = { projectInvoice: { id: string, invoiceNumber: string, billingMethod: string, displayMode: string, grossTotal: number, retentionAmount: number, netPayable: number, whtApplies: boolean, whtScenario: string | null, whtRate: number, whtAmount: number, status: string, invoiceDate: string, dueDate: string, currencyCode: string, bankAccountId: string | null, paymentType: string, projectCode: string | null, projectName: string | null, contractNumber: string | null, clientName: string | null, retentionPct: number | null, companyName: string | null, companyLegalName: string | null, companyCountry: string | null, companyStampImage: string | null, companyLetterheadImage: string | null, companyAddress: string | null, companyPhone: string | null, companyEmail: string | null, companyBranchName: string | null, companyBranchAddress: string | null, companyBranchCity: string | null, companyBranchPhone: string | null, paymentTermsDays: number | null, verificationToken: string | null, clientContractNo: string | null, billToAddress: string | null, deliverToAddress: string | null, deliveryDate: string | null, periodOfPerformance: string | null, rejectionReason: string | null, rejectedAt: string | null, rejectedByName: string | null, printAttachment: { id: string, fileId: string, filename: string, mimeType: string, sizeBytes: number, uploadedAt: string | null } | null, headerFlags: Array<{ field: string, reason: string, flaggedAt: string | null, flaggedByName: string | null, addressedAt: string | null, resolvedAt: string | null }> | null, lines: Array<{ id: string, lineNumber: number, description: string, sourceType: string, qty: number, uom: string | null, unitCost: number, subtotal: number, marginPct: number, marginAmount: number, taxPct: number, taxAmount: number, lineTotal: number, flagReason: string | null, flaggedAt: string | null, flaggedByName: string | null, flagAddressedAt: string | null, flagResolvedAt: string | null }>, payments: Array<{ id: string, paymentDate: string, amount: number, paymentReference: string | null, paymentMethod: string | null }> } | null };
+export type ProjectInvoiceQuery = { projectInvoice: { id: string, invoiceNumber: string, billingMethod: string, displayMode: string, grossTotal: number, retentionAmount: number, netPayable: number, whtApplies: boolean, whtScenario: string | null, whtRate: number, whtAmount: number, status: string, invoiceDate: string, dueDate: string, currencyCode: string, bankAccountId: string | null, paymentType: string, projectCode: string | null, projectName: string | null, contractNumber: string | null, clientName: string | null, retentionPct: number | null, isRetentionInvoice: boolean | null, retentionBilledInvoiceId: string | null, retentionBilledInvoiceNumber: string | null, retentionDueDate: string | null, retentionDueDays: number | null, companyName: string | null, companyLegalName: string | null, companyCountry: string | null, companyStampImage: string | null, companyLetterheadImage: string | null, companyAddress: string | null, companyPhone: string | null, companyEmail: string | null, companyBranchName: string | null, companyBranchAddress: string | null, companyBranchCity: string | null, companyBranchPhone: string | null, paymentTermsDays: number | null, verificationToken: string | null, clientContractNo: string | null, billToAddress: string | null, deliverToAddress: string | null, deliveryDate: string | null, periodOfPerformance: string | null, rejectionReason: string | null, rejectedAt: string | null, rejectedByName: string | null, printAttachment: { id: string, fileId: string, filename: string, mimeType: string, sizeBytes: number, uploadedAt: string | null } | null, headerFlags: Array<{ field: string, reason: string, flaggedAt: string | null, flaggedByName: string | null, addressedAt: string | null, resolvedAt: string | null }> | null, lines: Array<{ id: string, lineNumber: number, description: string, sourceType: string, qty: number, uom: string | null, unitCost: number, subtotal: number, marginPct: number, marginAmount: number, taxPct: number, taxAmount: number, lineTotal: number, flagReason: string | null, flaggedAt: string | null, flaggedByName: string | null, flagAddressedAt: string | null, flagResolvedAt: string | null }>, payments: Array<{ id: string, paymentDate: string, amount: number, paymentReference: string | null, paymentMethod: string | null }> } | null };
 
 export type ProjectInvoiceDefaultsQueryVariables = Exact<{
   contractId: string | number;
@@ -2740,6 +2739,7 @@ export type UpdateProjectInvoiceMutationVariables = Exact<{
   deliverToAddress?: string | null | undefined;
   deliveryDate?: string | null | undefined;
   periodOfPerformance?: string | null | undefined;
+  retentionPct?: number | null | undefined;
 }>;
 
 
@@ -2752,6 +2752,20 @@ export type VoidProjectInvoiceMutationVariables = Exact<{
 
 
 export type VoidProjectInvoiceMutation = { voidProjectInvoice: { id: string, status: string } };
+
+export type ContractRetentionQueryVariables = Exact<{
+  contractId: string | number;
+}>;
+
+
+export type ContractRetentionQuery = { contractRetention: { contractId: string, dueDays: number | null, projectClosedOn: string | null, dueDate: string | null, isDue: boolean, held: Array<{ currencyCode: string, amount: number, invoiceCount: number }>, billed: Array<{ id: string, invoiceNumber: string, status: string, currencyCode: string, amount: number }> } | null };
+
+export type CreateRetentionInvoicesMutationVariables = Exact<{
+  contractId: string | number;
+}>;
+
+
+export type CreateRetentionInvoicesMutation = { createRetentionInvoices: Array<{ id: string, invoiceNumber: string, status: string, currencyCode: string, grossTotal: number }> };
 
 export type ReachMilestoneMutationVariables = Exact<{
   contractId: string | number;

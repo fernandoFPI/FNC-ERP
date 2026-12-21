@@ -123,6 +123,7 @@
     projectContract(id: ID!): ProjectContract
     projectInvoices(projectId: ID, contractId: ID, status: String): [ProjectInvoice!]!
     projectInvoice(id: ID!): ProjectInvoice
+    contractRetention(contractId: ID!): ContractRetention
     projectInvoiceDefaults(contractId: ID!): ProjectInvoiceHeaderDefaults!
     materialIssues(projectId: ID, status: String, poId: ID, requisitionId: ID, receiptNumber: String): [MaterialIssue!]!
     materialIssue(id: ID!): MaterialIssue
@@ -1353,6 +1354,7 @@
     defaultBillingMethod: String!
     defaultMarginPct: Float!
     retentionPct: Float!
+    retentionDueDays: Int
     status: String!
     revision: Int!
     milestones: [ProjectMilestone!]!
@@ -1449,6 +1451,12 @@
     # The picture or PDF printed after the invoice's last page, or null. Nullable on purpose: it is read by its own
     # query and must never null the whole invoice (see headerFlags). Not on the public verification page.
     printAttachment: ProjectInvoicePrintAttachment
+    # Retention billed later (migration 361): nullable on purpose, only the invoice page query fills them.
+    isRetentionInvoice: Boolean
+    retentionBilledInvoiceId: ID
+    retentionBilledInvoiceNumber: String
+    retentionDueDate: String
+    retentionDueDays: Int
     lines: [ProjectInvoiceLine!]!
     payments: [InvoicePayment!]!
   }
@@ -4571,10 +4579,11 @@
     removeProjectTeamMember(projectId: ID!, memberId: ID!): Boolean!
     createProjectContract(projectId: ID!, input: ProjectContractInput!): ProjectContract!
     updateProjectContract(id: ID!, input: ProjectContractInput!): ProjectContract!
-    reviseContract(id: ID!, contractValue: Float!, retentionPct: Float!, endDate: String, changeSummary: String!, effectiveDate: String): ProjectContract!
+    reviseContract(id: ID!, contractValue: Float!, retentionPct: Float, endDate: String, changeSummary: String!, effectiveDate: String): ProjectContract!
     createProjectInvoice(contractId: ID!, input: ProjectInvoiceInput!): ProjectInvoice!
-    updateProjectInvoice(id: ID!, invoiceDate: String, dueDate: String, currencyCode: String, lines: [InvoiceLineEditInput!], clientContractNo: String, billToAddress: String, deliverToAddress: String, deliveryDate: String, periodOfPerformance: String): ProjectInvoice!
+    updateProjectInvoice(id: ID!, invoiceDate: String, dueDate: String, currencyCode: String, lines: [InvoiceLineEditInput!], clientContractNo: String, billToAddress: String, deliverToAddress: String, deliveryDate: String, periodOfPerformance: String, retentionPct: Float): ProjectInvoice!
     voidProjectInvoice(id: ID!, reason: String): ProjectInvoice!
+    createRetentionInvoices(contractId: ID!): [ProjectInvoice!]!
   }
 
   input InvoiceLineEditInput {
@@ -4586,6 +4595,30 @@
     unitCost: Float
   }
 
+  type RetentionAmount {
+    currencyCode: String!
+    amount: Float!
+    invoiceCount: Int!
+  }
+
+  type RetentionInvoiceRef {
+    id: ID!
+    invoiceNumber: String!
+    status: String!
+    currencyCode: String!
+    amount: Float!
+  }
+
+  type ContractRetention {
+    contractId: ID!
+    dueDays: Int
+    projectClosedOn: String
+    dueDate: String
+    isDue: Boolean!
+    held: [RetentionAmount!]!
+    billed: [RetentionInvoiceRef!]!
+  }
+
   input ProjectContractInput {
     contractName: String!
     clientName: String!
@@ -4594,6 +4627,7 @@
     defaultBillingMethod: String
     defaultMarginPct: Float
     retentionPct: Float
+    retentionDueDays: Int
     status: String
   }
 
@@ -4607,6 +4641,8 @@
     whtApplies: Boolean
     whtScenario: String
     whtRate: Float
+    # The retention held back on this invoice, as a fraction (0.1 = 10%); left out means none (playbook #195).
+    retentionPct: Float
     clientContractNo: String
     billToAddress: String
     deliverToAddress: String

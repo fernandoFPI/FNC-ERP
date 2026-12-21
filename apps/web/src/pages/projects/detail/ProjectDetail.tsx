@@ -236,6 +236,8 @@ import { ProjectStatusBar } from '../../../components/projects/ProjectStatusBar'
 import { TeamReadyPrompt } from '../../../components/projects/TeamReadyPrompt'
 import { titleFromFilename } from '../../../lib/titleFromFilename'
 import { ContractFilesCard } from '../../../components/projects/ContractFilesCard'
+import { ContractRetentionCard } from '../../../components/projects/ContractRetentionCard'
+import { parseRetentionDaysText, retentionDaysText } from '../../../lib/retentionDays'
 import { StageEditDrawer } from '../../../components/projects/StageEditDrawer'
 import { formatCurrency } from '../../../lib/format'
 import { api } from '../../../lib/axios'
@@ -2644,6 +2646,8 @@ export default function ProjectDetail() {
                     isAdmin={isAdmin}
                     canOpenInvoices={can('projects.invoices.view')}
                     canEditFiles={canEdit.contracts}
+                    canViewRetention={can('projects.invoices.view')}
+                    canIssueRetention={can('projects.invoices.edit')}
                     onReachMilestone={(contractId, milestoneId) =>
                       void reachMilestone({ variables: { contractId, milestoneId } })
                     }
@@ -21170,7 +21174,6 @@ interface ContractRevision {
   revision: number
   contractValue: number
   currencyCode: string
-  retentionPct: number
   endDate: string | null
   changeSummary: string
   effectiveDate: string | null
@@ -21185,7 +21188,8 @@ interface ProjectContract {
   contractValue: number
   currencyCode: string
   defaultBillingMethod: string
-  retentionPct: number
+  /** Days after the project closes that the retention falls due; null when no date is set. */
+  retentionDueDays?: number | null
   status: string
   revision: number
   totalInvoiced: number
@@ -21220,6 +21224,10 @@ interface ContractMgmtProps {
   canOpenInvoices?: boolean
   /** Whether the caller may attach and remove contract files (Manage Contracts); the server checks it again. */
   canEditFiles?: boolean
+  /** Show the Retention section (projects.invoices.view): what is held, when it falls due, what was billed (playbook #196). */
+  canViewRetention?: boolean
+  /** Whether the caller may issue the retention invoice (projects.invoices.edit); the server checks it again. */
+  canIssueRetention?: boolean
   onReachMilestone: (contractId: string, milestoneId: string) => void
   onCreateMilestone: (contractId: string, input: Record<string, unknown>) => void
   onUpdateMilestone: (id: string, input: Record<string, unknown>) => void
@@ -21229,7 +21237,6 @@ interface ContractMgmtProps {
   onReviseContract: (v: {
     id: string
     contractValue: number
-    retentionPct: number
     endDate?: string
     changeSummary: string
     effectiveDate?: string
@@ -21321,6 +21328,8 @@ export function ContractManagementTab({
   isAdmin,
   canOpenInvoices = false,
   canEditFiles = false,
+  canViewRetention = false,
+  canIssueRetention = false,
   onReachMilestone,
   onCreateMilestone,
   onUpdateMilestone,
@@ -21362,13 +21371,12 @@ export function ContractManagementTab({
     contractValue: '',
     currencyCode: projectCurrency ?? 'USD',
     defaultBillingMethod: DEFAULT_CONTRACT_BILLING_METHOD,
-    retentionPct: '10',
+    retentionDueDays: '',
     status: 'draft',
   })
   const [reviseModal, setReviseModal] = React.useState<{ contract: ProjectContract } | null>(null)
   const [reviseForm, setReviseForm] = React.useState({
     contractValue: '',
-    retentionPct: '',
     effectiveDate: '',
     changeSummary: '',
   })
@@ -21377,7 +21385,6 @@ export function ContractManagementTab({
     setReviseModal({ contract: c })
     setReviseForm({
       contractValue: String(c.contractValue),
-      retentionPct: String(c.retentionPct),
       effectiveDate: '',
       changeSummary: '',
     })
@@ -21391,7 +21398,6 @@ export function ContractManagementTab({
     onReviseContract({
       id: reviseModal.contract.id,
       contractValue: Number(reviseForm.contractValue) || 0,
-      retentionPct: Number(reviseForm.retentionPct) || 0,
       changeSummary: reviseForm.changeSummary.trim(),
       effectiveDate: reviseForm.effectiveDate || undefined,
     })
@@ -21469,7 +21475,7 @@ export function ContractManagementTab({
       contractValue: '',
       currencyCode: projectCurrency ?? 'USD',
       defaultBillingMethod: DEFAULT_CONTRACT_BILLING_METHOD,
-      retentionPct: '10',
+      retentionDueDays: '',
       status: 'draft',
     })
     setContractModal({ mode: 'create' })
@@ -21481,7 +21487,7 @@ export function ContractManagementTab({
       contractValue: c.contractValue.toString(),
       currencyCode: c.currencyCode,
       defaultBillingMethod: c.defaultBillingMethod,
-      retentionPct: c.retentionPct.toString(),
+      retentionDueDays: retentionDaysText(c.retentionDueDays),
       status: c.status,
     })
     setContractModal({ mode: 'edit', contract: c })
@@ -21494,7 +21500,8 @@ export function ContractManagementTab({
       contractValue: Number(cForm.contractValue),
       currencyCode: cForm.currencyCode,
       defaultBillingMethod: cForm.defaultBillingMethod,
-      retentionPct: Number(cForm.retentionPct),
+      // Empty box: no due date (null clears it on an edit); the server judges the number again.
+      retentionDueDays: parseRetentionDaysText(cForm.retentionDueDays),
       status: cForm.status,
     }
     if (contractModal.mode === 'create') {
@@ -21504,8 +21511,12 @@ export function ContractManagementTab({
     }
     setContractModal(null)
   }
+  const retentionDaysValid = parseRetentionDaysText(cForm.retentionDueDays) !== undefined
   const contractFormValid =
-    cForm.contractName.trim() && cForm.contractValue && Number(cForm.contractValue) > 0
+    cForm.contractName.trim() &&
+    cForm.contractValue &&
+    Number(cForm.contractValue) > 0 &&
+    retentionDaysValid
 
   const inputStyle: React.CSSProperties = {
     width: '100%',
@@ -21620,18 +21631,6 @@ export function ContractManagementTab({
                   }}
                 >{t('proj.detail.vsRev', { value: delta > 0 ? '+' : '', value2: fmt(delta, c.currencyCode), revision: c.revision })}</div>
               )}
-            </div>
-            <div>
-              <label style={labelStyle}>{t('proj.detail.retention')}</label>
-              <input
-                type="number"
-                min={0}
-                max={100}
-                step="0.5"
-                value={reviseForm.retentionPct}
-                onChange={(e) => { setReviseForm((f) => ({ ...f, retentionPct: e.target.value })); }}
-                style={inputStyle}
-              />
             </div>
           </div>
           <div style={{ marginBottom: '12px' }}>
@@ -21818,16 +21817,33 @@ export function ContractManagementTab({
               </select>
             </div>
             <div>
-              <label style={labelStyle}>{t('proj.detail.retention')}</label>
+              <label style={labelStyle} htmlFor="contract-retention-due-days">
+                {t('proj.detail.retentionDueDays')}
+              </label>
               <input
+                id="contract-retention-due-days"
                 type="number"
                 min={0}
-                max={100}
-                step="0.5"
-                value={cForm.retentionPct}
-                onChange={(e) => { setCForm((f) => ({ ...f, retentionPct: e.target.value })); }}
-                style={inputStyle}
+                max={3650}
+                step={1}
+                value={cForm.retentionDueDays}
+                onChange={(e) => {
+                  setCForm((f) => ({ ...f, retentionDueDays: e.target.value }))
+                }}
+                style={{ ...inputStyle, ...(retentionDaysValid ? {} : { borderColor: th.danger }) }}
+                placeholder="365"
               />
+              <div
+                style={{
+                  fontSize: '11px',
+                  color: retentionDaysValid ? th.textSecondary : th.danger,
+                  marginTop: '4px',
+                }}
+              >
+                {retentionDaysValid
+                  ? t('proj.detail.retentionDueDaysHint')
+                  : t('proj.detail.retentionDueDaysInvalid')}
+              </div>
             </div>
           </div>
           <div style={{ marginBottom: '20px' }}>
@@ -22070,7 +22086,7 @@ export function ContractManagementTab({
             <div
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(3, 1fr)',
+                gridTemplateColumns: 'repeat(2, 1fr)',
                 gap: '12px',
                 marginTop: '12px',
                 fontSize: '12px',
@@ -22080,10 +22096,6 @@ export function ContractManagementTab({
               <div>
                 <span style={{ fontWeight: 600 }}>{t('proj.detail.billingMethod2')} </span>
                 {selectedContract.defaultBillingMethod.replace(/_/g, ' ')}
-              </div>
-              <div>
-                <span style={{ fontWeight: 600 }}>{t('proj.detail.retention2')} </span>
-                {selectedContract.retentionPct}%
               </div>
               <div>
                 <span style={{ fontWeight: 600 }}>{t('proj.detail.currency2')} </span>
@@ -22107,6 +22119,15 @@ export function ContractManagementTab({
               },
               // no count here: the files are read only when this section is open
               { key: 'documents', label: t('proj.detail.contractDocuments'), count: 0 },
+              ...(canViewRetention
+                ? [
+                    {
+                      key: 'retention' as const,
+                      label: t('proj.detail.contractRetention'),
+                      count: 0,
+                    },
+                  ]
+                : []),
             ]}
             primaryKeys={['milestones', 'invoices', 'revisions', 'documents', 'retention']}
             active={section}
@@ -22121,6 +22142,16 @@ export function ContractManagementTab({
               contractId={selectedContract.id}
               contractStatus={selectedContract.status}
               canEdit={canEditFiles}
+            />
+          )}
+
+          {/* Retention: held, due, billed, and the button that bills it (playbook #196) */}
+          {section === 'retention' && canViewRetention && (
+            <ContractRetentionCard
+              key={selectedContract.id}
+              contractId={selectedContract.id}
+              canIssue={canIssueRetention}
+              canOpenInvoices={canOpenInvoices}
             />
           )}
 
@@ -22168,7 +22199,6 @@ export function ContractManagementTab({
                   current: rv.revision === selectedContract.revision,
                   meta: [
                     { label: t('proj.detail.value'), value: fmt(rv.contractValue, rv.currencyCode) },
-                    { label: t('proj.detail.retention3'), value: `${rv.retentionPct}%` },
                     ...(rv.effectiveDate ? [{ label: t('proj.detail.effective'), value: rv.effectiveDate }] : []),
                   ],
                 }))}

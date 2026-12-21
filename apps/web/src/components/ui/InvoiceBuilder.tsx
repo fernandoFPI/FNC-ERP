@@ -10,6 +10,7 @@ import { Select } from './Select'
 import { AmountDisplay } from './AmountDisplay'
 import { UnitSelect } from './UnitSelect'
 import { DEFAULT_INVOICE_UNIT } from '../../lib/invoiceUnits'
+import { formatRetentionPct, parseRetentionText } from '../../lib/invoiceRetention'
 import {
   InvoiceHeaderFields,
   EMPTY_INVOICE_HEADER,
@@ -38,6 +39,8 @@ export interface InvoiceBuilderResult {
   wht_applies: boolean
   wht_scenario: 'client_withholds' | 'fnc_pays' | null
   wht_rate: number
+  /** The retention held back, as a fraction (0.1 = 10%). 0 for none. */
+  retention_pct: number
   /** The invoice header block, or null when nobody touched it (the server then fills it from the project). */
   header: InvoiceHeaderValues | null
 }
@@ -107,6 +110,7 @@ export function InvoiceBuilder({
     'client_withholds',
   )
   const [whtRatePct, setWhtRatePct] = useState('3')
+  const [retentionPctText, setRetentionPctText] = useState('0')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [header, setHeader] = useState<InvoiceHeaderValues>(headerDefaults ?? EMPTY_INVOICE_HEADER)
@@ -133,6 +137,7 @@ export function InvoiceBuilder({
     setWhtApplies(false)
     setWhtScenario('client_withholds')
     setWhtRatePct('3')
+    setRetentionPctText('0')
     setError(null)
   }
 
@@ -201,6 +206,10 @@ export function InvoiceBuilder({
   const grossTotal = subtotal + tax
   const discountValue = discountAmount + (grossTotal * discountPct) / 100
   const total = Math.max(0, grossTotal - discountValue)
+  // Retention is held back from what is payable now; the tax is still worked out on the amount before it.
+  const retentionRate = parseRetentionText(retentionPctText)
+  const retentionAmount = Math.round(total * (retentionRate ?? 0) * 100) / 100
+  const netPayable = Math.max(0, total - retentionAmount)
   const whtRate = whtApplies ? parseFloat(whtRatePct || '0') / 100 : 0
   const whtAmount = whtApplies ? Math.round(total * whtRate * 100) / 100 : 0
 
@@ -218,6 +227,7 @@ export function InvoiceBuilder({
         wht_applies: whtApplies,
         wht_scenario: whtApplies ? whtScenario : null,
         wht_rate: whtRate,
+        retention_pct: retentionRate ?? 0,
         header: headerTouched ? header : null,
       })
       handleClose()
@@ -236,7 +246,7 @@ export function InvoiceBuilder({
       if (method === 'percentage') return percentage > 0 && percentage <= 100
       return lines.length > 0 && lines.every((l) => l.description && l.unit_price >= 0)
     }
-    return true
+    return retentionRate !== null
   })()
 
   const inputStyle: React.CSSProperties = {
@@ -650,6 +660,21 @@ export function InvoiceBuilder({
                       </span>
                     </div>
                   )}
+                  {retentionAmount > 0 && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        fontSize: '13px',
+                        color: theme.danger,
+                      }}
+                    >
+                      <span>{t('fin.invBuilder.retentionRow', { value: formatRetentionPct(retentionRate) })}</span>
+                      <span style={{ fontFamily: 'monospace' }}>
+                        − {retentionAmount.toLocaleString()} {currency}
+                      </span>
+                    </div>
+                  )}
                   <div
                     style={{
                       display: 'flex',
@@ -662,7 +687,7 @@ export function InvoiceBuilder({
                     }}
                   >
                     <span>{t('fin.invBuilder.netPayable')}</span>
-                    <AmountDisplay amount={total} currency={currency} />
+                    <AmountDisplay amount={netPayable} currency={currency} />
                   </div>
                   {whtApplies && whtAmount > 0 && (
                     <div
@@ -736,6 +761,45 @@ export function InvoiceBuilder({
                     }}
                     placeholder="0"
                   />
+                </div>
+              </div>
+
+              {/* Retention */}
+              <div
+                data-testid="invoice-retention"
+                style={{
+                  background: theme.bgSurface,
+                  border: `1px solid ${theme.border}`,
+                  borderRadius: '8px',
+                  padding: '14px',
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    color: theme.textSecondary,
+                    marginBottom: '10px',
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.05em',
+                  }}
+                >
+                  {t('fin.invBuilder.retention')}
+                </div>
+                <Input field
+                  label={t('fin.invBuilder.retentionPct')}
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.01"
+                  value={retentionPctText}
+                  onChange={(e) => {
+                    setRetentionPctText(e.target.value)
+                  }}
+                  error={retentionRate === null ? t('fin.invBuilder.retentionInvalid') : undefined}
+                />
+                <div style={{ fontSize: '12px', color: theme.textSecondary, marginTop: '6px' }}>
+                  {t('fin.invBuilder.retentionHint')}
                 </div>
               </div>
 

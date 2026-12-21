@@ -713,7 +713,7 @@ export const PROJECT_CONTRACTS_QUERY = gql`
       contractValue
       currencyCode
       defaultBillingMethod
-      retentionPct
+      retentionDueDays
       status
       revision
       totalInvoiced
@@ -743,7 +743,6 @@ export const PROJECT_CONTRACTS_QUERY = gql`
         revision
         contractValue
         currencyCode
-        retentionPct
         endDate
         changeSummary
         effectiveDate
@@ -758,7 +757,6 @@ export const REVISE_CONTRACT = gql`
   mutation ReviseContract(
     $id: ID!
     $contractValue: Float!
-    $retentionPct: Float!
     $endDate: String
     $changeSummary: String!
     $effectiveDate: String
@@ -766,7 +764,6 @@ export const REVISE_CONTRACT = gql`
     reviseContract(
       id: $id
       contractValue: $contractValue
-      retentionPct: $retentionPct
       endDate: $endDate
       changeSummary: $changeSummary
       effectiveDate: $effectiveDate
@@ -774,13 +771,11 @@ export const REVISE_CONTRACT = gql`
       id
       revision
       contractValue
-      retentionPct
       revisions {
         id
         revision
         contractValue
         currencyCode
-        retentionPct
         endDate
         changeSummary
         effectiveDate
@@ -802,7 +797,7 @@ export const PROJECT_CONTRACT_QUERY = gql`
       currencyCode
       defaultBillingMethod
       defaultMarginPct
-      retentionPct
+      retentionDueDays
       status
       totalInvoiced
       totalPaid
@@ -907,6 +902,11 @@ export const PROJECT_INVOICE_QUERY = gql`
       contractNumber
       clientName
       retentionPct
+      isRetentionInvoice
+      retentionBilledInvoiceId
+      retentionBilledInvoiceNumber
+      retentionDueDate
+      retentionDueDays
       companyName
       companyLegalName
       companyCountry
@@ -1047,6 +1047,7 @@ export const UPDATE_PROJECT_INVOICE = gql`
     $deliverToAddress: String
     $deliveryDate: String
     $periodOfPerformance: String
+    $retentionPct: Float
   ) {
     updateProjectInvoice(
       id: $id
@@ -1059,6 +1060,7 @@ export const UPDATE_PROJECT_INVOICE = gql`
       deliverToAddress: $deliverToAddress
       deliveryDate: $deliveryDate
       periodOfPerformance: $periodOfPerformance
+      retentionPct: $retentionPct
     ) {
       id
       invoiceNumber
@@ -1156,6 +1158,43 @@ export const VOID_PROJECT_INVOICE = gql`
     voidProjectInvoice(id: $id, reason: $reason) {
       id
       status
+    }
+  }
+`
+
+// What a contract holds in retention, when it falls due and what was billed (migration 361, playbook #196).
+export const CONTRACT_RETENTION_QUERY = gql`
+  query ContractRetention($contractId: ID!) {
+    contractRetention(contractId: $contractId) {
+      contractId
+      dueDays
+      projectClosedOn
+      dueDate
+      isDue
+      held {
+        currencyCode
+        amount
+        invoiceCount
+      }
+      billed {
+        id
+        invoiceNumber
+        status
+        currencyCode
+        amount
+      }
+    }
+  }
+`
+
+export const CREATE_RETENTION_INVOICES = gql`
+  mutation CreateRetentionInvoices($contractId: ID!) {
+    createRetentionInvoices(contractId: $contractId) {
+      id
+      invoiceNumber
+      status
+      currencyCode
+      grossTotal
     }
   }
 `

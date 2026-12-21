@@ -44,7 +44,6 @@ const rev = (n: number, summary: string, value: number) => ({
   revision: n,
   contractValue: value,
   currencyCode: 'USD',
-  retentionPct: 10,
   endDate: null,
   changeSummary: summary,
   effectiveDate: null,
@@ -65,7 +64,6 @@ const c1: Contract = {
   contractValue: 1250000,
   currencyCode: 'USD',
   defaultBillingMethod: 'milestone',
-  retentionPct: 10,
   status: 'active',
   revision: 2,
   totalInvoiced: 750000,
@@ -87,7 +85,6 @@ const c2: Contract = {
   contractValue: 450000000,
   currencyCode: 'IQD',
   defaultBillingMethod: 'progress',
-  retentionPct: 5,
   status: 'draft',
   revision: 1,
   totalInvoiced: 0,
@@ -270,6 +267,32 @@ describe('the picker and the contract card', () => {
     show({ isAdmin: false })
     expect(screen.queryByRole('button', { name: 'Revise' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument()
+  })
+})
+
+describe('retention is not a contract setting any more (playbook #195)', () => {
+  // The Invoices table keeps its own Retention column header (an invoice's retention): everything else must be free of it.
+  const retentionTexts = () =>
+    screen
+      .queryAllByText(/retention/i)
+      .filter((el) => el.tagName !== 'TH')
+      // the form's own "Retention due (days after the project closes)" box is not a retention percentage (playbook #196)
+      .filter((el) => !/retention due|billed at any time/i.test(el.textContent ?? ''))
+      .map((el) => el.textContent)
+
+  it('shows no retention on the contract card', () => {
+    show()
+    expect(retentionTexts()).toEqual([])
+  })
+
+  it('has no retention box in the Edit, New Contract or Revise forms', () => {
+    const { unmount } = show()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(retentionTexts()).toEqual([])
+    unmount()
+    show()
+    fireEvent.click(screen.getByRole('button', { name: 'Revise' }))
+    expect(retentionTexts()).toEqual([])
   })
 })
 

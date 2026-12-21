@@ -79,6 +79,7 @@ export default function ContractDetail() {
           whtApplies: result.wht_applies,
           whtScenario: result.wht_scenario ?? undefined,
           whtRate: result.wht_rate,
+          retentionPct: result.retention_pct,
           // Untouched: send nothing and the gateway fills the header from the project.
           ...(result.header
             ? {

@@ -6195,3 +6195,94 @@ Not done: entries written before this cannot be rebuilt (the old values were nev
 How to spot the class: a log or audit line built from the KEYS of the request instead of a comparison with the stored row; a form that sends every field on every save; an activity text with names and no values. Traps met: (a) three older assertions pinned the old text (`Updated bid pricing: bid price, internal cost estimate`, `Updated: start date, end date`) and one of them relied on a save that changed nothing being logged: rewritten, not patched; (b) a column that holds a default (`wht_rate` 0, `budget_amount` 0) is not empty, so the first set reads `0% → 3%` and `0 IQD → 250,000 IQD`, not `(empty)`; (c) my test project used a project type the CHECK does not allow (`standard`): every test failed in `beforeEach`, which is why the first run said 25 of 25 failed; read the first error, not the count.
 Tests: `services/gateway/tests/project-change-log.test.ts` (28, real Postgres through the real ApolloServer: the comparison alone, a whole-form save with one field changed logging one line, nothing changed logging nothing, several fields in the form's order, names for manager, cost center, client and contact, currency once, budget with currency, a partial save, a refused save, the three edit paths); `project-bid-pricing.test.ts` (three assertions updated). 18 mutations, all killed after four tests were added (rate rounding, dates / bools held in another form, the client name lookup). Needs the gateway restarted. Related to #36 (a history that keeps only counts), #134 and #182 (the History tab).
 
+195. **A setting that lived on the wrong record: retention moved from the contract to each invoice, and two code paths that
+    totalled the same invoice differently.** The user: "remove retention from contract management and add it to invoice".
+    Before building, production (read-only, 2026-12-21) said the contract's retention had never done anything for an invoice made
+    in the web: `createProjectInvoice` always saved `retention_amount` 0 whatever the contract held, 34 invoices existed and none
+    had a retention, a withholding tax or a discount, 17 draft contracts showed 10% (the form's default, never used) and 18 showed 0,
+    and every company already had the `retention_receivable` posting account (the worker posts Dr receivable net, Dr retention
+    receivable, Cr revenue gross when `retention_amount` is above 0). So nothing had to be migrated.
+    Decisions (the user's, asked with these numbers): a new invoice starts at **0%**; retention reduces the amount payable now
+    (net = amount after discount - retention); the withholding tax stays on the amount after the discount and BEFORE retention; the
+    17 draft contracts' hidden 10% is left alone.
+    Design (migration 360): `project_invoices.retention_pct NUMERIC(5,4) NOT NULL DEFAULT 0`, CHECK 0 to 1, a FRACTION (0.1 = 10%), a
+    percent may have at most two decimals. One function, `computeInvoiceTotals` (`services/gateway/src/lib/invoiceTotals.ts`), works
+    out discount, retention, net and WHT for BOTH creating and editing, and `parseRetentionPct` judges the figure before a document
+    number is taken. The contract keeps its column (forward-only) but nothing reads or writes it for billing: create writes 0, update
+    and revise leave it, the web stops asking for it, and an old browser tab that still sends `retentionPct` is tolerated and ignored.
+    The wizard has a Retention % box (default 0) and shows the amount held back before Net Payable; the invoice page's Edit has the
+    same box and sends it only when it changed; the totals card names the percentage with up to two decimals. The PRINTED invoice and the QR page show no retention and no WHT row at all (visible in the system only, the user's rule), and their total is net payable plus retention (`printedInvoiceTotal`): hiding the row alone would have printed a total below the lines with nothing to explain it.
+    Things this turned up:
+    (a) *Two paths, two answers (#23).* Creating saved net = gross - discount; editing recalculated net = gross - retention - WHT, ignored
+    the discount and never refreshed `wht_amount`. No production invoice had a discount, tax or retention, so none had diverged; the
+    shared function ends it. The update's returned object also lacked `discountPct` / `discountAmount` (non-null GraphQL fields), which
+    a test found.
+    (b) *A duplicate column name in a SELECT lets the wrong table win.* The invoice readers selected `pi.*` and also `pc.retention_pct`;
+    `pg` keeps the LAST column of a name, so the CONTRACT's value would have overridden the invoice's. Removed from the `projectInvoice`
+    query, the `updateProjectInvoice` re-fetch, the public `/verify/invoice/:token` route and the worker's invoice PDF job
+    (`fetchInvoiceData`). When a column moves to another table, grep every `pc.<column>` next to a `pi.*`.
+    (c) *The REST invoice-from-sources route* (projects service) took the retention from the contract; it now takes `retention_pct` from
+    the request (a fraction 0 to 1, default 0, anything else 409 `INVALID_RETENTION`) and stores it.
+    (d) *Float noise in the percent.* `0.07 / 100` is 0.0007000000000000001; the web turns the typed percent into a fraction with
+    `Math.round(v * 100) / 10000` (`lib/invoiceRetention.ts`), and the server compares on the same grid.
+    Not done: releasing retention (the Retention module in Finance) is untouched; the 17 draft contracts keep their hidden 10% (it does
+    nothing); no per-contract default retention that prefills invoices (not asked: default is 0). Needs migration 360 on dev AND test
+    (#11), gateway, projects and worker restarted, and a hard refresh. Not verified in a browser or in Arabic on the real pages.
+    Tests: `services/gateway/tests/invoice-retention.test.ts` (22, real Postgres through the real ApolloServer and the public route:
+    the rule alone, create, update, the contract ignoring retention, a revision snapshot keeping the stored value; 12 of 12 mutations
+    killed after one test was added), `services/projects/tests/invoicing.test.ts` (3 REST mutations killed), web
+    `InvoiceBuilderRetention.test.tsx` (9), `InvoiceDetailRetention.test.tsx` (7), `invoiceRetention.test.ts`, the printed percent in
+    `invoiceHtml.test.ts`, `ContractManagementTab.test.tsx` (no retention on the card or its forms) and
+    `contractDetailRetentionWiring.test.ts` (19 web mutations, 17 killed at first and the 2 survivors each got a test: the wizard's reset
+    and float drift). Related to #6 (a total with several writers), #23, #30, #55.
+
+196. **Billing the retention later: a held amount needs its own invoice, and billing it must not book the revenue twice.** The user:
+    "the invoice retention to be issued after project closes, due date of retention". After #195 retention was only a number on each
+    invoice; nothing ever billed it. Decisions (the user's, with options): the retention is billed on a **retention invoice**; its due
+    date is **per contract, a number of days after the project closes**, counted automatically; Finance may issue it **any time** (the
+    date is a reminder, not a gate); the original invoices keep printing without retention.
+    Design (migration 361): `project_contracts.retention_due_days` (0 to 3650, NULL none); `project_invoices.is_retention_invoice`;
+    `project_invoices.retention_billed_invoice_id` on a SOURCE invoice (the retention invoice that billed it; ON DELETE SET NULL). The
+    due date is worked out on every read in SQL, in Baghdad's calendar: the day the project closed (`projects.completed_at`, only while
+    the project is `completed`) plus the days; never stored, so a contract whose days change moves its date. Held = the retention of
+    an ISSUED invoice (issued, partial, paid), not itself a retention invoice, not yet billed. `createRetentionInvoices(contractId)`
+    (`projects.invoices.edit`) locks the contract row and the held invoices, makes ONE DRAFT invoice per currency (a line per source
+    invoice: number, date, amount; fixed lump sum; no discount or retention; the withholding tax copied only when every source agrees;
+    the bank account and payment type of the latest source; due after the company's payment terms), marks the sources in the same
+    transaction (and refuses if it cannot mark every one), and writes a plain-SQL audit row (#48). Voiding the retention invoice (GraphQL)
+    or cancelling it (REST) frees what it billed in the same statement. `contractRetention` (`projects.invoices.view`) feeds a
+    Retention section on the contract tab (held per currency, due date with Due / Not due yet, billed list, the button behind a
+    confirmation). The invoice page shows "Retention due <date>" on a source invoice, "Retention billed on <number>" once billed, and
+    "Retention invoice" on the bill itself. Never printed.
+    Things worth keeping:
+    (a) *A retention invoice must NOT book revenue again (found by reading the worker, not by a test).* The invoice that held the
+    retention posts Dr AR (net), Dr Retention Receivable (retention), Cr Revenue (gross). A retention invoice posted like any other
+    (Dr AR, Cr Revenue) would count the revenue twice and leave Retention Receivable open for ever. `createInvoiceJournal` now reads
+    `is_retention_invoice` and, for a retention invoice, posts Dr AR / Cr Retention Receivable with no revenue line and no project tag
+    (the revenue was booked, and tagged, when the retention was held); it needs the `retention_receivable` posting account and refuses
+    without it. This went beyond what I proposed ("I will not touch the posting", item 7) because leaving it would have been wrong
+    accounting; the journals are drafts Finance posts. Across the two invoices Retention Receivable nets to zero and revenue is once.
+    (b) *Found, NOT changed: an invoice with a DISCOUNT posts an unbalanced journal.* The worker credits Revenue with `gross_total` and
+    debits AR `net_payable` plus retention; with a discount those differ by the discount (no production invoice has one yet).
+    Decide what a discount posts as (a contra-revenue line, or credit revenue net) before the first discounted invoice is issued.
+    (c) *A schema edit anchored on neighbouring text can land in the wrong type.* My first schema patch anchored on `uom: String
+    unitCost: Float }` and put the five new invoice fields into `InvoiceLineEditInput`; the schema still built, and the test that
+    queried them failed with "Cannot query field". Anchor on the type's own last field and read the result.
+    (d) *Two guards that each cover the other are not tested alone.* The contract lock and the invoice row lock both stop a double
+    billing, so removing either one survives; removing both fails the race test. The "marked every source" check behind them is a third
+    redundant guard. Say so, test the combination.
+    (e) *The state of the project is not a gate here.* Because the user chose "any time", the button does not look at the project's
+    status or the due date. A draft retention invoice made before the project closes is an unpaid invoice and blocks Close Project
+    until it is paid or voided (the closeout rule counts every invoice that is not paid, cancelled or void).
+    Not done: the contract's old hidden retention % on 17 draft contracts is untouched; the retention invoice has no discount or
+    retention of its own and its withholding tax can only be changed by creating it right (the edit screen does not change WHT); one
+    button bills everything held, there is no pick-and-choose per invoice; nothing reminds anyone when the date passes (it is shown on
+    the Retention section only); not looked at in a browser, in Arabic on the real page or on a phone.
+    Tests: `services/gateway/tests/retention-invoice.test.ts` (37, real Postgres through the real schema: the rules, the days on the
+    contract, what is held per status and currency, the due date incl. Baghdad's calendar, billing once and per currency, the race, void
+    freeing, WHT / bank copy, audit, who may, another company), `services/worker/tests/retention-invoice-journal.test.ts` (5),
+    web `ContractRetentionCard.test.tsx` (17), `ContractManagementTabRetention.test.tsx`, `projectDetailRetentionWiring.test.ts`,
+    `InvoiceDetailRetention.test.tsx`, `retentionDays.test.ts`. Mutation-checked: 26 gateway (24 killed; 3 are the redundant locks and
+    the mark check, killed together), 20 web (the survivors were a missing "cannot be dismissed while creating" test and a retention
+    invoice fixture with no retention amount, both fixed), 3 worker, all killed. Needs migration 361 on dev AND test (#11), then
+    gateway, projects, worker restarted. Related to #6, #23, #84, #195.
