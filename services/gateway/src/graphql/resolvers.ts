@@ -31,6 +31,7 @@ import {
 } from '../lib/projectWht.js'
 import { assertDayOrder, dayText, parseBidMoney, parseProjectDay } from '../lib/projectBidPricing.js'
 import { planTenderSchedule } from '../lib/tenderSchedule.js'
+import { changedRefIds, describeProjectChanges, type RefKind, type RefNames } from '../lib/projectChangeLog.js'
 import {
   CONTRACT_FILE_ENTITY_TYPE,
   CONTRACT_FILE_MAX_PER_CONTRACT,
@@ -8959,6 +8960,97 @@ async function logActivity(
   } catch {
     /* never fail the main operation over a log write */
   }
+}
+
+// What a project edit changed, one History line per changed field (playbook #194): the row before the save against the row
+// after it. Only a field whose value really differs is logged, with the old and the new value; the ids of a manager, client or
+// cost center are shown by name. The Internal Cost Estimate is logged without its figures (hidden from technical-only members).
+async function logProjectFieldChangesGW(
+  projectId: string,
+  actorId: string,
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+  only?: readonly string[],
+): Promise<void> {
+  try {
+    const wanted = changedRefIds(before, after)
+    const names: RefNames = {}
+    const lookups: Record<RefKind, string> = {
+      manager: `SELECT id, first_name || ' ' || last_name AS name FROM employees WHERE id = ANY($1::uuid[])`,
+      costCenter: `SELECT id, name FROM cost_centers WHERE id = ANY($1::uuid[])`,
+      client: `SELECT id, name FROM clients WHERE id = ANY($1::uuid[])`,
+      clientContact: `SELECT id, name FROM client_contacts WHERE id = ANY($1::uuid[])`,
+    }
+    for (const kind of Object.keys(wanted) as RefKind[]) {
+      const ids = wanted[kind]
+      if (!ids?.length) continue
+      const r = await query<{ id: string; name: string }>(lookups[kind], [ids])
+      names[kind] = Object.fromEntries(r.rows.map((x) => [x.id, x.name]))
+    }
+    for (const c of describeProjectChanges(before, after, names, only)) {
+      await logActivity(projectId, actorId, 'field_update', c.summary)
+    }
+  } catch {
+    /* never fail the edit over a log line */
+  }
+}
+
+// ── Contract files (playbook #193) ──────────────────────────────────────────
+// Several files per contract (the signed contract, amendments, letters), set only through the three resolvers below.
+async function loadContractForFilesGW(
+  auth: { userId: string; companyId: string; role: string },
+  contractId: string,
+  client?: { query: (sql: string, params: unknown[]) => Promise<{ rows: Record<string, unknown>[] }> },
+  lock = false,
+): Promise<{ id: string; projectId: string; status: string; number: string }> {
+  // a malformed id is "not found", never a database error, and so is a contract the caller may not see (no probing)
+  if (!isContractFileUuid(contractId)) throw new Error('Contract not found')
+  const sql = `SELECT id, project_id, status, contract_number FROM project_contracts WHERE id=$1 AND company_id=$2${lock ? ' FOR UPDATE' : ''}`
+  const r = await (client ?? { query }).query(sql, [contractId, auth.companyId])
+  const row = r.rows[0]
+  if (!row) throw new Error('Contract not found')
+  // contract documents are commercial material: kept from a technical-only team member, as on the Attachments tab
+  if (!(await canSeeProjectCommercialFilesGW(auth, String(row.project_id)))) throw new Error('Contract not found')
+  return {
+    id: String(row.id),
+    projectId: String(row.project_id),
+    status: String(row.status),
+    number: String(row.contract_number),
+  }
+}
+
+async function listContractFilesGW(contractId: string, companyId: string, attachmentId?: string) {
+  const rows = await query(
+    `SELECT da.id, da.file_id, da.label, da.created_at, f.original_filename, f.mime_type, f.size_bytes, f.file_key,
+            NULLIF(TRIM(COALESCE(u.first_name,'') || ' ' || COALESCE(u.last_name,'')), '') AS uploaded_by_name
+       FROM document_attachments da
+       JOIN files f ON f.id = da.file_id AND f.company_id = $2 AND f.status != 'deleted'
+       LEFT JOIN users u ON u.id = da.uploaded_by
+      WHERE da.entity_type = $3 AND da.entity_id = $1 AND ($4::uuid IS NULL OR da.id = $4::uuid)
+      ORDER BY da.created_at DESC, da.id`,
+    [contractId, companyId, CONTRACT_FILE_ENTITY_TYPE, attachmentId ?? null],
+  )
+  return Promise.all(
+    rows.rows.map(async (f: Record<string, unknown>) => {
+      let downloadUrl: string | null = null
+      try {
+        downloadUrl = (await generateDownloadUrl(f.file_key as string, f.original_filename as string)).downloadUrl
+      } catch {
+        /* best-effort: the row still shows, the download button just waits */
+      }
+      return {
+        id: f.id,
+        fileId: f.file_id,
+        filename: f.original_filename,
+        mimeType: f.mime_type,
+        sizeBytes: Number(f.size_bytes),
+        title: (f.label as string | null) ?? (f.original_filename as string),
+        uploadedByName: f.uploaded_by_name ?? null,
+        createdAt: f.created_at,
+        downloadUrl,
+      }
+    }),
+  )
 }
 
 // ── Daily Site Report (playbook #182) ───────────────────────────────────────
@@ -20057,42 +20149,8 @@ export const resolvers = {
           Number(updated.budget_amount ?? 0),
         )
       }
-      const FIELD_LABELS: Record<string, string> = {
-        name: 'name',
-        description: 'description',
-        projectType: 'project type',
-        clientName: 'client name',
-        clientContact: 'client contact',
-        rfqNumber: 'RFQ number',
-        contractName: 'contract name',
-        projectLocation: 'location',
-        receivingDate: 'receiving date',
-        submissionDate: 'submission date',
-        submissionTime: 'submission time',
-        siteVisitDate: 'site visit date',
-        siteVisitTime: 'site visit time',
-        questionDate: 'question date',
-        questionTime: 'question time',
-        projectValue: 'project value',
-        plannedStartDate: 'start date',
-        plannedEndDate: 'end date',
-        budgetAmount: 'budget amount',
-        whtApplies: 'withholding tax',
-        whtScenario: 'withholding tax scenario',
-        whtRate: 'withholding tax rate',
-        remarks: 'remarks',
-      }
-      const changed = Object.entries(FIELD_LABELS)
-        .filter(([k]) => i[k] !== null && i[k] !== undefined)
-        .map(([, label]) => label)
-      if (changed.length > 0) {
-        await logActivity(
-          args.id,
-          ctx.auth.userId,
-          'field_update',
-          `Updated: ${changed.join(', ')}`,
-        )
-      }
+      // One line per field that really changed, with the old and the new value (playbook #194).
+      if (beforeRow) await logProjectFieldChangesGW(args.id, ctx.auth.userId, beforeRow, r.rows[0] as Record<string, unknown>)
       void publishEntityChanged(ctx.auth.companyId, 'project', args.id, 'updated')
       return projectRowToGQL(r.rows[0] as Record<string, unknown>)
     },
