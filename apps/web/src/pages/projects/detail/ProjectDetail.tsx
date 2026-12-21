@@ -21436,7 +21436,9 @@ export function ContractManagementTab({
     setMilestoneModal({ mode: 'create', contractId })
     setMsForm({
       name: '',
-      sequence: (selectedContract?.milestones.length ?? 0) + 1,
+      // No box for it: a new milestone goes to the end of the list (the highest number plus one, so a deleted one
+      // never makes two milestones share a number).
+      sequence: Math.max(0, ...(selectedContract?.milestones ?? []).map((m) => m.sequence)) + 1,
       billableAmount: '',
       currencyCode: selectedContract?.currencyCode ?? 'USD',
       status: 'pending',
@@ -22546,33 +22548,24 @@ export function ContractManagementTab({
                 placeholder={t('proj.detail.eGDesignApproval')}
               />
             </div>
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: '1fr 1fr',
-                gap: '12px',
-                marginBottom: '12px',
-              }}
-            >
-              <div>
-                <label style={labelStyle}>{t('proj.detail.sequence')}</label>
-                <input
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  value={msForm.sequence}
-                  onChange={(e) => { setMsForm((f) => ({ ...f, sequence: Number(e.target.value) })); }}
-                  style={inputStyle}
-                />
-              </div>
-              <div>
-                <label style={labelStyle}>{t('proj.detail.currency')}</label>
-                <input
-                  value={msForm.currencyCode}
-                  onChange={(e) => { setMsForm((f) => ({ ...f, currencyCode: e.target.value })); }}
-                  style={inputStyle}
-                />
-              </div>
+            <div style={{ marginBottom: '12px' }}>
+              <label style={labelStyle}>{t('proj.detail.currency')}</label>
+              <select
+                value={msForm.currencyCode}
+                onChange={(e) => {
+                  setMsForm((f) => ({ ...f, currencyCode: e.target.value }))
+                }}
+                style={inputStyle}
+              >
+                {/* IQD first (the company's main currency); a milestone already saved in another code keeps it. */}
+                {Array.from(
+                  new Set(['IQD', ...CURRENCIES, msForm.currencyCode].filter(Boolean)),
+                ).map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
             </div>
             <div style={{ marginBottom: '12px' }}>
               <label style={labelStyle}>{t('proj.detail.billableAmount')}</label>
