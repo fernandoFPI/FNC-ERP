@@ -36,13 +36,13 @@ const ctxFor = (who: Who, companyId = COMPANY_ID): TestCtx => ({
   auth: { companyId, userId: userIds[who], role: who === 'admin' ? 'system_admin' : 'user', module: 'all', sessionId: 'bpkg-test' },
 })
 
-const LIST = `query($projectId: ID!) { bidPackageFiles(projectId: $projectId) { id fileId bidType filename mimeType sizeBytes title description createdAt downloadUrl } }`
-const UPLOAD = `mutation($projectId: ID!, $bidType: String!, $fileId: ID!, $title: String, $description: String) {
-  uploadBidPackageFile(projectId: $projectId, bidType: $bidType, fileId: $fileId, title: $title, description: $description) { id fileId bidType filename title }
+const LIST = `query($projectId: ID!) { bidPackageFiles(projectId: $projectId) { id fileId bidType filename mimeType sizeBytes title description sentBy createdAt downloadUrl } }`
+const UPLOAD = `mutation($projectId: ID!, $bidType: String!, $fileId: ID!, $title: String, $description: String, $sentBy: String) {
+  uploadBidPackageFile(projectId: $projectId, bidType: $bidType, fileId: $fileId, title: $title, description: $description, sentBy: $sentBy) { id fileId bidType filename title sentBy }
 }`
 const DELETE = `mutation($attachmentId: ID!, $projectId: ID!) { deleteBidPackageFile(attachmentId: $attachmentId, projectId: $projectId) }`
 
-interface PkgFile { id: string; fileId: string; bidType: string; filename: string; title: string | null }
+interface PkgFile { id: string; fileId: string; bidType: string; filename: string; title: string | null; sentBy: string | null }
 
 async function run<T>(who: Who, query: string, variables: Record<string, unknown>, companyId = COMPANY_ID): Promise<T> {
   const res = await server.executeOperation({ query, variables }, { contextValue: ctxFor(who, companyId) })
@@ -54,8 +54,9 @@ async function run<T>(who: Who, query: string, variables: Record<string, unknown
 
 const list = async (who: Who, project = projectId, companyId = COMPANY_ID) =>
   (await run<{ bidPackageFiles: PkgFile[] }>(who, LIST, { projectId: project }, companyId)).bidPackageFiles
-const upload = async (who: Who, bidType: string, fileId: string, title?: string, project = projectId, companyId = COMPANY_ID) =>
-  (await run<{ uploadBidPackageFile: PkgFile[] }>(who, UPLOAD, { projectId: project, bidType, fileId, title }, companyId)).uploadBidPackageFile
+// A Clarifications file must say who sent it (playbook #190): unless a test says otherwise it is the client's.
+const upload = async (who: Who, bidType: string, fileId: string, title?: string, project = projectId, companyId = COMPANY_ID, sentBy?: string | null) =>
+  (await run<{ uploadBidPackageFile: PkgFile[] }>(who, UPLOAD, { projectId: project, bidType, fileId, title, sentBy: sentBy === undefined && bidType === 'clarifications' ? 'client' : sentBy }, companyId)).uploadBidPackageFile
 const remove = async (who: Who, attachmentId: string, project = projectId) =>
   (await run<{ deleteBidPackageFile: boolean }>(who, DELETE, { attachmentId, projectId: project })).deleteBidPackageFile
 
@@ -323,5 +324,67 @@ describe('the old Technical Queries API is gone', () => {
     const res = await server.executeOperation({ query: `${kind} { ${field} }` }, { contextValue: ctxFor('admin') })
     if (res.body.kind !== 'single') throw new Error('unexpected response kind')
     expect(res.body.singleResult.errors?.[0]?.message).toMatch(/Cannot query field/)
+  })
+})
+
+describe('who sent a Clarifications file (playbook #190)', () => {
+  it('stores FNC or the client, and lists it back', async () => {
+    await upload('admin', 'clarifications', await makeFile('from-fnc.pdf'), 'to client', projectId, COMPANY_ID, 'fnc')
+    await upload('admin', 'clarifications', await makeFile('from-client.pdf'), 'from client', projectId, COMPANY_ID, 'client')
+    const files = await list('admin')
+    expect(Object.fromEntries(files.map((f) => [f.title, f.sentBy]))).toEqual({ 'to client': 'fnc', 'from client': 'client' })
+    const rows = await pool.query(`SELECT sent_by FROM document_attachments WHERE entity_id=$1 AND entity_type='bid_package_clarifications' ORDER BY created_at`, [projectId])
+    expect(rows.rows.map((r: { sent_by: string }) => r.sent_by)).toEqual(['fnc', 'client'])
+  })
+
+  it('refuses a Clarifications file that does not say who sent it, and stores nothing', async () => {
+    const fileId = await makeFile('nameless.pdf')
+    for (const value of [null, '']) {
+      await expect(upload('admin', 'clarifications', fileId, undefined, projectId, COMPANY_ID, value)).rejects.toThrow('Choose who sent this file')
+    }
+    expect(await attachmentRows()).toEqual([])
+    const status = await pool.query(`SELECT status FROM files WHERE id=$1`, [fileId])
+    expect(status.rows[0].status).toBe('uploaded')
+  })
+
+  it('refuses anything but FNC or the client', async () => {
+    const fileId = await makeFile('odd.pdf')
+    await expect(upload('admin', 'clarifications', fileId, undefined, projectId, COMPANY_ID, 'consultant')).rejects.toThrow('sentBy must be one of')
+    await expect(upload('admin', 'clarifications', fileId, undefined, projectId, COMPANY_ID, 'FNC')).rejects.toThrow('sentBy must be one of')
+    expect(await attachmentRows()).toEqual([])
+  })
+
+  it('the other three areas refuse a sender and keep none', async () => {
+    for (const type of ['technical', 'commercial', 'cost_analysis']) {
+      await expect(upload('admin', type, await makeFile(`${type}.pdf`), undefined, projectId, COMPANY_ID, 'fnc')).rejects.toThrow('Only Clarifications files say who sent them')
+    }
+    const ok = await upload('admin', 'technical', await makeFile('plain.pdf'))
+    expect(ok[0]!.sentBy).toBeNull()
+  })
+
+  it('files uploaded before the column read as not recorded', async () => {
+    const fileId = await makeFile('old.pdf')
+    await pool.query(
+      `INSERT INTO document_attachments (file_id, entity_type, entity_id, label, uploaded_by) VALUES ($1,'bid_package_clarifications',$2,'old',$3)`,
+      [fileId, projectId, userIds.admin],
+    )
+    expect((await list('admin'))[0]!.sentBy).toBeNull()
+  })
+
+  it('the database refuses any other value', async () => {
+    const fileId = await makeFile('db.pdf')
+    await expect(
+      pool.query(
+        `INSERT INTO document_attachments (file_id, entity_type, entity_id, uploaded_by, sent_by) VALUES ($1,'bid_package_clarifications',$2,$3,'someone')`,
+        [fileId, projectId, userIds.admin],
+      ),
+    ).rejects.toMatchObject({ code: '23514' })
+  })
+
+  it('the project activity says who sent it', async () => {
+    await pool.query(`DELETE FROM project_activity_log WHERE project_id=$1`, [projectId])
+    await upload('admin', 'clarifications', await makeFile('act.pdf'), undefined, projectId, COMPANY_ID, 'fnc')
+    const r = await pool.query(`SELECT summary FROM project_activity_log WHERE project_id=$1 AND event_type='bid_package_file'`, [projectId])
+    expect(r.rows[0].summary).toContain('(sent by FNC)')
   })
 })

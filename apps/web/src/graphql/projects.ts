@@ -2126,6 +2126,7 @@ export const BID_PACKAGE_FILES_QUERY = gql`
       sizeBytes
       title
       description
+      sentBy
       createdAt
       downloadUrl
     }
@@ -2139,6 +2140,7 @@ export const UPLOAD_BID_PACKAGE_FILE = gql`
     $fileId: ID!
     $title: String
     $description: String
+    $sentBy: String
   ) {
     uploadBidPackageFile(
       projectId: $projectId
@@ -2146,6 +2148,7 @@ export const UPLOAD_BID_PACKAGE_FILE = gql`
       fileId: $fileId
       title: $title
       description: $description
+      sentBy: $sentBy
     ) {
       id
       fileId
@@ -2155,6 +2158,7 @@ export const UPLOAD_BID_PACKAGE_FILE = gql`
       sizeBytes
       title
       description
+      sentBy
       createdAt
       downloadUrl
     }

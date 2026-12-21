@@ -3219,7 +3219,7 @@ export type BidPackageFilesQueryVariables = Exact<{
 }>;
 
 
-export type BidPackageFilesQuery = { bidPackageFiles: Array<{ id: string, fileId: string, bidType: string, filename: string, mimeType: string, sizeBytes: number, title: string | null, description: string | null, createdAt: string, downloadUrl: string | null }> };
+export type BidPackageFilesQuery = { bidPackageFiles: Array<{ id: string, fileId: string, bidType: string, filename: string, mimeType: string, sizeBytes: number, title: string | null, description: string | null, sentBy: string | null, createdAt: string, downloadUrl: string | null }> };
 
 export type UploadBidPackageFileMutationVariables = Exact<{
   projectId: string | number;
@@ -3227,10 +3227,11 @@ export type UploadBidPackageFileMutationVariables = Exact<{
   fileId: string | number;
   title?: string | null | undefined;
   description?: string | null | undefined;
+  sentBy?: string | null | undefined;
 }>;
 
 
-export type UploadBidPackageFileMutation = { uploadBidPackageFile: Array<{ id: string, fileId: string, bidType: string, filename: string, mimeType: string, sizeBytes: number, title: string | null, description: string | null, createdAt: string, downloadUrl: string | null }> };
+export type UploadBidPackageFileMutation = { uploadBidPackageFile: Array<{ id: string, fileId: string, bidType: string, filename: string, mimeType: string, sizeBytes: number, title: string | null, description: string | null, sentBy: string | null, createdAt: string, downloadUrl: string | null }> };
 
 export type DeleteBidPackageFileMutationVariables = Exact<{
   attachmentId: string | number;

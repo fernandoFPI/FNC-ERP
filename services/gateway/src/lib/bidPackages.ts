@@ -50,6 +50,23 @@ export function bidPackageEntityTypes(canSeeRestricted: boolean): string[] {
   ).map((k) => BID_PACKAGE_TYPES[k].entityType)
 }
 
+// Who sent a Clarifications file (migration 359, playbook #190): FNC to the client, or the client to FNC. Only the
+// Clarifications area has it, and a new file there must say which; the other areas refuse a value rather than store a
+// meaningless one. Files from before the column stay NULL.
+export const BID_FILE_SENDERS = ['fnc', 'client'] as const
+export type BidFileSender = (typeof BID_FILE_SENDERS)[number]
+
+export function parseBidFileSender(bidType: BidPackageType, value: unknown): BidFileSender | null {
+  const given = value !== undefined && value !== null && value !== ''
+  if (bidType !== 'clarifications') {
+    if (given) throw new Error('Only Clarifications files say who sent them')
+    return null
+  }
+  if (!given) throw new Error('Choose who sent this file: FNC or the client')
+  if (typeof value === 'string' && (BID_FILE_SENDERS as readonly string[]).includes(value)) return value as BidFileSender
+  throw new Error(`sentBy must be one of: ${BID_FILE_SENDERS.map((k) => `"${k}"`).join(', ')}`)
+}
+
 // Never defaults: a stored entity type nobody mapped is an error, not "commercial".
 export function bidTypeFromEntityType(entityType: string): BidPackageType {
   const found = TYPE_KEYS.find((k) => BID_PACKAGE_TYPES[k].entityType === entityType)

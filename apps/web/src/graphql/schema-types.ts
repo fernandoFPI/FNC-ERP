@@ -419,6 +419,7 @@ export type BidPackageFile = {
   filename: Scalars['String']['output'];
   id: Scalars['ID']['output'];
   mimeType: Scalars['String']['output'];
+  sentBy?: Maybe<Scalars['String']['output']>;
   sizeBytes: Scalars['Int']['output'];
   title?: Maybe<Scalars['String']['output']>;
 };
@@ -6148,6 +6149,7 @@ export type MutationUploadBidPackageFileArgs = {
   description?: InputMaybe<Scalars['String']['input']>;
   fileId: Scalars['ID']['input'];
   projectId: Scalars['ID']['input'];
+  sentBy?: InputMaybe<Scalars['String']['input']>;
   title?: InputMaybe<Scalars['String']['input']>;
 };
 

@@ -5458,9 +5458,9 @@ export default function ProjectDetail() {
                       void deleteBidDeliverableFile({ variables: { attachmentId, deliverableId } })
                     }
                     packageFiles={bidPackageFilesData?.bidPackageFiles ?? []}
-                    onUploadPackageFile={(bidType, fileId, title) =>
+                    onUploadPackageFile={(bidType, fileId, title, sentBy) =>
                       void uploadBidPackageFile({
-                        variables: { projectId: id, bidType, fileId, title },
+                        variables: { projectId: id, bidType, fileId, title, sentBy },
                       })
                     }
                     onDeletePackageFile={(attachmentId) =>
@@ -7881,6 +7881,8 @@ interface BidPackageFile {
   sizeBytes: number | null
   title: string | null
   description: string | null
+  /** Clarifications only: who sent the file (migration 359). Null for older files and the other areas. */
+  sentBy?: string | null
   createdAt: string
   downloadUrl: string | null
 }
@@ -8062,7 +8064,12 @@ export function BiddingTab({
   onUploadDeliverableFile: (deliverableId: string, fileId: string, title?: string) => void
   onDeleteDeliverableFile: (attachmentId: string, deliverableId: string) => void
   packageFiles: BidPackageFile[]
-  onUploadPackageFile: (bidType: BidPackageKind, fileId: string, title?: string) => void
+  onUploadPackageFile: (
+    bidType: BidPackageKind,
+    fileId: string,
+    title?: string,
+    sentBy?: 'fnc' | 'client',
+  ) => void
   onDeletePackageFile: (attachmentId: string) => void
   costItems: BidCostItem[]
   savingCosts: boolean
@@ -8176,7 +8183,21 @@ export function BiddingTab({
   const [pkgUploadProgress, setPkgUploadProgress] = React.useState(0)
   const pkgFileRef = React.useRef<HTMLInputElement>(null)
 
-  async function handlePkgFileUpload(bidType: BidPackageKind, file: File) {
+  // Clarifications files must say who sent them (playbook #190): a file picked or dropped there waits for the answer.
+  const [pendingSender, setPendingSender] = React.useState<{
+    bidType: BidPackageKind
+    file: File
+  } | null>(null)
+  function startPkgUpload(bidType: BidPackageKind, file: File) {
+    if (bidType === 'clarifications') setPendingSender({ bidType, file })
+    else void handlePkgFileUpload(bidType, file)
+  }
+
+  async function handlePkgFileUpload(
+    bidType: BidPackageKind,
+    file: File,
+    sentBy?: 'fnc' | 'client',
+  ) {
     try {
       setUploadingPkgType(bidType)
       setPkgUploadProgress(10)
@@ -8194,7 +8215,10 @@ export function BiddingTab({
         timeout: 120_000,
       })
       setPkgUploadProgress(90)
-      onUploadPackageFile(bidType, fileId, file.name.replace(/\.[^.]+$/, ''))
+      const title = file.name.replace(/\.[^.]+$/, '')
+      // The sender is passed only for Clarifications; the other areas are called exactly as before.
+      if (sentBy) onUploadPackageFile(bidType, fileId, title, sentBy)
+      else onUploadPackageFile(bidType, fileId, title)
       setPkgUploadProgress(100)
     } catch (err) {
       addToast({ type: 'error', message: uploadFailureMessage(t('proj.detail.uploadFailed'), err) })
@@ -8369,7 +8393,7 @@ export function BiddingTab({
             onDrop={(e) => {
               e.preventDefault()
               const file = e.dataTransfer.files[0]
-              if (file) void handlePkgFileUpload(bidType, file)
+              if (file) startPkgUpload(bidType, file)
             }}
             style={{
               border: `2px dashed ${theme.borderStrong}`,
@@ -8547,6 +8571,25 @@ export function BiddingTab({
                         {isPhone &&
                           ` · ${f.sizeBytes != null ? formatBytes(f.sizeBytes) + ' · ' : ''}${added}`}
                       </span>
+                      {f.bidType === 'clarifications' && f.sentBy && (
+                        <span
+                          data-testid={`bid-sent-by-${f.id}`}
+                          style={{
+                            display: 'inline-block',
+                            marginTop: 4,
+                            padding: '1px 8px',
+                            borderRadius: 999,
+                            border: `1px solid ${f.sentBy === 'fnc' ? theme.accentSolid : theme.warning}`,
+                            color: theme.textPrimary,
+                            fontSize: '11.5px',
+                            fontWeight: 600,
+                          }}
+                        >
+                          {f.sentBy === 'fnc'
+                            ? t('proj.detail.sentByFnc')
+                            : t('proj.detail.sentByClient')}
+                        </span>
+                      )}
                     </span>
                     {!isPhone && (
                       <span
@@ -8878,6 +8921,36 @@ export function BiddingTab({
         />
       </div>
 
+      {/* Clarifications: who sent the file? Asked after the file is chosen, so the choice cannot be skipped or left over from last time. */}
+      <Modal
+        open={pendingSender !== null}
+        onClose={() => {
+          setPendingSender(null)
+        }}
+        title={t('proj.detail.sentByTitle')}
+        size="sm"
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ fontSize: 13, color: theme.textSecondary, overflowWrap: 'anywhere' }}>
+            {pendingSender?.file.name}
+          </div>
+          {(['fnc', 'client'] as const).map((who) => (
+            <ActionButton
+              key={who}
+              variant={who === 'fnc' ? 'solid' : 'outline'}
+              size="lg"
+              onClick={() => {
+                const pending = pendingSender
+                setPendingSender(null)
+                if (pending) void handlePkgFileUpload(pending.bidType, pending.file, who)
+              }}
+            >
+              {t(who === 'fnc' ? 'proj.detail.sentByFnc' : 'proj.detail.sentByClient')}
+            </ActionButton>
+          ))}
+        </div>
+      </Modal>
+
       {/* Shared hidden input for bid package uploads — used by every file area (Technical, Commercial, Cost Analysis, Clarifications) */}
       <input
         ref={pkgFileRef}
@@ -8888,7 +8961,7 @@ export function BiddingTab({
           const bidType = pkgFileRef.current?.getAttribute(
             'data-pkg-bidtype',
           ) as BidPackageKind | null
-          if (file && bidType) void handlePkgFileUpload(bidType, file)
+          if (file && bidType) startPkgUpload(bidType, file)
           e.target.value = ''
         }}
       />

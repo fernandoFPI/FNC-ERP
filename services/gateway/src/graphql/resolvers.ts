@@ -49,6 +49,7 @@ import {
   BID_PACKAGE_TYPES,
   bidPackageEntityTypes,
   bidTypeFromEntityType,
+  parseBidFileSender,
   parseBidPackageType,
 } from '../lib/bidPackages.js'
 import { notifyProjectFileUploadGW, notifyProjectEventGW } from '../lib/projectNotify.js'
@@ -8688,7 +8689,7 @@ async function fetchLifecycleConfig(companyId: string) {
 // technical-only team member, so the API never returns what the page hides.
 async function bidPackageFileList(projectId: string, companyId: string, entityTypes: string[]) {
   const files = await query(
-    `SELECT da.id, da.file_id, da.entity_type, f.original_filename, f.mime_type, f.size_bytes, da.label, da.description, da.created_at, f.file_key
+    `SELECT da.id, da.file_id, da.entity_type, f.original_filename, f.mime_type, f.size_bytes, da.label, da.description, da.sent_by, da.created_at, f.file_key
      FROM document_attachments da JOIN files f ON f.id=da.file_id
      WHERE da.entity_type = ANY($3::text[]) AND da.entity_id=$1 AND f.company_id=$2 AND f.status!='deleted'
      ORDER BY da.created_at`,
@@ -8712,6 +8713,7 @@ async function bidPackageFileList(projectId: string, companyId: string, entityTy
         sizeBytes: f.size_bytes,
         title: f.label ?? f.original_filename,
         description: f.description ?? null,
+        sentBy: f.sent_by ?? null,
         createdAt: f.created_at,
         downloadUrl,
       }
@@ -22895,12 +22897,15 @@ export const resolvers = {
         fileId: string
         title?: string
         description?: string
+        sentBy?: string | null
       },
       ctx: GQLContext,
     ) => {
       if (!ctx.auth) throw new Error('Unauthorized')
       await requirePermGW(ctx.auth, 'projects.bidding.edit', 'edit')
       const bidType = parseBidPackageType(args.bidType)
+      // Judged before anything is read or written (playbook #190).
+      const sentBy = parseBidFileSender(bidType, args.sentBy)
       const projR = await query(`SELECT id FROM projects WHERE id=$1 AND company_id=$2`, [
         args.projectId,
         ctx.auth.companyId,
@@ -22919,7 +22924,7 @@ export const resolvers = {
       const f = fileR.rows[0] as Record<string, unknown>
       const { entityType, label } = BID_PACKAGE_TYPES[bidType]
       await query(
-        `INSERT INTO document_attachments (file_id, entity_type, entity_id, label, description, uploaded_by) VALUES ($1,$2,$3,$4,$5,$6)`,
+        `INSERT INTO document_attachments (file_id, entity_type, entity_id, label, description, uploaded_by, sent_by) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
         [
           args.fileId,
           entityType,
@@ -22927,13 +22932,14 @@ export const resolvers = {
           args.title ?? f.original_filename,
           args.description ?? null,
           ctx.auth.userId,
+          sentBy,
         ],
       )
       await logActivity(
         args.projectId,
         ctx.auth.userId,
         'bid_package_file',
-        `${label} bid package file attached: ${String(f.original_filename)}`,
+        `${label} bid package file attached: ${String(f.original_filename)}${sentBy ? ` (sent by ${sentBy === 'fnc' ? 'FNC' : 'the client'})` : ''}`,
       )
       void notifyProjectFileUploadGW(
         args.projectId,

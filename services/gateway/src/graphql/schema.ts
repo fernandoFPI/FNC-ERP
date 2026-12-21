@@ -5733,6 +5733,8 @@
     description: String
     createdAt:   String!
     downloadUrl: String
+    # Clarifications files only: 'fnc' (FNC sent it to the client) or 'client'. Null for older files and the other areas.
+    sentBy:      String
   }
 
   extend type Query {
@@ -5758,7 +5760,8 @@
     submitBidForApproval(projectId: ID!): BidCommercialSummary!
     approveBid(projectId: ID!): BidCommercialSummary!
     rejectBid(projectId: ID!, reason: String!): BidCommercialSummary!
-    uploadBidPackageFile(projectId: ID!, bidType: String!, fileId: ID!, title: String, description: String): [BidPackageFile!]!
+    # sentBy ('fnc' | 'client') is required for Clarifications and refused for the other areas.
+    uploadBidPackageFile(projectId: ID!, bidType: String!, fileId: ID!, title: String, description: String, sentBy: String): [BidPackageFile!]!
     deleteBidPackageFile(attachmentId: ID!, projectId: ID!): Boolean!
   }
 
