@@ -20,6 +20,7 @@ import {
   type ProjectWhtScenario,
 } from '../../../lib/projectWht'
 import { canonicalGovernorate, locationOptions } from '../../../lib/iraqGovernorates'
+import { ClientPicker } from '../../../components/projects/ClientPicker'
 import type { CreateRfqMutation, CreateRfqMutationVariables, ProjectQuery, ProjectQueryVariables, UpdateProjectMutation, UpdateProjectMutationVariables } from '../../../graphql/generated'
 
 interface Employee {
@@ -80,6 +81,8 @@ interface FormState {
   projectType: string
   clientName: string
   clientContact: string
+  clientId: string
+  clientContactId: string
   projectValue: string
   currencyCode: string
   startDate: string
@@ -116,6 +119,8 @@ const BLANK: FormState = {
   projectType: 'construction',
   clientName: '',
   clientContact: '',
+  clientId: '',
+  clientContactId: '',
   projectValue: '',
   currencyCode: 'IQD',
   startDate: '',
@@ -144,7 +149,9 @@ export default function ProjectForm() {
   const [errors, setErrors] = useState<Partial<Record<keyof FormState, string>>>({})
 
   const addToast = useToastStore((s) => s.addToast)
-  const { isSystemLevel } = usePermission()
+  const { isSystemLevel, can } = usePermission()
+  // Someone who may open the Clients list picks the client from it; anyone else types it, as before (playbook #189).
+  const canPickClient = can('projects.clients.view')
   const [customTypeMode, setCustomTypeMode] = useState(false)
   const [customTypeText, setCustomTypeText] = useState('')
   const [customTypeOptions, setCustomTypeOptions] = useState<{ value: string; label: string }[]>([])
@@ -206,6 +213,8 @@ export default function ProjectForm() {
       projectType: p.projectType,
       clientName: p.clientName ?? '',
       clientContact: p.clientContact ?? '',
+      clientId: p.clientId ?? '',
+      clientContactId: p.clientContactId ?? '',
       projectValue: p.projectValue != null ? String(p.projectValue) : '',
       currencyCode: p.budgetCurrency ?? 'IQD',
       startDate: p.plannedStartDate ?? '',
@@ -261,9 +270,16 @@ export default function ProjectForm() {
       contractName: form.contractName || null,
       projectLocation: form.projectLocation || null,
       projectType: form.projectType,
-      clientName: form.clientName || null,
-      clientContact: form.clientContact || null,
-      projectValue: form.projectValue ? Number(form.projectValue) : null,
+      // Picking a client: the server fills the saved name and contact from the client, so only the two ids are sent,
+      // and only when they changed (a key left out leaves the link alone). Typing: the text, as before.
+      ...(canPickClient
+        ? {
+            ...(form.clientId !== (project?.clientId ?? '') ||
+            form.clientContactId !== (project?.clientContactId ?? '')
+              ? { clientId: form.clientId || null, clientContactId: form.clientContactId || null }
+              : {}),
+          }
+        : { clientName: form.clientName || null, clientContact: form.clientContact || null }),
       // The one Currency selector labels the Bid Price (and so its tax) as well as the project's currency.
       // Before, only budgetCurrency was sent and the Bid Price stayed labelled IQD whatever was picked.
       budgetCurrency: form.currencyCode,
@@ -634,10 +650,22 @@ export default function ProjectForm() {
         {/* ── Client ────────────────────────────────────────── */}
         <div style={card}>
           <div style={cardTitle}>{t('proj.form.client')}</div>
-          <div style={grid2}>
-            {field('clientName', t('proj.form.clientName'))}
-            {field('clientContact', t('proj.form.clientContactEmail'))}
-          </div>
+          {canPickClient ? (
+            <ClientPicker
+              value={{ clientId: form.clientId, contactId: form.clientContactId }}
+              onChange={(c) => {
+                setForm((f) => ({ ...f, clientId: c.clientId, clientContactId: c.contactId }))
+              }}
+              typedName={form.clientName}
+              typedContact={form.clientContact}
+              canCreate={can('projects.clients.edit', 'edit')}
+            />
+          ) : (
+            <div style={grid2}>
+              {field('clientName', t('proj.form.clientName'))}
+              {field('clientContact', t('proj.form.clientContactEmail'))}
+            </div>
+          )}
         </div>
 
         {/* ── Team ──────────────────────────────────────────── */}

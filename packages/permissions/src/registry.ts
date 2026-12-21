@@ -421,6 +421,14 @@ export const PERMISSION_REGISTRY: ModuleDef[] = [
           { key: 'projects.attachments.edit', label: 'Manage Attachments', sortOrder: 398 },
         ],
       },
+      {
+        key: 'clients',
+        label: 'Clients',
+        permissions: [
+          { key: 'projects.clients.view', label: 'View Clients', sortOrder: 399 },
+          { key: 'projects.clients.edit', label: 'Manage Clients', sortOrder: 400 },
+        ],
+      },
     ],
   },
   {

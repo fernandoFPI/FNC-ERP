@@ -31,6 +31,21 @@ import {
 } from '../lib/projectWht.js'
 import { assertDayOrder, dayText, parseBidMoney, parseProjectDay } from '../lib/projectBidPricing.js'
 import {
+  CLIENT_SELECT,
+  assertClientNameFree,
+  clientRowToGQL,
+  contactRowToGQL,
+  findClientNameConflict,
+  clientNameTakenMessage,
+  normalizeClientInput,
+  normalizeContactInput,
+} from '../lib/clients.js'
+import {
+  NO_PROJECT_CLIENT_CHANGE,
+  resolveProjectClientChange,
+  type ProjectClientChange,
+} from '../lib/projectClient.js'
+import {
   BID_PACKAGE_TYPES,
   bidPackageEntityTypes,
   bidTypeFromEntityType,
@@ -9166,6 +9181,8 @@ function projectRowToGQL(row: Record<string, unknown>): Record<string, unknown> 
     isRfq: row.is_rfq === true || row.is_rfq === 't' || row.is_rfq === 'true',
     rfqEstimatedCost:
       row.rfq_estimated_cost != null ? parseFloat(String(row.rfq_estimated_cost)) : null,
+    clientId: row.client_id ?? null,
+    clientContactId: row.client_contact_id ?? null,
     rfqOutcome: row.rfq_outcome ?? null,
     rfqOutcomeReason: row.rfq_outcome_reason ?? null,
     budgets: row.budgets ?? [],
@@ -19920,13 +19937,38 @@ export const resolvers = {
         if (!cur.rows[0]) throw new Error('Project not found')
         wht = resolveProjectWht(i, projectWhtFromRow(cur.rows[0] as Record<string, unknown>))
       }
+      // The client link (playbook #189): judged before anything is written. Linking needs the right to see the list.
+      const clientKeys = 'clientId' in i || 'clientContactId' in i || i.clientName != null || i.clientContact != null
+      let clientChange: ProjectClientChange = NO_PROJECT_CLIENT_CHANGE
+      if (clientKeys) {
+        const cur = await query(
+          `SELECT client_id, client_contact_id FROM projects WHERE id=$1 AND company_id=$2`,
+          [args.id, ctx.auth.companyId],
+        )
+        if (!cur.rows[0]) throw new Error('Project not found')
+        if ((i.clientId ?? null) !== null || (i.clientContactId ?? null) !== null) {
+          await requirePermGW(ctx.auth, 'projects.clients.view', 'view')
+        }
+        clientChange = await resolveProjectClientChange(
+          i,
+          cur.rows[0] as { client_id: string | null; client_contact_id: string | null },
+        )
+      }
+      const beforeRow = (
+        await query(`SELECT * FROM projects WHERE id = $1 AND company_id = $2`, [
+          args.id,
+          ctx.auth.companyId,
+        ])
+      ).rows[0] as Record<string, unknown> | undefined
       const r = await query(
         `UPDATE projects SET
           name                   = COALESCE($3,  name),
           description            = COALESCE($4,  description),
           project_type           = COALESCE($5,  project_type),
-          client_name            = COALESCE($6,  client_name),
-          client_contact         = COALESCE($7,  client_contact),
+          client_name            = CASE WHEN $34::boolean THEN $35::varchar(255) ELSE COALESCE($6, client_name) END,
+          client_contact         = CASE WHEN $36::boolean THEN $37::text ELSE COALESCE($7, client_contact) END,
+          client_id              = CASE WHEN $31::boolean THEN $32::uuid ELSE client_id END,
+          client_contact_id      = CASE WHEN $31::boolean THEN $33::uuid ELSE client_contact_id END,
           rfq_number             = COALESCE($8,  rfq_number),
           contract_name          = COALESCE($9,  contract_name),
           project_location       = COALESCE($10, project_location),
@@ -19982,6 +20024,13 @@ export const resolvers = {
           wht?.applies ?? false,
           wht?.scenario ?? null,
           wht?.rate ?? 0,
+          clientChange.setLink,
+          clientChange.clientId,
+          clientChange.contactId,
+          clientChange.setNameText,
+          clientChange.clientName,
+          clientChange.setContactText,
+          clientChange.clientContact,
         ],
       )
       if (!r.rows[0]) throw new Error('Project not found')
@@ -20039,6 +20088,11 @@ export const resolvers = {
       const i = args.input
       // Checked before the project number is taken, so a bad rate does not burn one.
       const wht = resolveProjectWht(i) ?? PROJECT_WHT_OFF
+      // The client link (playbook #189), also judged before a number is taken.
+      if ((i.clientId ?? null) !== null || (i.clientContactId ?? null) !== null) {
+        await requirePermGW(ctx.auth, 'projects.clients.view', 'view')
+      }
+      const clientChange = await resolveProjectClientChange(i, null)
       const code = await nextDocumentNumber(ctx.auth.companyId, 'project', 'PRJ')
       const rfqNum = await deriveRfqNumber(ctx.auth.companyId, code)
 
@@ -20067,8 +20121,8 @@ export const resolvers = {
           project_manager_id, cost_center_id, remarks,
           submission_time, site_visit_date, site_visit_time, question_date, question_time,
           rfq_estimated_cost, is_rfq, status, lifecycle_phase, rfq_outcome, approved_at,
-          analytic_account_id, created_by, wht_applies, wht_scenario, wht_rate
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,true,$28,$29,$30,$31,$32,$33,$34,$35,$36)
+          analytic_account_id, created_by, wht_applies, wht_scenario, wht_rate, client_id, client_contact_id
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,true,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38)
         RETURNING *`,
         [
           ctx.auth.companyId,
@@ -20076,8 +20130,8 @@ export const resolvers = {
           code,
           i.description ?? null,
           i.projectType ?? 'construction',
-          i.clientName ?? null,
-          i.clientContact ?? null,
+          clientChange.setNameText ? clientChange.clientName : (i.clientName ?? null),
+          clientChange.setContactText ? clientChange.clientContact : (i.clientContact ?? null),
           rfqNum,
           i.contractName ?? null,
           i.projectLocation ?? null,
@@ -20107,6 +20161,8 @@ export const resolvers = {
           wht.applies,
           wht.scenario,
           wht.rate,
+          clientChange.clientId,
+          clientChange.contactId,
         ],
       )
       const projectId = r.rows[0].id as string
@@ -46173,7 +46229,194 @@ Object.assign(resolvers, {
 })
 
 // ── Live updates (GraphQL subscriptions over graphql-ws) ─────────────────────
+// ── Clients (migration 358, playbook #189) ───────────────────────────────────────────────────────────────────────────
+// ONE list for the whole group, so nothing here filters the clients by company; what a company can still only see of its
+// own is its projects (a client's projectCount is the caller's company's). Reading needs projects.clients.view,
+// everything that writes needs projects.clients.edit (administrators pass both), checked on the server.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+async function loadClientGW(id: string, companyId: string) {
+  if (!UUID_RE.test(id)) return null
+  const r = await query(`${CLIENT_SELECT} WHERE c.id = $2`, [companyId, id])
+  return r.rows[0] ? clientRowToGQL(r.rows[0] as Record<string, unknown>) : null
+}
+
+async function insertOrUpdateClientRowGW(
+  sql: string,
+  params: unknown[],
+  name: string | null,
+  exceptId?: string,
+) {
+  try {
+    return await query(sql, params)
+  } catch (err) {
+    // Two people saving the same name at once: the unique index holds, and the message names the winner.
+    if ((err as { code?: string }).code === '23505' && name) {
+      const existing = await findClientNameConflict(name, exceptId)
+      if (existing !== null) throw new Error(clientNameTakenMessage(existing))
+    }
+    throw err
+  }
+}
+
+Object.assign(resolvers.Query, {
+  clients: async (
+    _: unknown,
+    args: { includeInactive?: boolean; search?: string },
+    ctx: GQLContext,
+  ) => {
+    if (!ctx.auth) throw new Error('Unauthorized')
+    await requirePermGW(ctx.auth, 'projects.clients.view', 'view')
+    const search = (args.search ?? '').trim()
+    const like = `%${search.replace(/[\\%_]/g, '\\$&')}%`
+    const r = await query(
+      `${CLIENT_SELECT}
+        WHERE ($2::boolean OR c.is_active)
+          AND ($3::text = '' OR c.name ILIKE $4 OR COALESCE(c.legal_name, '') ILIKE $4 OR COALESCE(c.city, '') ILIKE $4
+               OR EXISTS (SELECT 1 FROM client_contacts k WHERE k.client_id = c.id AND k.name ILIKE $4))
+        ORDER BY lower(c.name)`,
+      [ctx.auth.companyId, args.includeInactive === true, search, like],
+    )
+    return r.rows.map((row) => clientRowToGQL(row as Record<string, unknown>))
+  },
+
+  client: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
+    if (!ctx.auth) throw new Error('Unauthorized')
+    await requirePermGW(ctx.auth, 'projects.clients.view', 'view')
+    return loadClientGW(args.id, ctx.auth.companyId)
+  },
+})
+
+Object.assign(resolvers.Mutation, {
+  createClient: async (_: unknown, args: { input: Record<string, unknown> }, ctx: GQLContext) => {
+    if (!ctx.auth) throw new Error('Unauthorized')
+    await requirePermGW(ctx.auth, 'projects.clients.edit', 'edit')
+    const { values } = normalizeClientInput(args.input, true)
+    await assertClientNameFree(values.name as string)
+    const cols = Object.keys(values)
+    const r = await insertOrUpdateClientRowGW(
+      `INSERT INTO clients (${cols.join(', ')}, created_by, created_by_company_id)
+       VALUES (${cols.map((_, n) => `$${n + 1}`).join(', ')}, $${cols.length + 1}, $${cols.length + 2}) RETURNING id`,
+      [...cols.map((c) => values[c]), ctx.auth.userId, ctx.auth.companyId],
+      values.name as string,
+    )
+    const id = (r.rows[0] as { id: string }).id
+    await logAudit({
+      userId: ctx.auth.userId,
+      companyId: ctx.auth.companyId,
+      action: 'create_client',
+      tableName: 'clients',
+      recordId: id,
+      newValues: values,
+    })
+    return loadClientGW(id, ctx.auth.companyId)
+  },
+
+  updateClient: async (
+    _: unknown,
+    args: { id: string; input: Record<string, unknown> },
+    ctx: GQLContext,
+  ) => {
+    if (!ctx.auth) throw new Error('Unauthorized')
+    await requirePermGW(ctx.auth, 'projects.clients.edit', 'edit')
+    if (!UUID_RE.test(args.id)) throw new Error('Client not found')
+    const cur = await query<{ name: string; is_active: boolean }>(
+      `SELECT name, is_active FROM clients WHERE id = $1`,
+      [args.id],
+    )
+    if (!cur.rows[0]) throw new Error('Client not found')
+    const { values } = normalizeClientInput(args.input, false)
+    const cols = Object.keys(values)
+    if (cols.length === 0) throw new Error('Nothing to change')
+    // What the record WILL be decides whether its name must be free: renaming, and also switching it back on.
+    const willBeName = (values.name as string | undefined) ?? cur.rows[0].name
+    const willBeActive = (values.is_active as boolean | undefined) ?? cur.rows[0].is_active
+    if (willBeActive && ('name' in values || 'is_active' in values)) await assertClientNameFree(willBeName, args.id)
+    await insertOrUpdateClientRowGW(
+      `UPDATE clients SET ${cols.map((c, n) => `${c} = $${n + 2}`).join(', ')}, updated_at = NOW() WHERE id = $1`,
+      [args.id, ...cols.map((c) => values[c])],
+      willBeName,
+      args.id,
+    )
+    await logAudit({
+      userId: ctx.auth.userId,
+      companyId: ctx.auth.companyId,
+      action: 'update_client',
+      tableName: 'clients',
+      recordId: args.id,
+      oldValues: { name: cur.rows[0].name, is_active: cur.rows[0].is_active },
+      newValues: values,
+    })
+    return loadClientGW(args.id, ctx.auth.companyId)
+  },
+
+  createClientContact: async (
+    _: unknown,
+    args: { clientId: string; input: Record<string, unknown> },
+    ctx: GQLContext,
+  ) => {
+    if (!ctx.auth) throw new Error('Unauthorized')
+    await requirePermGW(ctx.auth, 'projects.clients.edit', 'edit')
+    if (!UUID_RE.test(args.clientId)) throw new Error('Client not found')
+    const client = await query(`SELECT id FROM clients WHERE id = $1`, [args.clientId])
+    if (!client.rows[0]) throw new Error('Client not found')
+    const { values } = normalizeContactInput(args.input, true)
+    const cols = Object.keys(values)
+    const r = await query(
+      `INSERT INTO client_contacts (client_id, ${cols.join(', ')})
+       VALUES ($1, ${cols.map((_, n) => `$${n + 2}`).join(', ')}) RETURNING *`,
+      [args.clientId, ...cols.map((c) => values[c])],
+    )
+    return contactRowToGQL(r.rows[0] as Record<string, unknown>)
+  },
+
+  updateClientContact: async (
+    _: unknown,
+    args: { id: string; input: Record<string, unknown> },
+    ctx: GQLContext,
+  ) => {
+    if (!ctx.auth) throw new Error('Unauthorized')
+    await requirePermGW(ctx.auth, 'projects.clients.edit', 'edit')
+    if (!UUID_RE.test(args.id)) throw new Error('Contact not found')
+    const { values } = normalizeContactInput(args.input, false)
+    const cols = Object.keys(values)
+    if (cols.length === 0) throw new Error('Nothing to change')
+    const r = await query(
+      `UPDATE client_contacts SET ${cols.map((c, n) => `${c} = $${n + 2}`).join(', ')}, updated_at = NOW()
+        WHERE id = $1 RETURNING *`,
+      [args.id, ...cols.map((c) => values[c])],
+    )
+    if (!r.rows[0]) throw new Error('Contact not found')
+    return contactRowToGQL(r.rows[0] as Record<string, unknown>)
+  },
+})
+
 Object.assign(resolvers, {
+  Client: {
+    // Only asked for by a query that selects it. Inactive contacts are returned too (the page shows them dimmed).
+    contacts: async (parent: { id: string }) => {
+      const r = await query(
+        `SELECT * FROM client_contacts WHERE client_id = $1 ORDER BY is_active DESC, lower(name)`,
+        [parent.id],
+      )
+      return r.rows.map((row) => contactRowToGQL(row as Record<string, unknown>))
+    },
+  },
+
+  Project: {
+    // The Internal Cost Estimate is pricing material (playbook #188): a plain technical member of the project
+    // reads null, at the API as well as on the page, the same rule as the Commercial bid package. Only asked
+    // for by a query that selects the field, and only looked up when there is a figure to hide.
+    rfqEstimatedCost: async (
+      parent: { id: string; rfqEstimatedCost?: number | null },
+      _args: unknown,
+      ctx: GQLContext,
+    ) => {
+      if (parent.rfqEstimatedCost == null || !ctx.auth) return null
+      return (await canSeeProjectCommercialFilesGW(ctx.auth, parent.id)) ? parent.rfqEstimatedCost : null
+    },
+  },
+
   ProjectInvoice: {
     // Read only when a query asks for it, and scoped to the caller's company on both the invoice and the file.
     // Never reached by the public verification page, which maps its own fields (routes/verify.ts).

@@ -1169,6 +1169,10 @@
 
     isRfq: Boolean!
     rfqEstimatedCost: Float
+    # The client record the project is linked to (migration 358), when someone picked one. clientName / clientContact
+    # stay the saved text, filled from the client at that moment.
+    clientId: ID
+    clientContactId: ID
     rfqOutcome: String
     rfqOutcomeReason: String
     rfqLines: [RFQLine!]
@@ -3920,7 +3924,74 @@
     costCenterId: ID
     remarks: String
     rfqEstimatedCost: Float
+    clientId: ID
+    clientContactId: ID
     rfqLines: [RFQLineInput!]
+  }
+
+  type Client {
+    id: ID!
+    name: String!
+    legalName: String
+    taxId: String
+    address: String
+    city: String
+    countryCode: String
+    phone: String
+    email: String
+    notes: String
+    isActive: Boolean!
+    # Projects of the CALLER'S company linked to this client (the list itself is shared by the whole group).
+    projectCount: Int!
+    contactCount: Int!
+    createdAt: String
+    updatedAt: String
+    contacts: [ClientContact!]!
+  }
+
+  type ClientContact {
+    id: ID!
+    clientId: ID!
+    name: String!
+    role: String
+    email: String
+    phone: String
+    isActive: Boolean!
+  }
+
+  # A key left out is unchanged on update; an empty text or null clears an optional one.
+  input ClientInput {
+    name: String
+    legalName: String
+    taxId: String
+    address: String
+    city: String
+    countryCode: String
+    phone: String
+    email: String
+    notes: String
+    isActive: Boolean
+  }
+
+  input ClientContactInput {
+    name: String
+    role: String
+    email: String
+    phone: String
+    isActive: Boolean
+  }
+
+  extend type Query {
+    # The shared list of clients (needs projects.clients.view). Inactive ones only when asked for.
+    clients(includeInactive: Boolean, search: String): [Client!]!
+    client(id: ID!): Client
+  }
+
+  extend type Mutation {
+    createClient(input: ClientInput!): Client!
+    updateClient(id: ID!, input: ClientInput!): Client!
+    createClientContact(clientId: ID!, input: ClientContactInput!): ClientContact!
+    updateClientContact(id: ID!, input: ClientContactInput!): ClientContact!
   }
 
   input ProjectBidPricingInput {
@@ -3960,6 +4031,9 @@
     costCenterId: ID
     remarks: String
     rfqEstimatedCost: Float
+    # A key left out leaves the link alone; an explicit null unlinks the project (its saved text is kept).
+    clientId: ID
+    clientContactId: ID
     rfqOutcome: String
     rfqOutcomeReason: String
   }

@@ -493,6 +493,25 @@ export type CategoryCostSummary = {
   variance: Scalars['Float']['output'];
 };
 
+export type Client = {
+  address?: Maybe<Scalars['String']['output']>;
+  city?: Maybe<Scalars['String']['output']>;
+  contactCount: Scalars['Int']['output'];
+  contacts: Array<ClientContact>;
+  countryCode?: Maybe<Scalars['String']['output']>;
+  createdAt?: Maybe<Scalars['String']['output']>;
+  email?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  isActive: Scalars['Boolean']['output'];
+  legalName?: Maybe<Scalars['String']['output']>;
+  name: Scalars['String']['output'];
+  notes?: Maybe<Scalars['String']['output']>;
+  phone?: Maybe<Scalars['String']['output']>;
+  projectCount: Scalars['Int']['output'];
+  taxId?: Maybe<Scalars['String']['output']>;
+  updatedAt?: Maybe<Scalars['String']['output']>;
+};
+
 export type ClientBilling = {
   billingDate: Scalars['String']['output'];
   billingNumber: Scalars['String']['output'];
@@ -512,6 +531,24 @@ export type ClientBilling = {
   retentionPercentage: Scalars['Float']['output'];
   status: Scalars['String']['output'];
   updatedAt: Scalars['String']['output'];
+};
+
+export type ClientContact = {
+  clientId: Scalars['ID']['output'];
+  email?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  isActive: Scalars['Boolean']['output'];
+  name: Scalars['String']['output'];
+  phone?: Maybe<Scalars['String']['output']>;
+  role?: Maybe<Scalars['String']['output']>;
+};
+
+export type ClientContactInput = {
+  email?: InputMaybe<Scalars['String']['input']>;
+  isActive?: InputMaybe<Scalars['Boolean']['input']>;
+  name?: InputMaybe<Scalars['String']['input']>;
+  phone?: InputMaybe<Scalars['String']['input']>;
+  role?: InputMaybe<Scalars['String']['input']>;
 };
 
 export type ClientDocument = {
@@ -536,6 +573,19 @@ export type ClientDocument = {
   transmissionDate?: Maybe<Scalars['String']['output']>;
   uploadedById?: Maybe<Scalars['ID']['output']>;
   uploadedByName?: Maybe<Scalars['String']['output']>;
+};
+
+export type ClientInput = {
+  address?: InputMaybe<Scalars['String']['input']>;
+  city?: InputMaybe<Scalars['String']['input']>;
+  countryCode?: InputMaybe<Scalars['String']['input']>;
+  email?: InputMaybe<Scalars['String']['input']>;
+  isActive?: InputMaybe<Scalars['Boolean']['input']>;
+  legalName?: InputMaybe<Scalars['String']['input']>;
+  name?: InputMaybe<Scalars['String']['input']>;
+  notes?: InputMaybe<Scalars['String']['input']>;
+  phone?: InputMaybe<Scalars['String']['input']>;
+  taxId?: InputMaybe<Scalars['String']['input']>;
 };
 
 export type CommittedCost = {
@@ -2478,7 +2528,9 @@ export type Mutation = {
   createBaseline: ProjectBaseline;
   createBidDeliverable: BidDeliverable;
   createBidSupplierQuotation: BidSupplierQuotation;
+  createClient: Client;
   createClientBilling: ClientBilling;
+  createClientContact: ClientContact;
   createCommittedCost: CommittedCost;
   createCompany: CompanyDetail;
   createCompanyBranch: CompanyBranch;
@@ -2789,7 +2841,9 @@ export type Mutation = {
   updateBidDeliverable: BidDeliverable;
   updateBidSimpleMode: LifecycleConfig;
   updateBidSupplierQuotation: BidSupplierQuotation;
+  updateClient: Client;
   updateClientBilling: ClientBilling;
+  updateClientContact: ClientContact;
   updateClientDocument: ClientDocument;
   updateClientDocumentStatus: ClientDocument;
   updateCommittedCost: CommittedCost;
@@ -3492,6 +3546,11 @@ export type MutationCreateBidSupplierQuotationArgs = {
 };
 
 
+export type MutationCreateClientArgs = {
+  input: ClientInput;
+};
+
+
 export type MutationCreateClientBillingArgs = {
   billingDate: Scalars['String']['input'];
   billingNumber: Scalars['String']['input'];
@@ -3503,6 +3562,12 @@ export type MutationCreateClientBillingArgs = {
   projectId: Scalars['ID']['input'];
   retentionAmount?: InputMaybe<Scalars['Float']['input']>;
   retentionPercentage?: InputMaybe<Scalars['Float']['input']>;
+};
+
+
+export type MutationCreateClientContactArgs = {
+  clientId: Scalars['ID']['input'];
+  input: ClientContactInput;
 };
 
 
@@ -5467,6 +5532,12 @@ export type MutationUpdateBidSupplierQuotationArgs = {
 };
 
 
+export type MutationUpdateClientArgs = {
+  id: Scalars['ID']['input'];
+  input: ClientInput;
+};
+
+
 export type MutationUpdateClientBillingArgs = {
   billingDate?: InputMaybe<Scalars['String']['input']>;
   certifiedAmount?: InputMaybe<Scalars['Float']['input']>;
@@ -5482,6 +5553,12 @@ export type MutationUpdateClientBillingArgs = {
   retentionAmount?: InputMaybe<Scalars['Float']['input']>;
   retentionPercentage?: InputMaybe<Scalars['Float']['input']>;
   status?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type MutationUpdateClientContactArgs = {
+  id: Scalars['ID']['input'];
+  input: ClientContactInput;
 };
 
 
@@ -7097,7 +7174,9 @@ export type Project = {
   cancelReason?: Maybe<Scalars['String']['output']>;
   cancelledAt?: Maybe<Scalars['String']['output']>;
   clientContact?: Maybe<Scalars['String']['output']>;
+  clientContactId?: Maybe<Scalars['ID']['output']>;
   clientDocCount?: Maybe<Scalars['Int']['output']>;
+  clientId?: Maybe<Scalars['ID']['output']>;
   clientName?: Maybe<Scalars['String']['output']>;
   code: Scalars['String']['output'];
   companyId: Scalars['ID']['output'];
@@ -7285,6 +7364,8 @@ export type ProjectCreateInput = {
   budgetAmount?: InputMaybe<Scalars['Float']['input']>;
   budgetCurrency?: InputMaybe<Scalars['String']['input']>;
   clientContact?: InputMaybe<Scalars['String']['input']>;
+  clientContactId?: InputMaybe<Scalars['ID']['input']>;
+  clientId?: InputMaybe<Scalars['ID']['input']>;
   clientName?: InputMaybe<Scalars['String']['input']>;
   code?: InputMaybe<Scalars['String']['input']>;
   contractName?: InputMaybe<Scalars['String']['input']>;
@@ -7743,6 +7824,8 @@ export type ProjectUpdateInput = {
   budgetAmount?: InputMaybe<Scalars['Float']['input']>;
   budgetCurrency?: InputMaybe<Scalars['String']['input']>;
   clientContact?: InputMaybe<Scalars['String']['input']>;
+  clientContactId?: InputMaybe<Scalars['ID']['input']>;
+  clientId?: InputMaybe<Scalars['ID']['input']>;
   clientName?: InputMaybe<Scalars['String']['input']>;
   contractName?: InputMaybe<Scalars['String']['input']>;
   costCenterId?: InputMaybe<Scalars['ID']['input']>;
@@ -7905,7 +7988,9 @@ export type Query = {
   bidSupplierQuotations: Array<BidSupplierQuotation>;
   canViewEmployeePerformance: Scalars['Boolean']['output'];
   centralWarehouseLocations: Array<StockLocation>;
+  client?: Maybe<Client>;
   clientDocuments: Array<ClientDocument>;
+  clients: Array<Client>;
   companies: Array<CompanyDetail>;
   company?: Maybe<CompanyDetail>;
   companyBranches: Array<CompanyBranch>;
@@ -8245,9 +8330,20 @@ export type QueryCentralWarehouseLocationsArgs = {
 };
 
 
+export type QueryClientArgs = {
+  id: Scalars['ID']['input'];
+};
+
+
 export type QueryClientDocumentsArgs = {
   category?: InputMaybe<Scalars['String']['input']>;
   projectId: Scalars['ID']['input'];
+};
+
+
+export type QueryClientsArgs = {
+  includeInactive?: InputMaybe<Scalars['Boolean']['input']>;
+  search?: InputMaybe<Scalars['String']['input']>;
 };
 
 

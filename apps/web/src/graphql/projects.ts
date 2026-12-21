@@ -19,6 +19,8 @@ const PROJECT_FIELDS = gql`
     whtAmount
     clientName
     clientContact
+    clientId
+    clientContactId
     managerId
     managerName
     plannedStartDate

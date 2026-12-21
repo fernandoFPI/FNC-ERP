@@ -361,6 +361,54 @@ export type SetInvoicePaymentTypeMutationVariables = Exact<{
 
 export type SetInvoicePaymentTypeMutation = { setInvoicePaymentType: boolean };
 
+export type ClientFieldsFragment = { id: string, name: string, legalName: string | null, taxId: string | null, address: string | null, city: string | null, countryCode: string | null, phone: string | null, email: string | null, notes: string | null, isActive: boolean, projectCount: number, contactCount: number, contacts: Array<{ id: string, clientId: string, name: string, role: string | null, email: string | null, phone: string | null, isActive: boolean }> };
+
+export type ClientsQueryVariables = Exact<{
+  includeInactive?: boolean | null | undefined;
+  search?: string | null | undefined;
+}>;
+
+
+export type ClientsQuery = { clients: Array<{ id: string, name: string, legalName: string | null, taxId: string | null, address: string | null, city: string | null, countryCode: string | null, phone: string | null, email: string | null, notes: string | null, isActive: boolean, projectCount: number, contactCount: number, contacts: Array<{ id: string, clientId: string, name: string, role: string | null, email: string | null, phone: string | null, isActive: boolean }> }> };
+
+export type ClientQueryVariables = Exact<{
+  id: string | number;
+}>;
+
+
+export type ClientQuery = { client: { id: string, name: string, legalName: string | null, taxId: string | null, address: string | null, city: string | null, countryCode: string | null, phone: string | null, email: string | null, notes: string | null, isActive: boolean, projectCount: number, contactCount: number, contacts: Array<{ id: string, clientId: string, name: string, role: string | null, email: string | null, phone: string | null, isActive: boolean }> } | null };
+
+export type CreateClientMutationVariables = Exact<{
+  input: Types.ClientInput;
+}>;
+
+
+export type CreateClientMutation = { createClient: { id: string, name: string, legalName: string | null, taxId: string | null, address: string | null, city: string | null, countryCode: string | null, phone: string | null, email: string | null, notes: string | null, isActive: boolean, projectCount: number, contactCount: number, contacts: Array<{ id: string, clientId: string, name: string, role: string | null, email: string | null, phone: string | null, isActive: boolean }> } };
+
+export type UpdateClientMutationVariables = Exact<{
+  id: string | number;
+  input: Types.ClientInput;
+}>;
+
+
+export type UpdateClientMutation = { updateClient: { id: string, name: string, legalName: string | null, taxId: string | null, address: string | null, city: string | null, countryCode: string | null, phone: string | null, email: string | null, notes: string | null, isActive: boolean, projectCount: number, contactCount: number, contacts: Array<{ id: string, clientId: string, name: string, role: string | null, email: string | null, phone: string | null, isActive: boolean }> } };
+
+export type CreateClientContactMutationVariables = Exact<{
+  clientId: string | number;
+  input: Types.ClientContactInput;
+}>;
+
+
+export type CreateClientContactMutation = { createClientContact: { id: string, clientId: string, name: string, role: string | null, email: string | null, phone: string | null, isActive: boolean } };
+
+export type UpdateClientContactMutationVariables = Exact<{
+  id: string | number;
+  input: Types.ClientContactInput;
+}>;
+
+
+export type UpdateClientContactMutation = { updateClientContact: { id: string, clientId: string, name: string, role: string | null, email: string | null, phone: string | null, isActive: boolean } };
+
 export type ConversationEntryFieldsFragment = { id: string, source: string, kind: string | null, action: string | null, from_status: string | null, to_status: string | null, author_id: string | null, author_name: string | null, author_position: string | null, body: string | null, po_line_id: string | null, line_label: string | null, created_at: string, mine: boolean | null, asked_user_id: string | null, asked_name: string | null, reply_to_id: string | null, question_status: string | null, can_answer: boolean | null, can_close: boolean | null, attachments: Array<{ id: string, file_id: string, filename: string, mime_type: string | null, size_bytes: number | null }> | null, flags: Array<{ line_label: string, reason: string, state: string }> | null };
 
 export type DocumentConversationQueryVariables = Exact<{

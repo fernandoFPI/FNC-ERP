@@ -916,7 +916,10 @@ export const NAV_SECTIONS: NavSection[] = [
         icon: <Icon name="home" />,
         path: '/projects',
         permKeys: ['projects.view'],
-        children: [{ label: 'All Projects', path: '/projects', permKeys: ['projects.view'] }],
+        children: [
+          { label: 'All Projects', path: '/projects', permKeys: ['projects.view'] },
+          { label: 'Clients', path: '/projects/clients', permKeys: ['projects.clients.view'] },
+        ],
       },
       {
         label: 'Rental',
