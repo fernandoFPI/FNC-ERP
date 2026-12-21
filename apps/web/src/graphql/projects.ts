@@ -356,8 +356,20 @@ export const REJECT_RFQ = gql`
 `
 
 export const SUBMIT_TO_TEAM = gql`
-  mutation SubmitToTeam($id: ID!) {
-    submitToTeam(id: $id) {
+  mutation SubmitToTeam(
+    $id: ID!
+    $siteVisitDate: String
+    $siteVisitTime: String
+    $questionDate: String
+    $questionTime: String
+  ) {
+    submitToTeam(
+      id: $id
+      siteVisitDate: $siteVisitDate
+      siteVisitTime: $siteVisitTime
+      questionDate: $questionDate
+      questionTime: $questionTime
+    ) {
       id
       status
       lifecyclePhase

@@ -2452,6 +2452,10 @@ export type RejectRfqMutation = { rejectRFQ: { id: string, status: string, lifec
 
 export type SubmitToTeamMutationVariables = Exact<{
   id: string | number;
+  siteVisitDate?: string | null | undefined;
+  siteVisitTime?: string | null | undefined;
+  questionDate?: string | null | undefined;
+  questionTime?: string | null | undefined;
 }>;
 
 

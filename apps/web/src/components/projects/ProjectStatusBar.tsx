@@ -20,6 +20,7 @@ import {
   REJECT_RFQ,
   ADVANCE_PHASE,
 } from '../../graphql/projects'
+import { tenderScheduleMissing, tenderScheduleVariables } from '../../lib/tenderSchedule'
 
 type ProjectStatus =
   | 'pending'
@@ -643,9 +644,10 @@ export function ProjectStatusBar({
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
             <div>
-              <label style={labelStyle(theme)}>{t('proj.statusBar.siteVisitDate')}</label>
+              <label style={labelStyle(theme)}>{t('proj.statusBar.siteVisitDate')} *</label>
               <input
                 type="date"
+                required
                 style={inputStyle(theme)}
                 value={tf.siteVisitDate}
                 onChange={setTF('siteVisitDate')}
@@ -661,9 +663,10 @@ export function ProjectStatusBar({
               />
             </div>
             <div>
-              <label style={labelStyle(theme)}>{t('proj.statusBar.questionDeadlineDate')}</label>
+              <label style={labelStyle(theme)}>{t('proj.statusBar.questionDeadlineDate')} *</label>
               <input
                 type="date"
+                required
                 style={inputStyle(theme)}
                 value={tf.questionDate}
                 onChange={setTF('questionDate')}
@@ -679,9 +682,52 @@ export function ProjectStatusBar({
               />
             </div>
           </div>
+          {tenderScheduleMissing(tf).length > 0 && (
+            <div data-testid="schedule-required" style={{ fontSize: '12px', color: theme.warning }}>
+              {t('proj.statusBar.scheduleRequired')}
+            </div>
+          )}
           <div style={{ display: 'flex', gap: '8px' }}>
             <button
+              disabled={saving || tenderScheduleMissing(tf).length > 0}
+              onClick={() => void handleTimelineConfirm(false)}
+              style={{
+                padding: '6px 16px',
+                borderRadius: '6px',
+                background: theme.accent,
+                color: '#fff',
+                border: 'none',
+                cursor: saving || tenderScheduleMissing(tf).length > 0 ? 'not-allowed' : 'pointer',
+                opacity: tenderScheduleMissing(tf).length > 0 ? 0.55 : 1,
+                fontSize: '13px',
+                fontWeight: 500,
+              }}
+            >
+              {saving
+                ? t('proj.statusBar.saving')
+                : t('proj.statusBar.confirm2', { label: pendingBtn.label })}
+            </button>
+            <button
               disabled={saving}
+              onClick={() => {
+                setPendingBtn(null)
+              }}
+              style={{
+                padding: '6px 12px',
+                borderRadius: '6px',
+                background: 'transparent',
+                border: `1px solid ${theme.border}`,
+                color: theme.textMuted,
+                cursor: 'pointer',
+                fontSize: '13px',
+              }}
+            >
+              {t('proj.statusBar.cancel')}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Mark as Awarded — optional planned execution dates */}
       {pendingBtn?.requiresTimeline === 'award' && (
         <div
@@ -755,7 +801,9 @@ export function ProjectStatusBar({
                 fontWeight: 500,
               }}
             >
-              {saving ? t('proj.statusBar.saving') : t('proj.statusBar.confirm2', { label: pendingBtn.label })}
+              {saving
+                ? t('proj.statusBar.saving')
+                : t('proj.statusBar.confirm2', { label: pendingBtn.label })}
             </button>
             <button
               disabled={saving}
@@ -765,7 +813,7 @@ export function ProjectStatusBar({
                 borderRadius: '6px',
                 background: 'transparent',
                 border: `1px solid ${theme.border}`,
-                color: theme.textMuted,
+                color: theme.textSecondary,
                 cursor: 'pointer',
                 fontSize: '13px',
               }}
@@ -782,7 +830,7 @@ export function ProjectStatusBar({
                 borderRadius: '6px',
                 background: 'transparent',
                 border: `1px solid ${theme.border}`,
-                color: theme.textMuted,
+                color: theme.textSecondary,
                 cursor: 'pointer',
                 fontSize: '13px',
               }}

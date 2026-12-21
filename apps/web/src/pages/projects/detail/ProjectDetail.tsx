@@ -233,6 +233,7 @@ import { Button } from '../../../components/ui/Button'
 import { TabBar } from '../../../components/ui/TabBar'
 import { RevisionHistory } from '../../../components/ui/RevisionHistory'
 import { ProjectStatusBar } from '../../../components/projects/ProjectStatusBar'
+import { TeamReadyPrompt } from '../../../components/projects/TeamReadyPrompt'
 import { StageEditDrawer } from '../../../components/projects/StageEditDrawer'
 import { formatCurrency } from '../../../lib/format'
 import { api } from '../../../lib/axios'
@@ -4179,6 +4180,23 @@ export default function ProjectDetail() {
 
                     return (
                       <div>
+                        {/* Is the team ready? Asked while the project is still in Client Enquiry and someone is on the team. */}
+                        <TeamReadyPrompt
+                          projectId={p.id}
+                          status={p.status}
+                          phase={phase}
+                          teamCount={liveTeam.length}
+                          canAct={canEdit.bidding}
+                          timeline={{
+                            siteVisitDate: p.siteVisitDate,
+                            siteVisitTime: p.siteVisitTime,
+                            questionDate: p.questionDate,
+                            questionTime: p.questionTime,
+                          }}
+                          onStarted={() => {
+                            void refetch()
+                          }}
+                        />
                         {/* Header */}
                         <div
                           style={{

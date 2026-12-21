@@ -5388,6 +5388,10 @@ export type MutationSubmitReviewForApprovalArgs = {
 
 export type MutationSubmitToTeamArgs = {
   id: Scalars['ID']['input'];
+  questionDate?: InputMaybe<Scalars['String']['input']>;
+  questionTime?: InputMaybe<Scalars['String']['input']>;
+  siteVisitDate?: InputMaybe<Scalars['String']['input']>;
+  siteVisitTime?: InputMaybe<Scalars['String']['input']>;
 };
 
 

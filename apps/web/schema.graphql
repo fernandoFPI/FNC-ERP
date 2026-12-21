@@ -4522,7 +4522,13 @@
     addProjectBudget(projectId: ID!, currencyCode: String!, amount: Float!): JSON!
     removeProjectBudget(id: ID!): Boolean!
     startProject(id: ID!): Project!
-    submitToTeam(id: ID!): Project!
+    submitToTeam(
+      id: ID!
+      siteVisitDate: String
+      siteVisitTime: String
+      questionDate: String
+      questionTime: String
+    ): Project!
     holdProject(id: ID!, reason: String!): Project!
     resumeProject(id: ID!): Project!
     submitProject(id: ID!): Project!

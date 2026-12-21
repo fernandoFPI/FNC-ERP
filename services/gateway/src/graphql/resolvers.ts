@@ -30,6 +30,7 @@ import {
   resolveProjectWht,
 } from '../lib/projectWht.js'
 import { assertDayOrder, dayText, parseBidMoney, parseProjectDay } from '../lib/projectBidPricing.js'
+import { planTenderSchedule } from '../lib/tenderSchedule.js'
 import {
   CLIENT_SELECT,
   assertClientNameFree,
@@ -20492,16 +20493,38 @@ export const resolvers = {
       )
     },
 
-    submitToTeam: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
+    // Start Scope Review (the button, and the "is the team ready?" question on the Team tab). The tender schedule
+    // (site visit day and question deadline day) is required and travels WITH the move, under this mutation's own
+    // permission, so it is judged before anything is written and a refusal leaves the project where it was.
+    submitToTeam: async (
+      _: unknown,
+      args: {
+        id: string
+        siteVisitDate?: string | null
+        siteVisitTime?: string | null
+        questionDate?: string | null
+        questionTime?: string | null
+      },
+      ctx: GQLContext,
+    ) => {
       if (!ctx.auth) throw new Error('Unauthorized')
       await requirePermGW(ctx.auth, 'projects.bidding.edit', 'edit')
+      const cur = await query(
+        `SELECT site_visit_date, question_date FROM projects WHERE id=$1 AND company_id=$2`,
+        [args.id, ctx.auth.companyId],
+      )
+      if (!cur.rows[0]) throw new Error('Project not found')
+      const schedule = planTenderSchedule(args, {
+        siteVisitDate: cur.rows[0].site_visit_date,
+        questionDate: cur.rows[0].question_date,
+      })
       return projectTransition(
         args.id,
         ctx.auth.companyId,
         ctx.auth.userId,
         'submit_to_team',
         'ongoing',
-        { lifecycle_phase: 'scope_review' },
+        { lifecycle_phase: 'scope_review', ...schedule },
       )
     },
 
