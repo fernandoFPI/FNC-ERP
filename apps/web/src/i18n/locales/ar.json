@@ -8384,6 +8384,7 @@
       "teamReadyYes": "نعم، ابدأ مراجعة النطاق",
       "teamReadyConfirm": "ابدأ مراجعة النطاق",
       "teamReadyNotYet": "ليس بعد",
+      "titleEachFileOwnName": "يحتفظ كل ملف باسمه. اكتب عنواناً ليُضاف قبل كل اسم.",
       "sentByClient": "أرسله العميل",
       "sentByFnc": "أرسلته FNC",
       "sentByTitle": "من أرسل هذا الملف؟",

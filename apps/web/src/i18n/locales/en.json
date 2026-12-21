@@ -8157,6 +8157,7 @@
       "teamReadyYes": "Yes, start Scope Review",
       "teamReadyConfirm": "Start Scope Review",
       "teamReadyNotYet": "Not yet",
+      "titleEachFileOwnName": "Each file keeps its own name. Type a title to put in front of every name.",
       "sentByClient": "Sent by the client",
       "sentByFnc": "Sent by FNC",
       "sentByTitle": "Who sent this file?",
