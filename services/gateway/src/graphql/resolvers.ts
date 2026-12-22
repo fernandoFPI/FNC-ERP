@@ -29,10 +29,51 @@ import {
   projectWhtFromRow,
   resolveProjectWht,
 } from '../lib/projectWht.js'
+import { assertDayOrder, dayText, parseBidMoney, parseProjectDay } from '../lib/projectBidPricing.js'
+import { planTenderSchedule } from '../lib/tenderSchedule.js'
+import { computeInvoiceTotals, parseRetentionPct } from '../lib/invoiceTotals.js'
+import {
+  RETENTION_CLOSED_ON_SQL,
+  RETENTION_DUE_DATE_SQL,
+  RETENTION_HELD_WHERE_SQL,
+  RETENTION_INVOICE_LIVE_EXCLUDED,
+  RETENTION_TODAY_SQL,
+  agreedWht,
+  groupByCurrency,
+  heldParams,
+  loadHeldRetentionInvoices,
+  parseRetentionDueDays,
+  retentionLineDescription,
+} from '../lib/retentionInvoice.js'
+import { changedRefIds, describeProjectChanges, type RefKind, type RefNames } from '../lib/projectChangeLog.js'
+import {
+  CONTRACT_FILE_ENTITY_TYPE,
+  CONTRACT_FILE_MAX_PER_CONTRACT,
+  checkContractFile,
+  contractFileTitle,
+  contractFilesLockedReason,
+  isContractFileUuid,
+} from '../lib/contractFiles.js'
+import {
+  CLIENT_SELECT,
+  assertClientNameFree,
+  clientRowToGQL,
+  contactRowToGQL,
+  findClientNameConflict,
+  clientNameTakenMessage,
+  normalizeClientInput,
+  normalizeContactInput,
+} from '../lib/clients.js'
+import {
+  NO_PROJECT_CLIENT_CHANGE,
+  resolveProjectClientChange,
+  type ProjectClientChange,
+} from '../lib/projectClient.js'
 import {
   BID_PACKAGE_TYPES,
   bidPackageEntityTypes,
   bidTypeFromEntityType,
+  parseBidFileSender,
   parseBidPackageType,
 } from '../lib/bidPackages.js'
 import { notifyProjectFileUploadGW, notifyProjectEventGW } from '../lib/projectNotify.js'
@@ -348,7 +389,7 @@ async function fetchAllHealth(): Promise<HealthEntry[]> {
     rental: env.RENTAL_SERVICE_URL,
     notifications: env.NOTIFICATIONS_SERVICE_URL,
     reporting: env.REPORTING_SERVICE_URL,
-    gateway: `http://localhost:${process.env.PORT ?? 3000}`,
+    gateway: `http://localhost:${env.GATEWAY_PORT}`,
   }
   return Promise.all(
     Object.entries(serviceUrls).map(async ([name, baseUrl]) => {
@@ -6710,6 +6751,10 @@ async function verifyAttachmentEntityOwnershipGW(
     // them); the generic routes check nothing beyond the company, so for this type they never answer yes (playbook #162)
     case MESSAGE_ATTACHMENT_ENTITY_TYPE:
       return false
+    // a contract's files are attached, listed and removed by the contract resolvers, which check the permission, the
+    // company, the commercial rule and that the contract is still open (playbook #193)
+    case CONTRACT_FILE_ENTITY_TYPE:
+      return false
     case 'employee': {
       const r = await query(`SELECT id FROM employees WHERE id=$1 AND company_id=$2`, [
         entityId,
@@ -8672,7 +8717,7 @@ async function fetchLifecycleConfig(companyId: string) {
 // technical-only team member, so the API never returns what the page hides.
 async function bidPackageFileList(projectId: string, companyId: string, entityTypes: string[]) {
   const files = await query(
-    `SELECT da.id, da.file_id, da.entity_type, f.original_filename, f.mime_type, f.size_bytes, da.label, da.description, da.created_at, f.file_key
+    `SELECT da.id, da.file_id, da.entity_type, f.original_filename, f.mime_type, f.size_bytes, da.label, da.description, da.sent_by, da.created_at, f.file_key
      FROM document_attachments da JOIN files f ON f.id=da.file_id
      WHERE da.entity_type = ANY($3::text[]) AND da.entity_id=$1 AND f.company_id=$2 AND f.status!='deleted'
      ORDER BY da.created_at`,
@@ -8696,6 +8741,7 @@ async function bidPackageFileList(projectId: string, companyId: string, entityTy
         sizeBytes: f.size_bytes,
         title: f.label ?? f.original_filename,
         description: f.description ?? null,
+        sentBy: f.sent_by ?? null,
         createdAt: f.created_at,
         downloadUrl,
       }
@@ -8928,6 +8974,97 @@ async function logActivity(
   } catch {
     /* never fail the main operation over a log write */
   }
+}
+
+// What a project edit changed, one History line per changed field (playbook #194): the row before the save against the row
+// after it. Only a field whose value really differs is logged, with the old and the new value; the ids of a manager, client or
+// cost center are shown by name. The Internal Cost Estimate is logged without its figures (hidden from technical-only members).
+async function logProjectFieldChangesGW(
+  projectId: string,
+  actorId: string,
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+  only?: readonly string[],
+): Promise<void> {
+  try {
+    const wanted = changedRefIds(before, after)
+    const names: RefNames = {}
+    const lookups: Record<RefKind, string> = {
+      manager: `SELECT id, first_name || ' ' || last_name AS name FROM employees WHERE id = ANY($1::uuid[])`,
+      costCenter: `SELECT id, name FROM cost_centers WHERE id = ANY($1::uuid[])`,
+      client: `SELECT id, name FROM clients WHERE id = ANY($1::uuid[])`,
+      clientContact: `SELECT id, name FROM client_contacts WHERE id = ANY($1::uuid[])`,
+    }
+    for (const kind of Object.keys(wanted) as RefKind[]) {
+      const ids = wanted[kind]
+      if (!ids?.length) continue
+      const r = await query<{ id: string; name: string }>(lookups[kind], [ids])
+      names[kind] = Object.fromEntries(r.rows.map((x) => [x.id, x.name]))
+    }
+    for (const c of describeProjectChanges(before, after, names, only)) {
+      await logActivity(projectId, actorId, 'field_update', c.summary)
+    }
+  } catch {
+    /* never fail the edit over a log line */
+  }
+}
+
+// ── Contract files (playbook #193) ──────────────────────────────────────────
+// Several files per contract (the signed contract, amendments, letters), set only through the three resolvers below.
+async function loadContractForFilesGW(
+  auth: { userId: string; companyId: string; role: string },
+  contractId: string,
+  client?: { query: (sql: string, params: unknown[]) => Promise<{ rows: Record<string, unknown>[] }> },
+  lock = false,
+): Promise<{ id: string; projectId: string; status: string; number: string }> {
+  // a malformed id is "not found", never a database error, and so is a contract the caller may not see (no probing)
+  if (!isContractFileUuid(contractId)) throw new Error('Contract not found')
+  const sql = `SELECT id, project_id, status, contract_number FROM project_contracts WHERE id=$1 AND company_id=$2${lock ? ' FOR UPDATE' : ''}`
+  const r = await (client ?? { query }).query(sql, [contractId, auth.companyId])
+  const row = r.rows[0]
+  if (!row) throw new Error('Contract not found')
+  // contract documents are commercial material: kept from a technical-only team member, as on the Attachments tab
+  if (!(await canSeeProjectCommercialFilesGW(auth, String(row.project_id)))) throw new Error('Contract not found')
+  return {
+    id: String(row.id),
+    projectId: String(row.project_id),
+    status: String(row.status),
+    number: String(row.contract_number),
+  }
+}
+
+async function listContractFilesGW(contractId: string, companyId: string, attachmentId?: string) {
+  const rows = await query(
+    `SELECT da.id, da.file_id, da.label, da.created_at, f.original_filename, f.mime_type, f.size_bytes, f.file_key,
+            NULLIF(TRIM(COALESCE(u.first_name,'') || ' ' || COALESCE(u.last_name,'')), '') AS uploaded_by_name
+       FROM document_attachments da
+       JOIN files f ON f.id = da.file_id AND f.company_id = $2 AND f.status != 'deleted'
+       LEFT JOIN users u ON u.id = da.uploaded_by
+      WHERE da.entity_type = $3 AND da.entity_id = $1 AND ($4::uuid IS NULL OR da.id = $4::uuid)
+      ORDER BY da.created_at DESC, da.id`,
+    [contractId, companyId, CONTRACT_FILE_ENTITY_TYPE, attachmentId ?? null],
+  )
+  return Promise.all(
+    rows.rows.map(async (f: Record<string, unknown>) => {
+      let downloadUrl: string | null = null
+      try {
+        downloadUrl = (await generateDownloadUrl(f.file_key as string, f.original_filename as string)).downloadUrl
+      } catch {
+        /* best-effort: the row still shows, the download button just waits */
+      }
+      return {
+        id: f.id,
+        fileId: f.file_id,
+        filename: f.original_filename,
+        mimeType: f.mime_type,
+        sizeBytes: Number(f.size_bytes),
+        title: (f.label as string | null) ?? (f.original_filename as string),
+        uploadedByName: f.uploaded_by_name ?? null,
+        createdAt: f.created_at,
+        downloadUrl,
+      }
+    }),
+  )
 }
 
 // ── Daily Site Report (playbook #182) ───────────────────────────────────────
@@ -9165,6 +9302,8 @@ function projectRowToGQL(row: Record<string, unknown>): Record<string, unknown> 
     isRfq: row.is_rfq === true || row.is_rfq === 't' || row.is_rfq === 'true',
     rfqEstimatedCost:
       row.rfq_estimated_cost != null ? parseFloat(String(row.rfq_estimated_cost)) : null,
+    clientId: row.client_id ?? null,
+    clientContactId: row.client_contact_id ?? null,
     rfqOutcome: row.rfq_outcome ?? null,
     rfqOutcomeReason: row.rfq_outcome_reason ?? null,
     budgets: row.budgets ?? [],
@@ -9890,6 +10029,24 @@ async function callerCanCloseOutProjectGW(
   if (isPermissionBypassGW(auth.role)) return true
   const perms = await loadPermissions(auth.userId, auth.companyId)
   if (meetsLevel(perms['projects.approve'], 'approve')) return true
+  const pm = await query(
+    `SELECT 1 FROM projects p
+      WHERE p.id=$1 AND p.company_id=$2
+        AND p.project_manager_id IN (SELECT id FROM employees WHERE user_id=$3)`,
+    [projectId, auth.companyId, auth.userId],
+  )
+  return pm.rows.length > 0
+}
+
+// Who may change a project's planned start / end dates after the award: an administrator, a holder of the
+// company-wide projects.edit grant, or the project's own manager (playbook #188).
+async function callerCanEditProjectDatesGW(
+  auth: { userId: string; companyId: string; role: string },
+  projectId: string,
+): Promise<boolean> {
+  if (isPermissionBypassGW(auth.role)) return true
+  const perms = await loadPermissions(auth.userId, auth.companyId)
+  if (meetsLevel(perms['projects.edit'], 'edit')) return true
   const pm = await query(
     `SELECT 1 FROM projects p
       WHERE p.id=$1 AND p.company_id=$2
@@ -12510,6 +12667,7 @@ export const resolvers = {
         currencyCode: r.currency_code,
         defaultBillingMethod: r.default_billing_method,
         defaultMarginPct: parseFloat(String(r.default_margin_pct)),
+        retentionDueDays: r.retention_due_days ?? null,
         retentionPct: parseFloat(String(r.retention_pct)),
         status: r.status,
         revision: Number(r.revision ?? 1),
@@ -12556,6 +12714,7 @@ export const resolvers = {
         currencyCode: r.currency_code,
         defaultBillingMethod: r.default_billing_method,
         defaultMarginPct: parseFloat(String(r.default_margin_pct)),
+        retentionDueDays: r.retention_due_days ?? null,
         retentionPct: parseFloat(String(r.retention_pct)),
         status: r.status,
         totalInvoiced: parseFloat(String(r.total_invoiced)),
@@ -12628,7 +12787,7 @@ export const resolvers = {
       const inv = await query(
         `SELECT pi.*,
                 p.code  AS project_code,  p.name  AS project_name,
-                pc.contract_number, pc.client_name, pc.retention_pct,
+                pc.contract_number, pc.client_name,
                 co.name AS company_name,  co.legal_name AS company_legal_name,
                 co.country_code AS company_country, co.stamp_image AS company_stamp,
                 co.letterhead_image AS company_letterhead,
@@ -12636,10 +12795,14 @@ export const resolvers = {
                 cb.name AS branch_name, cb.address AS branch_address,
                 cb.city AS branch_city, cb.phone AS branch_phone,
                 COALESCE(sc.default_payment_terms_days, 30) AS payment_terms_days,
+                rb.invoice_number AS retention_billed_number,
+                pc.retention_due_days,
+                CASE WHEN pi.retention_amount > 0 AND NOT pi.is_retention_invoice THEN ${RETENTION_DUE_DATE_SQL} END AS retention_due_date,
                 ${INVOICE_HEADER_PROJECT_COLUMNS}
          FROM project_invoices pi
          LEFT JOIN projects          p  ON p.id  = pi.project_id
          LEFT JOIN project_contracts pc ON pc.id = pi.contract_id
+         LEFT JOIN project_invoices  rb ON rb.id = pi.retention_billed_invoice_id
          LEFT JOIN companies         co ON co.id = pi.company_id
          LEFT JOIN system_configuration sc ON sc.company_id = pi.company_id
          LEFT JOIN LATERAL (
@@ -12698,6 +12861,11 @@ export const resolvers = {
         companyBranchPhone: i.branch_phone ?? null,
         paymentTermsDays: parseInt(String(i.payment_terms_days ?? 30)),
         verificationToken: i.verification_token ?? null,
+        isRetentionInvoice: Boolean(i.is_retention_invoice),
+        retentionBilledInvoiceId: i.retention_billed_invoice_id ?? null,
+        retentionBilledInvoiceNumber: i.retention_billed_number ?? null,
+        retentionDueDate: i.retention_due_date ?? null,
+        retentionDueDays: i.retention_due_days ?? null,
         ...resolveInvoiceHeader(i),
         ...(await invoiceRejectionFields(i)),
         ...(await invoiceHeaderFlagFields(i.id)),
@@ -12708,6 +12876,61 @@ export const resolvers = {
           amount: parseFloat(String(p.amount)),
           paymentReference: p.payment_reference ?? null,
           paymentMethod: p.payment_method ?? null,
+        })),
+      }
+    },
+
+    // What retention a contract holds, when it falls due and what has been billed (migration 361, playbook #196).
+    contractRetention: async (_: unknown, args: { contractId: string }, ctx: GQLContext) => {
+      if (!ctx.auth) return null
+      await requirePermGW(ctx.auth, 'projects.invoices.view', 'view')
+      const c = await query(
+        `SELECT pc.id, pc.retention_due_days AS due_days,
+                ${RETENTION_CLOSED_ON_SQL} AS closed_on,
+                ${RETENTION_DUE_DATE_SQL} AS due_date,
+                COALESCE((${RETENTION_DUE_DATE_SQL}) <= ${RETENTION_TODAY_SQL}, false) AS is_due
+           FROM project_contracts pc JOIN projects p ON p.id = pc.project_id
+          WHERE pc.id=$1 AND pc.company_id=$2`,
+        [args.contractId, ctx.auth.companyId],
+      )
+      const row = c.rows[0] as Record<string, unknown> | undefined
+      if (!row) return null
+      const [held, billed] = await Promise.all([
+        query(
+          `SELECT pi.currency_code,
+                  -- currency-safe: grouped by currency_code
+                  SUM(pi.retention_amount) AS amount, COUNT(*) AS n
+             FROM project_invoices pi
+            WHERE ${RETENTION_HELD_WHERE_SQL}
+            GROUP BY pi.currency_code ORDER BY pi.currency_code`,
+          heldParams(ctx.auth.companyId, args.contractId),
+        ),
+        query(
+          `SELECT pi.id, pi.invoice_number, pi.status, pi.currency_code, pi.gross_total AS amount
+             FROM project_invoices pi
+            WHERE pi.company_id=$1 AND pi.contract_id=$2 AND pi.is_retention_invoice
+              AND pi.status <> ALL($3::text[])
+            ORDER BY pi.created_at, pi.id`,
+          [ctx.auth.companyId, args.contractId, [...RETENTION_INVOICE_LIVE_EXCLUDED]],
+        ),
+      ])
+      return {
+        contractId: row.id,
+        dueDays: row.due_days ?? null,
+        projectClosedOn: row.closed_on ?? null,
+        dueDate: row.due_date ?? null,
+        isDue: Boolean(row.is_due),
+        held: (held.rows as Record<string, unknown>[]).map((h) => ({
+          currencyCode: String(h.currency_code).trim(),
+          amount: parseFloat(String(h.amount)),
+          invoiceCount: Number(h.n),
+        })),
+        billed: (billed.rows as Record<string, unknown>[]).map((b) => ({
+          id: b.id,
+          invoiceNumber: b.invoice_number,
+          status: b.status,
+          currencyCode: String(b.currency_code).trim(),
+          amount: parseFloat(String(b.amount)),
         })),
       }
     },
@@ -19901,13 +20124,38 @@ export const resolvers = {
         if (!cur.rows[0]) throw new Error('Project not found')
         wht = resolveProjectWht(i, projectWhtFromRow(cur.rows[0] as Record<string, unknown>))
       }
+      // The client link (playbook #189): judged before anything is written. Linking needs the right to see the list.
+      const clientKeys = 'clientId' in i || 'clientContactId' in i || i.clientName != null || i.clientContact != null
+      let clientChange: ProjectClientChange = NO_PROJECT_CLIENT_CHANGE
+      if (clientKeys) {
+        const cur = await query(
+          `SELECT client_id, client_contact_id FROM projects WHERE id=$1 AND company_id=$2`,
+          [args.id, ctx.auth.companyId],
+        )
+        if (!cur.rows[0]) throw new Error('Project not found')
+        if ((i.clientId ?? null) !== null || (i.clientContactId ?? null) !== null) {
+          await requirePermGW(ctx.auth, 'projects.clients.view', 'view')
+        }
+        clientChange = await resolveProjectClientChange(
+          i,
+          cur.rows[0] as { client_id: string | null; client_contact_id: string | null },
+        )
+      }
+      const beforeRow = (
+        await query(`SELECT * FROM projects WHERE id = $1 AND company_id = $2`, [
+          args.id,
+          ctx.auth.companyId,
+        ])
+      ).rows[0] as Record<string, unknown> | undefined
       const r = await query(
         `UPDATE projects SET
           name                   = COALESCE($3,  name),
           description            = COALESCE($4,  description),
           project_type           = COALESCE($5,  project_type),
-          client_name            = COALESCE($6,  client_name),
-          client_contact         = COALESCE($7,  client_contact),
+          client_name            = CASE WHEN $34::boolean THEN $35::varchar(255) ELSE COALESCE($6, client_name) END,
+          client_contact         = CASE WHEN $36::boolean THEN $37::text ELSE COALESCE($7, client_contact) END,
+          client_id              = CASE WHEN $31::boolean THEN $32::uuid ELSE client_id END,
+          client_contact_id      = CASE WHEN $31::boolean THEN $33::uuid ELSE client_contact_id END,
           rfq_number             = COALESCE($8,  rfq_number),
           contract_name          = COALESCE($9,  contract_name),
           project_location       = COALESCE($10, project_location),
@@ -19963,6 +20211,13 @@ export const resolvers = {
           wht?.applies ?? false,
           wht?.scenario ?? null,
           wht?.rate ?? 0,
+          clientChange.setLink,
+          clientChange.clientId,
+          clientChange.contactId,
+          clientChange.setNameText,
+          clientChange.clientName,
+          clientChange.setContactText,
+          clientChange.clientContact,
         ],
       )
       if (!r.rows[0]) throw new Error('Project not found')
@@ -19974,42 +20229,8 @@ export const resolvers = {
           Number(updated.budget_amount ?? 0),
         )
       }
-      const FIELD_LABELS: Record<string, string> = {
-        name: 'name',
-        description: 'description',
-        projectType: 'project type',
-        clientName: 'client name',
-        clientContact: 'client contact',
-        rfqNumber: 'RFQ number',
-        contractName: 'contract name',
-        projectLocation: 'location',
-        receivingDate: 'receiving date',
-        submissionDate: 'submission date',
-        submissionTime: 'submission time',
-        siteVisitDate: 'site visit date',
-        siteVisitTime: 'site visit time',
-        questionDate: 'question date',
-        questionTime: 'question time',
-        projectValue: 'project value',
-        plannedStartDate: 'start date',
-        plannedEndDate: 'end date',
-        budgetAmount: 'budget amount',
-        whtApplies: 'withholding tax',
-        whtScenario: 'withholding tax scenario',
-        whtRate: 'withholding tax rate',
-        remarks: 'remarks',
-      }
-      const changed = Object.entries(FIELD_LABELS)
-        .filter(([k]) => i[k] !== null && i[k] !== undefined)
-        .map(([, label]) => label)
-      if (changed.length > 0) {
-        await logActivity(
-          args.id,
-          ctx.auth.userId,
-          'field_update',
-          `Updated: ${changed.join(', ')}`,
-        )
-      }
+      // One line per field that really changed, with the old and the new value (playbook #194).
+      if (beforeRow) await logProjectFieldChangesGW(args.id, ctx.auth.userId, beforeRow, r.rows[0] as Record<string, unknown>)
       void publishEntityChanged(ctx.auth.companyId, 'project', args.id, 'updated')
       return projectRowToGQL(r.rows[0] as Record<string, unknown>)
     },
@@ -20020,6 +20241,11 @@ export const resolvers = {
       const i = args.input
       // Checked before the project number is taken, so a bad rate does not burn one.
       const wht = resolveProjectWht(i) ?? PROJECT_WHT_OFF
+      // The client link (playbook #189), also judged before a number is taken.
+      if ((i.clientId ?? null) !== null || (i.clientContactId ?? null) !== null) {
+        await requirePermGW(ctx.auth, 'projects.clients.view', 'view')
+      }
+      const clientChange = await resolveProjectClientChange(i, null)
       const code = await nextDocumentNumber(ctx.auth.companyId, 'project', 'PRJ')
       const rfqNum = await deriveRfqNumber(ctx.auth.companyId, code)
 
@@ -20048,8 +20274,8 @@ export const resolvers = {
           project_manager_id, cost_center_id, remarks,
           submission_time, site_visit_date, site_visit_time, question_date, question_time,
           rfq_estimated_cost, is_rfq, status, lifecycle_phase, rfq_outcome, approved_at,
-          analytic_account_id, created_by, wht_applies, wht_scenario, wht_rate
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,true,$28,$29,$30,$31,$32,$33,$34,$35,$36)
+          analytic_account_id, created_by, wht_applies, wht_scenario, wht_rate, client_id, client_contact_id
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,true,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38)
         RETURNING *`,
         [
           ctx.auth.companyId,
@@ -20057,8 +20283,8 @@ export const resolvers = {
           code,
           i.description ?? null,
           i.projectType ?? 'construction',
-          i.clientName ?? null,
-          i.clientContact ?? null,
+          clientChange.setNameText ? clientChange.clientName : (i.clientName ?? null),
+          clientChange.setContactText ? clientChange.clientContact : (i.clientContact ?? null),
           rfqNum,
           i.contractName ?? null,
           i.projectLocation ?? null,
@@ -20088,6 +20314,8 @@ export const resolvers = {
           wht.applies,
           wht.scenario,
           wht.rate,
+          clientChange.clientId,
+          clientChange.contactId,
         ],
       )
       const projectId = r.rows[0].id as string
@@ -20200,14 +20428,33 @@ export const resolvers = {
       return true
     },
 
-    approveRFQ: async (_: unknown, args: { id: string; notes?: string }, ctx: GQLContext) => {
+    approveRFQ: async (
+      _: unknown,
+      args: { id: string; notes?: string; plannedStartDate?: string | null; plannedEndDate?: string | null },
+      ctx: GQLContext,
+    ) => {
       if (!ctx.auth) throw new Error('Unauthorized')
       await requirePermGW(ctx.auth, 'projects.bidding.approve', 'approve')
       const proj = await query(
-        `SELECT id, name, code, status, is_rfq, analytic_account_id FROM projects WHERE id=$1 AND company_id=$2`,
+        `SELECT id, name, code, status, is_rfq, analytic_account_id, planned_start_date, planned_end_date
+           FROM projects WHERE id=$1 AND company_id=$2`,
         [args.id, ctx.auth.companyId],
       )
       if (!proj.rows[0]) throw new Error('Project not found')
+      // The planned dates asked for at the award step are optional; judged BEFORE anything is written, and an
+      // omitted or empty date leaves the stored one as it is (the award never wipes a date set earlier).
+      const awardStart =
+        args.plannedStartDate == null || args.plannedStartDate === ''
+          ? null
+          : parseProjectDay(args.plannedStartDate, 'The planned start date')
+      const awardEnd =
+        args.plannedEndDate == null || args.plannedEndDate === ''
+          ? null
+          : parseProjectDay(args.plannedEndDate, 'The planned end date')
+      assertDayOrder(
+        awardStart ?? dayText(proj.rows[0].planned_start_date),
+        awardEnd ?? dayText(proj.rows[0].planned_end_date),
+      )
       if (
         !(
           proj.rows[0].is_rfq === true ||
@@ -20229,9 +20476,12 @@ export const resolvers = {
         analyticAccountId = aa.rows[0].id as string
       }
       const r = await query(
-        `UPDATE projects SET status='approved', analytic_account_id=$1, rfq_outcome='won', approved_at=NOW(), lifecycle_phase='execution', updated_at=NOW()
+        `UPDATE projects SET status='approved', analytic_account_id=$1, rfq_outcome='won', approved_at=NOW(), lifecycle_phase='execution',
+                planned_start_date = COALESCE($4::date, planned_start_date),
+                planned_end_date   = COALESCE($5::date, planned_end_date),
+                updated_at=NOW()
          WHERE id=$2 AND company_id=$3 RETURNING *`,
-        [analyticAccountId, args.id, ctx.auth.companyId],
+        [analyticAccountId, args.id, ctx.auth.companyId, awardStart, awardEnd],
       )
       await query(
         `INSERT INTO project_status_history (project_id, from_status, to_status, changed_by, reason) VALUES ($1,'submitted','approved',$2,$3)`,
@@ -20271,6 +20521,115 @@ export const resolvers = {
       return projectRowToGQL(approvedRow)
     },
 
+    // The Bid pricing panel of the Bidding tab (playbook #188): Bid Price, Internal Cost Estimate and the
+    // withholding tax settings, which used to be typed on the New RFQ / Edit Project form. A field the input
+    // leaves out is unchanged; an explicit null clears it (updateProject cannot clear a value: COALESCE).
+    // Pricing material, so the same people who see the Commercial bid package may use it: a plain technical
+    // member of the project is refused, whatever their permission says.
+    setProjectBidPricing: async (
+      _: unknown,
+      args: { projectId: string; input: Record<string, unknown> },
+      ctx: GQLContext,
+    ) => {
+      if (!ctx.auth) throw new Error('Unauthorized')
+      await requirePermGW(ctx.auth, 'projects.bidding.edit', 'edit')
+      const i = args.input
+      const cur = await query(`SELECT * FROM projects WHERE id=$1 AND company_id=$2`, [
+        args.projectId,
+        ctx.auth.companyId,
+      ])
+      if (!cur.rows[0]) throw new Error('Project not found')
+      if (!(await canSeeProjectCommercialFilesGW(ctx.auth, args.projectId))) {
+        throw new Error("Bid pricing is not available to technical team members of this project")
+      }
+      const setValue = 'projectValue' in i
+      const value = setValue ? parseBidMoney(i.projectValue, 'The Bid Price') : null
+      const setCost = 'rfqEstimatedCost' in i
+      const cost = setCost ? parseBidMoney(i.rfqEstimatedCost, 'The Internal Cost Estimate') : null
+      const wht = resolveProjectWht(i, projectWhtFromRow(cur.rows[0] as Record<string, unknown>))
+      if (!setValue && !setCost && wht === null) throw new Error('Nothing to change')
+      const r = await query(
+        `UPDATE projects SET
+          project_value      = CASE WHEN $3::boolean THEN $4::numeric ELSE project_value END,
+          rfq_estimated_cost = CASE WHEN $5::boolean THEN $6::numeric ELSE rfq_estimated_cost END,
+          wht_applies        = CASE WHEN $7::boolean THEN $8::boolean ELSE wht_applies END,
+          wht_scenario       = CASE WHEN $7::boolean THEN $9::varchar(20) ELSE wht_scenario END,
+          wht_rate           = CASE WHEN $7::boolean THEN $10::numeric ELSE wht_rate END,
+          updated_at         = NOW()
+        WHERE id = $1 AND company_id = $2 RETURNING *`,
+        [
+          args.projectId,
+          ctx.auth.companyId,
+          setValue,
+          value,
+          setCost,
+          cost,
+          wht !== null,
+          wht?.applies ?? false,
+          wht?.scenario ?? null,
+          wht?.rate ?? 0,
+        ],
+      )
+      if (!r.rows[0]) throw new Error('Project not found')
+      await logProjectFieldChangesGW(
+        args.projectId,
+        ctx.auth.userId,
+        cur.rows[0] as Record<string, unknown>,
+        r.rows[0] as Record<string, unknown>,
+        ['project_value', 'rfq_estimated_cost', 'wht_applies', 'wht_scenario', 'wht_rate'],
+      )
+      void publishEntityChanged(ctx.auth.companyId, 'project', args.projectId, 'updated')
+      return projectRowToGQL(r.rows[0] as Record<string, unknown>)
+    },
+
+    // The planned start / end dates, edited from the Overview after the project is awarded (they are first
+    // asked for at the award step). The project's manager, a holder of projects.edit and administrators may
+    // change them. A date left out is unchanged, an explicit null clears it, and the end cannot precede the start.
+    setProjectPlannedDates: async (
+      _: unknown,
+      args: { projectId: string; plannedStartDate?: string | null; plannedEndDate?: string | null },
+      ctx: GQLContext,
+    ) => {
+      if (!ctx.auth) throw new Error('Unauthorized')
+      const cur = await query(
+        `SELECT planned_start_date, planned_end_date FROM projects WHERE id=$1 AND company_id=$2`,
+        [args.projectId, ctx.auth.companyId],
+      )
+      if (!cur.rows[0]) throw new Error('Project not found')
+      if (!(await callerCanEditProjectDatesGW(ctx.auth, args.projectId))) {
+        throw new Error("Requires 'edit' access to 'projects.edit', or being this project's manager")
+      }
+      const setStart = 'plannedStartDate' in args
+      const setEnd = 'plannedEndDate' in args
+      if (!setStart && !setEnd) throw new Error('Nothing to change')
+      const start = setStart
+        ? parseProjectDay(args.plannedStartDate ?? null, 'The planned start date')
+        : null
+      const end = setEnd ? parseProjectDay(args.plannedEndDate ?? null, 'The planned end date') : null
+      assertDayOrder(
+        setStart ? start : dayText(cur.rows[0].planned_start_date),
+        setEnd ? end : dayText(cur.rows[0].planned_end_date),
+      )
+      const r = await query(
+        `UPDATE projects SET
+          planned_start_date = CASE WHEN $3::boolean THEN $4::date ELSE planned_start_date END,
+          planned_end_date   = CASE WHEN $5::boolean THEN $6::date ELSE planned_end_date END,
+          updated_at         = NOW()
+        WHERE id = $1 AND company_id = $2 RETURNING *`,
+        [args.projectId, ctx.auth.companyId, setStart, start, setEnd, end],
+      )
+      if (!r.rows[0]) throw new Error('Project not found')
+      await logProjectFieldChangesGW(
+        args.projectId,
+        ctx.auth.userId,
+        cur.rows[0] as Record<string, unknown>,
+        r.rows[0] as Record<string, unknown>,
+        ['planned_start_date', 'planned_end_date'],
+      )
+      void publishEntityChanged(ctx.auth.companyId, 'project', args.projectId, 'updated')
+      return projectRowToGQL(r.rows[0] as Record<string, unknown>)
+    },
+
     rejectRFQ: async (_: unknown, args: { id: string; reason: string }, ctx: GQLContext) => {
       if (!ctx.auth) throw new Error('Unauthorized')
       await requirePermGW(ctx.auth, 'projects.bidding.approve', 'approve')
@@ -20284,16 +20643,38 @@ export const resolvers = {
       )
     },
 
-    submitToTeam: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
+    // Start Scope Review (the button, and the "is the team ready?" question on the Team tab). The tender schedule
+    // (site visit day and question deadline day) is required and travels WITH the move, under this mutation's own
+    // permission, so it is judged before anything is written and a refusal leaves the project where it was.
+    submitToTeam: async (
+      _: unknown,
+      args: {
+        id: string
+        siteVisitDate?: string | null
+        siteVisitTime?: string | null
+        questionDate?: string | null
+        questionTime?: string | null
+      },
+      ctx: GQLContext,
+    ) => {
       if (!ctx.auth) throw new Error('Unauthorized')
       await requirePermGW(ctx.auth, 'projects.bidding.edit', 'edit')
+      const cur = await query(
+        `SELECT site_visit_date, question_date FROM projects WHERE id=$1 AND company_id=$2`,
+        [args.id, ctx.auth.companyId],
+      )
+      if (!cur.rows[0]) throw new Error('Project not found')
+      const schedule = planTenderSchedule(args, {
+        siteVisitDate: cur.rows[0].site_visit_date,
+        questionDate: cur.rows[0].question_date,
+      })
       return projectTransition(
         args.id,
         ctx.auth.companyId,
         ctx.auth.userId,
         'submit_to_team',
         'ongoing',
-        { lifecycle_phase: 'scope_review' },
+        { lifecycle_phase: 'scope_review', ...schedule },
       )
     },
 
@@ -21160,11 +21541,19 @@ export const resolvers = {
       ctx: GQLContext,
     ) => {
       if (!ctx.auth) throw new Error('Unauthorized')
-      const approveActions = ['approve_for_issue', 'issue', 'record_client_response']
+      const approveActions = ['approve_for_issue', 'issue', 'record_client_response', 'bypass_to_ready']
       if (approveActions.includes(args.action)) {
         await requirePermGW(ctx.auth, 'projects.engineering.approve', 'approve')
       } else {
         await requirePermGW(ctx.auth, 'projects.engineering.edit', 'edit')
+      }
+      // Skipping the internal check and approval is allowed to whoever may approve (the same people as Approve for Issue),
+      // but never silently: the reason is required and is written to the document's history (playbook #197).
+      const bypassReason = args.action === 'bypass_to_ready' ? (args.notes ?? '').trim() : ''
+      if (args.action === 'bypass_to_ready') {
+        if (!bypassReason) throw new Error('Write the reason for skipping the review')
+        if (bypassReason.length > 500) throw new Error('The reason can be at most 500 characters')
+        args.notes = `Review bypassed: ${bypassReason}`
       }
 
       // Fetch current doc + project info
@@ -21227,6 +21616,12 @@ export const resolvers = {
             validFrom: ['under_approval'],
             toStatus: 'ready_to_issue',
             label: 'Approved for Issue',
+          },
+          // The whole internal track in one step: no check, no second approval. Only from the steps before it.
+          bypass_to_ready: {
+            validFrom: ['draft', 'preliminary', 'under_check', 'under_approval'],
+            toStatus: 'ready_to_issue',
+            label: 'Approved for Issue (review bypassed)',
           },
           mark_as_built: {
             validFrom: ['AFC', 'approved_with_comments', 'acknowledged'],
@@ -21434,7 +21829,7 @@ export const resolvers = {
           actionLabel: label,
         })
         await resolveDocReminders(args.id, 'approver')
-      } else if (args.action === 'approve_for_issue') {
+      } else if (args.action === 'approve_for_issue' || args.action === 'bypass_to_ready') {
         // Notify originator — ready to issue
         await notifyEngDocUser({
           ...notifBase,
@@ -21442,7 +21837,10 @@ export const resolvers = {
           notifType: 'eng_doc_approved_for_issue',
           priority: 'normal',
           title: `Document Approved for Issue: ${docRef}`,
-          body: `${actorName} has approved ${docRef} — ${docTitle}. The document is now ready to issue to the client.`,
+          body:
+            args.action === 'bypass_to_ready'
+              ? `${actorName} has approved ${docRef} — ${docTitle} without the internal review (${bypassReason}). The document is now ready to issue to the client.`
+              : `${actorName} has approved ${docRef} — ${docTitle}. The document is now ready to issue to the client.`,
           eventType: 'approved',
           role: 'originator',
           actionLabel: 'Approved for Issue — ready to send to client',
@@ -22689,12 +23087,15 @@ export const resolvers = {
         fileId: string
         title?: string
         description?: string
+        sentBy?: string | null
       },
       ctx: GQLContext,
     ) => {
       if (!ctx.auth) throw new Error('Unauthorized')
       await requirePermGW(ctx.auth, 'projects.bidding.edit', 'edit')
       const bidType = parseBidPackageType(args.bidType)
+      // Judged before anything is read or written (playbook #190).
+      const sentBy = parseBidFileSender(bidType, args.sentBy)
       const projR = await query(`SELECT id FROM projects WHERE id=$1 AND company_id=$2`, [
         args.projectId,
         ctx.auth.companyId,
@@ -22713,7 +23114,7 @@ export const resolvers = {
       const f = fileR.rows[0] as Record<string, unknown>
       const { entityType, label } = BID_PACKAGE_TYPES[bidType]
       await query(
-        `INSERT INTO document_attachments (file_id, entity_type, entity_id, label, description, uploaded_by) VALUES ($1,$2,$3,$4,$5,$6)`,
+        `INSERT INTO document_attachments (file_id, entity_type, entity_id, label, description, uploaded_by, sent_by) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
         [
           args.fileId,
           entityType,
@@ -22721,13 +23122,14 @@ export const resolvers = {
           args.title ?? f.original_filename,
           args.description ?? null,
           ctx.auth.userId,
+          sentBy,
         ],
       )
       await logActivity(
         args.projectId,
         ctx.auth.userId,
         'bid_package_file',
-        `${label} bid package file attached: ${String(f.original_filename)}`,
+        `${label} bid package file attached: ${String(f.original_filename)}${sentBy ? ` (sent by ${sentBy === 'fnc' ? 'FNC' : 'the client'})` : ''}`,
       )
       void notifyProjectFileUploadGW(
         args.projectId,
@@ -30922,6 +31324,8 @@ export const resolvers = {
         if (!r.rows[0]) throw new Error('Project not found')
       })
       const i = args.input
+      // Judged before a document number is taken (playbook #196).
+      const retentionDueDays = parseRetentionDueDays(i.retentionDueDays) ?? null
       const num = await nextDocumentNumber(ctx.auth.companyId, 'project_contract', 'CTR')
       // No method given -> fixed lump sum; a method that is given but unknown is rejected.
       const billingMethod =
@@ -30930,8 +31334,8 @@ export const resolvers = {
           : resolveContractBillingMethod(i.defaultBillingMethod)
       const r = await query(
         `INSERT INTO project_contracts (company_id,project_id,contract_number,contract_name,client_name,
-           contract_value,currency_code,default_billing_method,default_margin_pct,retention_pct,contract_date,status,created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,CURRENT_DATE,$11,$12) RETURNING *`,
+           contract_value,currency_code,default_billing_method,default_margin_pct,retention_pct,contract_date,status,created_by,retention_due_days)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,CURRENT_DATE,$11,$12,$13) RETURNING *`,
         [
           ctx.auth.companyId,
           args.projectId,
@@ -30942,9 +31346,10 @@ export const resolvers = {
           i.currencyCode ?? 'IQD',
           billingMethod,
           i.defaultMarginPct ?? 0,
-          i.retentionPct ?? 0,
+          0, // retention moved to the invoice (playbook #195)
           i.status ?? 'draft',
           ctx.auth.userId,
+          retentionDueDays,
         ],
       )
       const row = r.rows[0] as Record<string, unknown>
@@ -30957,6 +31362,7 @@ export const resolvers = {
         currencyCode: row.currency_code,
         defaultBillingMethod: row.default_billing_method,
         defaultMarginPct: parseFloat(String(row.default_margin_pct)),
+        retentionDueDays: row.retention_due_days ?? null,
         retentionPct: parseFloat(String(row.retention_pct)),
         status: row.status,
         revision: Number(row.revision ?? 1),
@@ -30980,12 +31386,18 @@ export const resolvers = {
       // Not sent -> leave the stored method alone; sent but unknown -> rejected.
       const billingMethod =
         i.defaultBillingMethod != null ? resolveContractBillingMethod(i.defaultBillingMethod) : null
+      // Left out keeps the stored days; null (or an empty box) clears them (playbook #196).
+      const retentionDueDaysEdit = parseRetentionDueDays(i.retentionDueDays)
       const r = await query(
         `UPDATE project_contracts SET contract_name=COALESCE($3,contract_name), client_name=COALESCE($4,client_name),
            contract_value=COALESCE($5,contract_value), default_billing_method=COALESCE($6,default_billing_method),
-           default_margin_pct=COALESCE($7,default_margin_pct), retention_pct=COALESCE($8,retention_pct),
-           status=COALESCE($9,status), updated_at=NOW()
+           default_margin_pct=COALESCE($7,default_margin_pct),
+           status=COALESCE($8,status),
+           retention_due_days=CASE WHEN $9::boolean THEN $10::int ELSE retention_due_days END,
+           updated_at=NOW()
          WHERE id=$1 AND company_id=$2 RETURNING *`,
+        // A contract no longer carries a retention: it is set on each invoice, and a retentionPct sent by an older browser
+        // tab is ignored (playbook #195).
         [
           args.id,
           ctx.auth.companyId,
@@ -30994,8 +31406,9 @@ export const resolvers = {
           i.contractValue ?? null,
           billingMethod,
           i.defaultMarginPct ?? null,
-          i.retentionPct ?? null,
           i.status ?? null,
+          retentionDueDaysEdit !== undefined,
+          retentionDueDaysEdit ?? null,
         ],
       )
       if (!r.rows[0]) throw new Error('Contract not found')
@@ -31009,6 +31422,7 @@ export const resolvers = {
         currencyCode: row.currency_code,
         defaultBillingMethod: row.default_billing_method,
         defaultMarginPct: parseFloat(String(row.default_margin_pct)),
+        retentionDueDays: row.retention_due_days ?? null,
         retentionPct: parseFloat(String(row.retention_pct)),
         status: row.status,
         revision: Number(row.revision ?? 1),
@@ -31026,7 +31440,8 @@ export const resolvers = {
       args: {
         id: string
         contractValue: number
-        retentionPct: number
+        // Ignored: a contract no longer carries a retention (playbook #195). Kept optional so an older tab still works.
+        retentionPct?: number | null
         endDate?: string
         changeSummary: string
         effectiveDate?: string
@@ -31054,7 +31469,7 @@ export const resolvers = {
           nextRev,
           args.contractValue,
           c.currency_code,
-          args.retentionPct,
+          c.retention_pct,
           args.endDate ?? null,
           args.changeSummary,
           args.effectiveDate ?? null,
@@ -31062,16 +31477,9 @@ export const resolvers = {
         ],
       )
       await query(
-        `UPDATE project_contracts SET contract_value=$1, retention_pct=$2, end_date=COALESCE($3,end_date),
-           revision=$4, updated_at=NOW() WHERE id=$5 AND company_id=$6`,
-        [
-          args.contractValue,
-          args.retentionPct,
-          args.endDate ?? null,
-          nextRev,
-          args.id,
-          ctx.auth.companyId,
-        ],
+        `UPDATE project_contracts SET contract_value=$1, end_date=COALESCE($2,end_date),
+           revision=$3, updated_at=NOW() WHERE id=$4 AND company_id=$5`,
+        [args.contractValue, args.endDate ?? null, nextRev, args.id, ctx.auth.companyId],
       )
 
       // Return the updated contract with its full revision history.
@@ -31092,7 +31500,8 @@ export const resolvers = {
         currencyCode: c.currency_code,
         defaultBillingMethod: c.default_billing_method,
         defaultMarginPct: parseFloat(String(c.default_margin_pct)),
-        retentionPct: args.retentionPct,
+        retentionDueDays: c.retention_due_days ?? null,
+        retentionPct: parseFloat(String(c.retention_pct ?? 0)),
         status: c.status,
         revision: nextRev,
         milestones: [],
@@ -31150,6 +31559,8 @@ export const resolvers = {
           )
 
           const lines = (i.lines as Record<string, unknown>[]) ?? []
+          // The retention is judged before a document number is taken too (playbook #195).
+          const retentionPct = parseRetentionPct(i.retentionPct)
           // Checked before a document number is taken, so a bad unit does not burn one.
           const lineUnits = lines.map((l) => normalizeInvoiceUnit(l.uom))
           lines.forEach((l, idx) => assertInvoiceLineDescription(l.description, idx + 1))
@@ -31165,22 +31576,25 @@ export const resolvers = {
           const grossTotal = subtotalBeforeTax + taxTotal
           const discountPct = Number(i.discountPct ?? 0)
           const discountAmount = Number(i.discountAmount ?? 0)
-          const discountTotal = discountAmount + (grossTotal * discountPct) / 100
-          const basePayable = Math.max(0, grossTotal - discountTotal)
           const whtApplies = Boolean(i.whtApplies ?? false)
           const whtScenario = whtApplies ? String(i.whtScenario ?? '') : null
           const whtRate = whtApplies ? Number(i.whtRate ?? 0) : 0
-          const whtAmount = whtApplies ? Math.round(basePayable * whtRate * 10000) / 10000 : 0
-          const netPayable = basePayable // AR = gross (WHT handled at payment receipt)
+          // One rule for creating and editing: net payable = (gross - discount) - retention; the withholding tax is shown and
+          // collected at payment, as before (playbook #195).
+          const {
+            retentionAmount,
+            netPayable,
+            whtAmount,
+          } = computeInvoiceTotals({ gross: grossTotal, discountPct, discountAmount, retentionPct, whtApplies, whtRate })
 
           const inv = await client.query(
             `INSERT INTO project_invoices
              (company_id,project_id,contract_id,invoice_number,billing_method,display_mode,
-              gross_total,discount_pct,discount_amount,retention_amount,net_payable,currency_code,
+              gross_total,discount_pct,discount_amount,retention_pct,retention_amount,net_payable,currency_code,
               wht_applies,wht_scenario,wht_rate,wht_amount,
               status,invoice_date,due_date,created_by,
               client_contract_no,bill_to_address,deliver_to_address,delivery_date,period_of_performance)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,0,$10,$11,$12,$13,$14,$15,'draft',NOW(),$16,$17,$18,$19,$20,$21,$22) RETURNING *`,
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$23,$24,$10,$11,$12,$13,$14,$15,'draft',NOW(),$16,$17,$18,$19,$20,$21,$22) RETURNING *`,
             [
               requireAuth(ctx).companyId,
               projectId,
@@ -31204,6 +31618,8 @@ export const resolvers = {
               header.deliverToAddress,
               header.deliveryDate,
               header.periodOfPerformance,
+              retentionPct,
+              retentionAmount,
             ],
           )
           const invId = inv.rows[0].id
@@ -31244,6 +31660,7 @@ export const resolvers = {
             grossTotal: parseFloat(String(r.gross_total)),
             discountPct: parseFloat(String(r.discount_pct ?? 0)),
             discountAmount: parseFloat(String(r.discount_amount ?? 0)),
+            retentionPct: parseFloat(String(r.retention_pct ?? 0)),
             retentionAmount: parseFloat(String(r.retention_amount ?? 0)),
             netPayable: parseFloat(String(r.net_payable)),
             currencyCode: r.currency_code ?? 'IQD',
@@ -31288,6 +31705,7 @@ export const resolvers = {
         deliverToAddress?: string | null
         deliveryDate?: string | null
         periodOfPerformance?: string | null
+        retentionPct?: number | null
       },
       ctx: GQLContext,
     ) => {
@@ -31302,6 +31720,8 @@ export const resolvers = {
       const inv = invRow.rows[0] as Record<string, unknown>
       // Validated before anything is written; only the keys that were sent change.
       const headerEdit = normalizeInvoiceHeaderInput(args as unknown as Record<string, unknown>)
+      // Retention: left out keeps the stored one, null clears it to 0, a number sets it (judged before anything is written).
+      const retentionEdit = args.retentionPct === undefined ? undefined : parseRetentionPct(args.retentionPct)
       // A unit left out keeps the stored one (undefined); anything sent is cleaned, and empty or null clears it.
       const lineUnits = (args.lines ?? []).map((l) =>
         l.uom === undefined ? undefined : normalizeInvoiceUnit(l.uom),
@@ -31399,18 +31819,39 @@ export const resolvers = {
         const newSubtotal = parseFloat(String(t.sub))
         const newGross = parseFloat(String(t.gross))
         const newMargin = parseFloat(String(t.margin))
-        const retentionAmt = parseFloat(String(inv.retention_amount ?? 0))
-        const whtAmt = parseFloat(String(inv.wht_amount ?? 0))
-        const newNetPayable = newGross - retentionAmt - whtAmt
+        // The same totals rule as creating an invoice (playbook #195): the discount counts, the retention comes off the
+        // amount payable, and the withholding tax follows the new base.
+        const newRetentionPct = retentionEdit ?? Number(inv.retention_pct ?? 0)
+        const totals2 = computeInvoiceTotals({
+          gross: newGross,
+          discountPct: Number(inv.discount_pct ?? 0),
+          discountAmount: Number(inv.discount_amount ?? 0),
+          retentionPct: newRetentionPct,
+          whtApplies: Boolean(inv.wht_applies),
+          whtRate: Number(inv.wht_rate ?? 0),
+        })
+        const whtAmt = totals2.whtAmount
+        const newNetPayable = totals2.netPayable
 
         const headerSets: string[] = [
           `subtotal=$1`,
           `margin_total=$2`,
           `gross_total=$3`,
           `net_payable=$4`,
+          `retention_pct=$5`,
+          `retention_amount=$6`,
+          `wht_amount=$7`,
           `updated_at=NOW()`,
         ]
-        const headerParams: unknown[] = [newSubtotal, newMargin, newGross, newNetPayable]
+        const headerParams: unknown[] = [
+          newSubtotal,
+          newMargin,
+          newGross,
+          newNetPayable,
+          newRetentionPct,
+          totals2.retentionAmount,
+          whtAmt,
+        ]
         if (args.invoiceDate) {
           headerSets.push(`invoice_date=$${headerParams.length + 1}`)
           headerParams.push(args.invoiceDate)
@@ -31475,7 +31916,7 @@ export const resolvers = {
 
       // Re-fetch and return full invoice shape
       const updated = await query(
-        `SELECT pi.*, p.code AS project_code, p.name AS project_name, pc.contract_number, pc.client_name, pc.retention_pct,
+        `SELECT pi.*, p.code AS project_code, p.name AS project_name, pc.contract_number, pc.client_name,
                 co.name AS company_name, co.legal_name AS company_legal_name, co.country_code AS company_country,
                 co.stamp_image AS company_stamp, co.letterhead_image AS company_letterhead,
                 co.address AS company_address, co.phone AS company_phone, co.email AS company_email,
@@ -31510,6 +31951,8 @@ export const resolvers = {
         billingMethod: u.billing_method,
         displayMode: u.display_mode,
         grossTotal: parseFloat(String(u.gross_total)),
+        discountPct: parseFloat(String(u.discount_pct ?? 0)),
+        discountAmount: parseFloat(String(u.discount_amount ?? 0)),
         retentionAmount: parseFloat(String(u.retention_amount)),
         netPayable: parseFloat(String(u.net_payable)),
         whtApplies: Boolean(u.wht_applies ?? false),
@@ -31571,8 +32014,16 @@ export const resolvers = {
       if (curStatus === 'issued' || curStatus === 'partial' || curStatus === 'paid') {
         throw new Error('Issued or paid invoices cannot be voided — raise a credit note instead')
       }
+      // A voided retention invoice frees the retention it billed, in the same statement (playbook #196).
       const r = await query(
-        `UPDATE project_invoices SET status='void', void_reason=$3, updated_at=NOW() WHERE id=$1 AND company_id=$2 RETURNING *`,
+        `WITH v AS (
+           UPDATE project_invoices SET status='void', void_reason=$3, updated_at=NOW()
+            WHERE id=$1 AND company_id=$2 RETURNING *
+         ), freed AS (
+           UPDATE project_invoices SET retention_billed_invoice_id=NULL, updated_at=NOW()
+            WHERE retention_billed_invoice_id IN (SELECT id FROM v) AND company_id=$2
+         )
+         SELECT * FROM v`,
         [args.id, ctx.auth.companyId, args.reason ?? null],
       )
       if (!r.rows[0]) throw new Error('Invoice not found')
@@ -31593,6 +32044,166 @@ export const resolvers = {
         lines: [],
         payments: [],
       }
+    },
+
+    // Bills the retention held on a contract's issued invoices, one invoice per currency (migration 361, playbook #196).
+    // Any time: the due date is a reminder, not a gate (the user's rule). The new invoices are DRAFTS.
+    createRetentionInvoices: async (_: unknown, args: { contractId: string }, ctx: GQLContext) => {
+      if (!ctx.auth) throw new Error('Unauthorized')
+      await requirePermGW(ctx.auth, 'projects.invoices.edit', 'edit')
+      const auth = ctx.auth
+      const created = await withTransaction(
+        { companyId: auth.companyId, userId: auth.userId, role: auth.role },
+        async (client) => {
+          const run = (sql: string, params?: unknown[]) =>
+            client.query(sql, params) as Promise<{ rows: Record<string, unknown>[] }>
+          // The contract row is the lock: two people pressing the button together bill the retention once.
+          const contract = await client.query(
+            `SELECT id, project_id FROM project_contracts WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+            [args.contractId, auth.companyId],
+          )
+          if (!contract.rows[0]) throw new Error('Contract not found')
+          const projectId = (contract.rows[0] as Record<string, unknown>).project_id
+          const held = await loadHeldRetentionInvoices(run, auth.companyId, args.contractId, true)
+          if (held.length === 0)
+            throw new Error(
+              'There is no retention to bill: none is held on this contract\'s issued invoices, or it has all been billed already.',
+            )
+          const headerSource = await client.query(INVOICE_HEADER_DEFAULTS_SQL, [
+            args.contractId,
+            auth.companyId,
+          ])
+          const header = invoiceHeaderForCreate({}, (headerSource.rows[0] ?? {}) as Record<string, unknown>)
+          const termsDays = Number(
+            (
+              await client.query(
+                `SELECT COALESCE((SELECT default_payment_terms_days FROM system_configuration WHERE company_id=$1), 30) AS d`,
+                [auth.companyId],
+              )
+            ).rows[0]!.d,
+          )
+          const out: Record<string, unknown>[] = []
+          for (const group of groupByCurrency(held)) {
+            const ids = group.rows.map((r) => String(r.id))
+            const sum = await client.query(
+              `-- currency-safe: one currency group
+               SELECT COALESCE(SUM(retention_amount), 0)::text AS s FROM project_invoices WHERE id = ANY($1::uuid[])`,
+              [ids],
+            )
+            const gross = Number((sum.rows[0] as Record<string, unknown>).s)
+            const wht = agreedWht(group.rows)
+            const totals = computeInvoiceTotals({
+              gross,
+              discountPct: 0,
+              discountAmount: 0,
+              retentionPct: 0,
+              whtApplies: wht.applies,
+              whtRate: wht.rate,
+            })
+            const lastSource = group.rows[group.rows.length - 1]!
+            const num = await nextDocumentNumber(auth.companyId, 'project_invoice', 'INV')
+            const inv = await client.query(
+              `INSERT INTO project_invoices
+                 (company_id,project_id,contract_id,invoice_number,billing_method,display_mode,
+                  gross_total,discount_pct,discount_amount,retention_pct,retention_amount,net_payable,currency_code,
+                  wht_applies,wht_scenario,wht_rate,wht_amount,
+                  status,invoice_date,due_date,created_by,
+                  client_contract_no,bill_to_address,deliver_to_address,delivery_date,period_of_performance,
+                  is_retention_invoice,bank_account_id,payment_type)
+               VALUES ($1,$2,$3,$4,'fixed_lump_sum','detailed',$5,0,0,0,0,$6,$7,$8,$9,$10,$11,
+                  'draft',NOW(),CURRENT_DATE + $12::int,$13,$14,$15,$16,$17,$18,true,$19,$20)
+               RETURNING *`,
+              [
+                auth.companyId,
+                projectId,
+                args.contractId,
+                num,
+                gross,
+                totals.netPayable,
+                group.currencyCode,
+                wht.applies,
+                wht.scenario,
+                wht.rate,
+                totals.whtAmount,
+                termsDays,
+                auth.userId,
+                header.clientContractNo,
+                header.billToAddress,
+                header.deliverToAddress,
+                header.deliveryDate,
+                header.periodOfPerformance,
+                lastSource.bank_account_id ?? null,
+                lastSource.payment_type ?? 'wire_transfer',
+              ],
+            )
+            const invId = String((inv.rows[0] as Record<string, unknown>).id)
+            for (let idx = 0; idx < group.rows.length; idx++) {
+              const src = group.rows[idx]!
+              await client.query(
+                `INSERT INTO project_invoice_lines
+                   (invoice_id,line_number,description,source_type,qty,unit_cost,subtotal,margin_pct,margin_amount,tax_pct,tax_amount,line_total,source_id,uom)
+                 VALUES ($1,$2,$3,'manual',1,$4,$4,0,0,0,0,$4,$5,NULL)`,
+                [invId, idx + 1, retentionLineDescription(src), src.retention_amount, src.id],
+              )
+            }
+            // Mark what was billed: the rows are locked, so this must touch every one of them.
+            const marked = await client.query(
+              `UPDATE project_invoices SET retention_billed_invoice_id=$1, updated_at=NOW()
+                WHERE id = ANY($2::uuid[]) AND company_id=$3 AND retention_billed_invoice_id IS NULL`,
+              [invId, ids, auth.companyId],
+            )
+            if (marked.rowCount !== ids.length)
+              throw new Error('The retention changed while it was being billed. Please try again.')
+            await client.query(
+              `INSERT INTO audit_log (user_id, company_id, action, table_name, record_id, old_values, new_values)
+               VALUES ($1,$2,'CREATE','project_invoices',$3,NULL,$4::jsonb)`,
+              [
+                auth.userId,
+                auth.companyId,
+                invId,
+                JSON.stringify({
+                  retention_invoice: true,
+                  contract_id: args.contractId,
+                  currency_code: group.currencyCode,
+                  amount: gross,
+                  source_invoices: ids,
+                }),
+              ],
+            )
+            const r = inv.rows[0] as Record<string, unknown>
+            out.push({
+              id: r.id,
+              invoiceNumber: r.invoice_number,
+              billingMethod: r.billing_method,
+              displayMode: r.display_mode,
+              grossTotal: parseFloat(String(r.gross_total)),
+              discountPct: 0,
+              discountAmount: 0,
+              retentionPct: 0,
+              retentionAmount: 0,
+              netPayable: parseFloat(String(r.net_payable)),
+              currencyCode: r.currency_code,
+              whtApplies: Boolean(r.wht_applies),
+              whtScenario: r.wht_scenario ?? null,
+              whtRate: parseFloat(String(r.wht_rate ?? 0)),
+              whtAmount: parseFloat(String(r.wht_amount ?? 0)),
+              status: r.status,
+              invoiceDate: r.invoice_date,
+              dueDate: r.due_date,
+              paymentType: r.payment_type ?? 'wire_transfer',
+              bankAccountId: r.bank_account_id ?? null,
+              isRetentionInvoice: true,
+              ...header,
+              lines: [],
+              payments: [],
+            })
+          }
+          return out
+        },
+      )
+      for (const inv of created)
+        void publishEntityChanged(auth.companyId, 'project_invoice', String(inv.id), 'created')
+      return created
     },
 
     // ── HR Mutations ─────────────────────────────────────────────
@@ -35022,6 +35633,14 @@ const phase5QueryResolvers = {
       tabs,
       includeCommercial: await canSeeProjectCommercialFilesGW(auth, args.projectId),
     })
+  },
+
+  // The files on one contract (the signed contract, amendments, letters), newest first.
+  contractFiles: async (_: unknown, args: { contractId: string }, ctx: GQLContext) => {
+    if (!ctx.auth) throw new Error('Unauthorized')
+    await requirePermGW(ctx.auth, 'projects.contracts.view', 'view')
+    await loadContractForFilesGW(ctx.auth, args.contractId)
+    return listContractFilesGW(args.contractId, ctx.auth.companyId)
   },
 
   // ── Client Documents ─────────────────────────────────────────────────────
@@ -46023,7 +46642,194 @@ Object.assign(resolvers, {
 })
 
 // ── Live updates (GraphQL subscriptions over graphql-ws) ─────────────────────
+// ── Clients (migration 358, playbook #189) ───────────────────────────────────────────────────────────────────────────
+// ONE list for the whole group, so nothing here filters the clients by company; what a company can still only see of its
+// own is its projects (a client's projectCount is the caller's company's). Reading needs projects.clients.view,
+// everything that writes needs projects.clients.edit (administrators pass both), checked on the server.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+async function loadClientGW(id: string, companyId: string) {
+  if (!UUID_RE.test(id)) return null
+  const r = await query(`${CLIENT_SELECT} WHERE c.id = $2`, [companyId, id])
+  return r.rows[0] ? clientRowToGQL(r.rows[0] as Record<string, unknown>) : null
+}
+
+async function insertOrUpdateClientRowGW(
+  sql: string,
+  params: unknown[],
+  name: string | null,
+  exceptId?: string,
+) {
+  try {
+    return await query(sql, params)
+  } catch (err) {
+    // Two people saving the same name at once: the unique index holds, and the message names the winner.
+    if ((err as { code?: string }).code === '23505' && name) {
+      const existing = await findClientNameConflict(name, exceptId)
+      if (existing !== null) throw new Error(clientNameTakenMessage(existing))
+    }
+    throw err
+  }
+}
+
+Object.assign(resolvers.Query, {
+  clients: async (
+    _: unknown,
+    args: { includeInactive?: boolean; search?: string },
+    ctx: GQLContext,
+  ) => {
+    if (!ctx.auth) throw new Error('Unauthorized')
+    await requirePermGW(ctx.auth, 'projects.clients.view', 'view')
+    const search = (args.search ?? '').trim()
+    const like = `%${search.replace(/[\\%_]/g, '\\$&')}%`
+    const r = await query(
+      `${CLIENT_SELECT}
+        WHERE ($2::boolean OR c.is_active)
+          AND ($3::text = '' OR c.name ILIKE $4 OR COALESCE(c.legal_name, '') ILIKE $4 OR COALESCE(c.city, '') ILIKE $4
+               OR EXISTS (SELECT 1 FROM client_contacts k WHERE k.client_id = c.id AND k.name ILIKE $4))
+        ORDER BY lower(c.name)`,
+      [ctx.auth.companyId, args.includeInactive === true, search, like],
+    )
+    return r.rows.map((row) => clientRowToGQL(row as Record<string, unknown>))
+  },
+
+  client: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
+    if (!ctx.auth) throw new Error('Unauthorized')
+    await requirePermGW(ctx.auth, 'projects.clients.view', 'view')
+    return loadClientGW(args.id, ctx.auth.companyId)
+  },
+})
+
+Object.assign(resolvers.Mutation, {
+  createClient: async (_: unknown, args: { input: Record<string, unknown> }, ctx: GQLContext) => {
+    if (!ctx.auth) throw new Error('Unauthorized')
+    await requirePermGW(ctx.auth, 'projects.clients.edit', 'edit')
+    const { values } = normalizeClientInput(args.input, true)
+    await assertClientNameFree(values.name as string)
+    const cols = Object.keys(values)
+    const r = await insertOrUpdateClientRowGW(
+      `INSERT INTO clients (${cols.join(', ')}, created_by, created_by_company_id)
+       VALUES (${cols.map((_, n) => `$${n + 1}`).join(', ')}, $${cols.length + 1}, $${cols.length + 2}) RETURNING id`,
+      [...cols.map((c) => values[c]), ctx.auth.userId, ctx.auth.companyId],
+      values.name as string,
+    )
+    const id = (r.rows[0] as { id: string }).id
+    await logAudit({
+      userId: ctx.auth.userId,
+      companyId: ctx.auth.companyId,
+      action: 'create_client',
+      tableName: 'clients',
+      recordId: id,
+      newValues: values,
+    })
+    return loadClientGW(id, ctx.auth.companyId)
+  },
+
+  updateClient: async (
+    _: unknown,
+    args: { id: string; input: Record<string, unknown> },
+    ctx: GQLContext,
+  ) => {
+    if (!ctx.auth) throw new Error('Unauthorized')
+    await requirePermGW(ctx.auth, 'projects.clients.edit', 'edit')
+    if (!UUID_RE.test(args.id)) throw new Error('Client not found')
+    const cur = await query<{ name: string; is_active: boolean }>(
+      `SELECT name, is_active FROM clients WHERE id = $1`,
+      [args.id],
+    )
+    if (!cur.rows[0]) throw new Error('Client not found')
+    const { values } = normalizeClientInput(args.input, false)
+    const cols = Object.keys(values)
+    if (cols.length === 0) throw new Error('Nothing to change')
+    // What the record WILL be decides whether its name must be free: renaming, and also switching it back on.
+    const willBeName = (values.name as string | undefined) ?? cur.rows[0].name
+    const willBeActive = (values.is_active as boolean | undefined) ?? cur.rows[0].is_active
+    if (willBeActive && ('name' in values || 'is_active' in values)) await assertClientNameFree(willBeName, args.id)
+    await insertOrUpdateClientRowGW(
+      `UPDATE clients SET ${cols.map((c, n) => `${c} = $${n + 2}`).join(', ')}, updated_at = NOW() WHERE id = $1`,
+      [args.id, ...cols.map((c) => values[c])],
+      willBeName,
+      args.id,
+    )
+    await logAudit({
+      userId: ctx.auth.userId,
+      companyId: ctx.auth.companyId,
+      action: 'update_client',
+      tableName: 'clients',
+      recordId: args.id,
+      oldValues: { name: cur.rows[0].name, is_active: cur.rows[0].is_active },
+      newValues: values,
+    })
+    return loadClientGW(args.id, ctx.auth.companyId)
+  },
+
+  createClientContact: async (
+    _: unknown,
+    args: { clientId: string; input: Record<string, unknown> },
+    ctx: GQLContext,
+  ) => {
+    if (!ctx.auth) throw new Error('Unauthorized')
+    await requirePermGW(ctx.auth, 'projects.clients.edit', 'edit')
+    if (!UUID_RE.test(args.clientId)) throw new Error('Client not found')
+    const client = await query(`SELECT id FROM clients WHERE id = $1`, [args.clientId])
+    if (!client.rows[0]) throw new Error('Client not found')
+    const { values } = normalizeContactInput(args.input, true)
+    const cols = Object.keys(values)
+    const r = await query(
+      `INSERT INTO client_contacts (client_id, ${cols.join(', ')})
+       VALUES ($1, ${cols.map((_, n) => `$${n + 2}`).join(', ')}) RETURNING *`,
+      [args.clientId, ...cols.map((c) => values[c])],
+    )
+    return contactRowToGQL(r.rows[0] as Record<string, unknown>)
+  },
+
+  updateClientContact: async (
+    _: unknown,
+    args: { id: string; input: Record<string, unknown> },
+    ctx: GQLContext,
+  ) => {
+    if (!ctx.auth) throw new Error('Unauthorized')
+    await requirePermGW(ctx.auth, 'projects.clients.edit', 'edit')
+    if (!UUID_RE.test(args.id)) throw new Error('Contact not found')
+    const { values } = normalizeContactInput(args.input, false)
+    const cols = Object.keys(values)
+    if (cols.length === 0) throw new Error('Nothing to change')
+    const r = await query(
+      `UPDATE client_contacts SET ${cols.map((c, n) => `${c} = $${n + 2}`).join(', ')}, updated_at = NOW()
+        WHERE id = $1 RETURNING *`,
+      [args.id, ...cols.map((c) => values[c])],
+    )
+    if (!r.rows[0]) throw new Error('Contact not found')
+    return contactRowToGQL(r.rows[0] as Record<string, unknown>)
+  },
+})
+
 Object.assign(resolvers, {
+  Client: {
+    // Only asked for by a query that selects it. Inactive contacts are returned too (the page shows them dimmed).
+    contacts: async (parent: { id: string }) => {
+      const r = await query(
+        `SELECT * FROM client_contacts WHERE client_id = $1 ORDER BY is_active DESC, lower(name)`,
+        [parent.id],
+      )
+      return r.rows.map((row) => contactRowToGQL(row as Record<string, unknown>))
+    },
+  },
+
+  Project: {
+    // The Internal Cost Estimate is pricing material (playbook #188): a plain technical member of the project
+    // reads null, at the API as well as on the page, the same rule as the Commercial bid package. Only asked
+    // for by a query that selects the field, and only looked up when there is a figure to hide.
+    rfqEstimatedCost: async (
+      parent: { id: string; rfqEstimatedCost?: number | null },
+      _args: unknown,
+      ctx: GQLContext,
+    ) => {
+      if (parent.rfqEstimatedCost == null || !ctx.auth) return null
+      return (await canSeeProjectCommercialFilesGW(ctx.auth, parent.id)) ? parent.rfqEstimatedCost : null
+    },
+  },
+
   ProjectInvoice: {
     // Read only when a query asks for it, and scoped to the caller's company on both the invoice and the file.
     // Never reached by the public verification page, which maps its own fields (routes/verify.ts).
@@ -46529,6 +47335,125 @@ Object.assign(resolvers.Mutation, {
     const saved = await getInvoicePrintAttachment(args.invoiceId, auth.companyId)
     if (!saved) throw new Error('The attachment was not saved')
     return saved
+  },
+
+  attachContractFile: async (
+    _: unknown,
+    args: { contractId: string; fileId: string; title?: string | null },
+    ctx: GQLContext,
+  ) => {
+    if (!ctx.auth) throw new Error('Unauthorized')
+    await requirePermGW(ctx.auth, 'projects.contracts.edit', 'edit')
+    const auth = ctx.auth
+    const saved = await withTransaction(
+      { companyId: auth.companyId, userId: auth.userId, role: auth.role },
+      async (client) => {
+        const contract = await loadContractForFilesGW(auth, args.contractId, client as never, true)
+        const locked = contractFilesLockedReason(contract.status)
+        if (locked) throw new Error(locked)
+        const count = await client.query<{ n: string }>(
+          `SELECT COUNT(*) AS n FROM document_attachments WHERE entity_type=$1 AND entity_id=$2`,
+          [CONTRACT_FILE_ENTITY_TYPE, contract.id],
+        )
+        if (Number(count.rows[0]?.n ?? 0) >= CONTRACT_FILE_MAX_PER_CONTRACT)
+          throw new Error(`A contract can hold at most ${CONTRACT_FILE_MAX_PER_CONTRACT} files`)
+        if (!isContractFileUuid(args.fileId)) throw new Error('File not found')
+        const file = await client.query<{
+          original_filename: string
+          size_bytes: string
+          status: string
+          uploaded_by: string
+          category: string
+        }>(
+          `SELECT original_filename, size_bytes, status, uploaded_by, category FROM files
+            WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+          [args.fileId, auth.companyId],
+        )
+        if (!file.rows[0]) throw new Error('File not found')
+        const problem = checkContractFile(file.rows[0], auth.userId)
+        if (problem) throw new Error(problem)
+        const title = contractFileTitle(args.title, file.rows[0].original_filename)
+        await createAttachment(client, {
+          entityType: CONTRACT_FILE_ENTITY_TYPE,
+          entityId: contract.id,
+          fileId: args.fileId,
+          label: title,
+          isPrimary: false,
+          uploadedBy: auth.userId,
+        })
+        // plain SQL, in this transaction: logAudit swallows its own errors (playbook #48)
+        await client.query(
+          `INSERT INTO audit_log (user_id, company_id, action, table_name, record_id, old_values, new_values)
+           VALUES ($1,$2,'UPDATE','project_contracts',$3,$4::jsonb,$5::jsonb)`,
+          [
+            auth.userId,
+            auth.companyId,
+            contract.id,
+            JSON.stringify({ contract_file: null }),
+            JSON.stringify({ contract_file: { file_id: args.fileId, title } }),
+          ],
+        )
+        return { contract, title }
+      },
+    )
+    await logActivity(
+      saved.contract.projectId,
+      auth.userId,
+      'contract_file_added',
+      `Contract ${saved.contract.number}: file "${saved.title}" added`,
+    )
+    // read after the commit, never inside the callback (playbook #27)
+    const added = await query<{ id: string }>(
+      `SELECT id FROM document_attachments WHERE entity_type=$1 AND entity_id=$2 AND file_id=$3 ORDER BY created_at DESC LIMIT 1`,
+      [CONTRACT_FILE_ENTITY_TYPE, saved.contract.id, args.fileId],
+    )
+    const row = (await listContractFilesGW(saved.contract.id, auth.companyId, added.rows[0]?.id))[0]
+    if (!row) throw new Error('The file was not saved')
+    return row
+  },
+
+  removeContractFile: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
+    if (!ctx.auth) throw new Error('Unauthorized')
+    await requirePermGW(ctx.auth, 'projects.contracts.edit', 'edit')
+    const auth = ctx.auth
+    if (!isContractFileUuid(args.id)) throw new Error('File not found')
+    const done = await withTransaction(
+      { companyId: auth.companyId, userId: auth.userId, role: auth.role },
+      async (client) => {
+        const found = await client.query<{ contract_id: string; label: string | null; file_id: string }>(
+          `SELECT da.entity_id AS contract_id, da.label, da.file_id
+             FROM document_attachments da
+             JOIN project_contracts c ON c.id = da.entity_id AND c.company_id = $2
+            WHERE da.id = $1 AND da.entity_type = $3`,
+          [args.id, auth.companyId, CONTRACT_FILE_ENTITY_TYPE],
+        )
+        const hit = found.rows[0]
+        if (!hit) throw new Error('File not found')
+        const contract = await loadContractForFilesGW(auth, hit.contract_id, client as never, true)
+        const locked = contractFilesLockedReason(contract.status)
+        if (locked) throw new Error(locked)
+        await removeAttachment(client, args.id, CONTRACT_FILE_ENTITY_TYPE, contract.id)
+        await client.query(
+          `INSERT INTO audit_log (user_id, company_id, action, table_name, record_id, old_values, new_values)
+           VALUES ($1,$2,'UPDATE','project_contracts',$3,$4::jsonb,$5::jsonb)`,
+          [
+            auth.userId,
+            auth.companyId,
+            contract.id,
+            JSON.stringify({ contract_file: { file_id: hit.file_id, title: hit.label } }),
+            JSON.stringify({ contract_file: null }),
+          ],
+        )
+        return { contract, title: hit.label ?? '' }
+      },
+    )
+    await logActivity(
+      done.contract.projectId,
+      auth.userId,
+      'contract_file_removed',
+      `Contract ${done.contract.number}: file "${done.title}" removed`,
+    )
+    return true
   },
 
   removeInvoicePrintAttachment: async (

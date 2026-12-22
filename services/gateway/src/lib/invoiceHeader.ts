@@ -28,11 +28,18 @@ export const INVOICE_HEADER_PROJECT_COLUMNS = `
   p.rfq_number AS project_rfq_number, p.project_location, p.client_contact AS project_client_contact,
   p.client_name AS project_client_name, p.planned_start_date, p.planned_end_date, p.actual_end_date`
 
-/** Same columns for a lookup by contract (the create form's prefill). */
+/** Same columns for a lookup by contract (the create form's prefill, and what a NEW invoice stores). When the project is
+ *  linked to a client record (migration 358) its details come too, for a fuller Bill To. Only this lookup joins the
+ *  client: the read-time fallback (INVOICE_HEADER_PROJECT_COLUMNS) stays on the project's saved text, so an invoice
+ *  that never stored a Bill To does not change when a client's address is edited or a project is linked later. */
 export const INVOICE_HEADER_DEFAULTS_SQL = `
-  SELECT pc.client_name, ${INVOICE_HEADER_PROJECT_COLUMNS}
+  SELECT pc.client_name, ${INVOICE_HEADER_PROJECT_COLUMNS},
+         cl.name AS linked_client_name, cl.legal_name AS linked_client_legal_name, cl.address AS linked_client_address,
+         cl.city AS linked_client_city, cl.tax_id AS linked_client_tax_id, kc.name AS linked_contact_name
     FROM project_contracts pc
     JOIN projects p ON p.id = pc.project_id AND p.company_id = pc.company_id
+    LEFT JOIN clients cl ON cl.id = p.client_id
+    LEFT JOIN client_contacts kc ON kc.id = p.client_contact_id AND kc.client_id = p.client_id
    WHERE pc.id = $1 AND pc.company_id = $2`
 
 export const INVOICE_HEADER_LIMITS = {
@@ -69,8 +76,12 @@ function dmy(iso: string): string {
 /** What the project says about each field. Nothing here is invented: a project with no
  *  location, contact, RFQ # or dates yields nulls and the printed invoice shows a dash. */
 export function deriveInvoiceHeaderDefaults(row: Row): InvoiceHeaderFields {
-  const client = text(row.client_name) ?? text(row.project_client_name)
-  const contact = text(row.project_client_contact)
+  const linkedName = text(row.linked_client_name)
+  const client =
+    linkedName !== null
+      ? (text(row.linked_client_legal_name) ?? linkedName)
+      : (text(row.client_name) ?? text(row.project_client_name))
+  const contact = text(row.linked_contact_name) ?? text(row.project_client_contact)
   const location = text(row.project_location)
   const start = ymd(row.planned_start_date)
   const end = ymd(row.planned_end_date)
@@ -80,8 +91,18 @@ export function deriveInvoiceHeaderDefaults(row: Row): InvoiceHeaderFields {
   }
   return {
     clientContractNo: text(row.project_rfq_number),
-    billToAddress: join([client, contact ? `Attention: ${contact}` : null]),
-    deliverToAddress: join([client, location]),
+    billToAddress: join([
+      client,
+      ...(linkedName !== null
+        ? [
+            text(row.linked_client_address),
+            text(row.linked_client_city),
+            text(row.linked_client_tax_id) ? `Tax ID: ${String(text(row.linked_client_tax_id))}` : null,
+          ]
+        : []),
+      contact ? `Attention: ${contact}` : null,
+    ]),
+    deliverToAddress: join([linkedName !== null ? linkedName : client, location]),
     deliveryDate: ymd(row.actual_end_date),
     periodOfPerformance: start && end ? `${dmy(start)} – ${dmy(end)}` : null,
   }

@@ -1,7 +1,7 @@
 ﻿import i18n, { enumLabel, tlh } from '../../../i18n'
 import { useTranslation } from 'react-i18next'
 import { Fragment, useState, useRef, useEffect, useMemo } from 'react'
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import { useQuery, useMutation } from '@apollo/client'
 import {
   PROJECT_INVOICE_QUERY,
@@ -52,6 +52,11 @@ import { Table } from '../../../components/ui/Table'
 import { LineItemEditor, type LineItemField } from '../../../components/ui/LineItemEditor'
 import { UnitSelect } from '../../../components/ui/UnitSelect'
 import { DEFAULT_INVOICE_UNIT, cleanInvoiceUnit, invoiceUnitText } from '../../../lib/invoiceUnits'
+import {
+  formatRetentionPct,
+  parseRetentionText,
+  retentionTextFromFraction,
+} from '../../../lib/invoiceRetention'
 import type { BankAccountsQuery, BankAccountsQueryVariables, ProjectInvoiceQuery, ProjectInvoiceQueryVariables, SetInvoiceBankAccountMutation, SetInvoiceBankAccountMutationVariables, SetInvoicePaymentTypeMutation, SetInvoicePaymentTypeMutationVariables, UpdateProjectInvoiceMutation, UpdateProjectInvoiceMutationVariables, VoidProjectInvoiceMutation, VoidProjectInvoiceMutationVariables } from '../../../graphql/generated'
 
 type BankAccount = InvoiceBankAccount
@@ -122,6 +127,9 @@ export default function InvoiceDetail() {
   const [editDate, setEditDate] = useState('')
   const [editDueDate, setEditDueDate] = useState('')
   const [editCurrency, setEditCurrency] = useState('')
+  // The retention as a percentage the person types; sent only when it changed (playbook #195).
+  const [editRetention, setEditRetention] = useState('0')
+  const [initialRetention, setInitialRetention] = useState('0')
   // The header block printed at the top (client contract no., addresses, delivery, period).
   const [editHeader, setEditHeader] = useState<InvoiceHeaderValues>(EMPTY_INVOICE_HEADER)
   const [initialHeader, setInitialHeader] = useState<InvoiceHeaderValues>(EMPTY_INVOICE_HEADER)
@@ -347,6 +355,9 @@ export default function InvoiceDetail() {
     setEditDate(inv?.invoiceDate ?? '')
     setEditDueDate(inv?.dueDate ?? '')
     setEditCurrency(inv?.currencyCode ?? 'IQD')
+    const retentionText = retentionTextFromFraction(inv?.retentionPct)
+    setEditRetention(retentionText)
+    setInitialRetention(retentionText)
     const header = toInvoiceHeaderValues(inv)
     setEditHeader(header)
     setInitialHeader(header)
@@ -378,6 +389,11 @@ export default function InvoiceDetail() {
   }
 
   async function saveEdit() {
+    const retentionFraction = parseRetentionText(editRetention)
+    if (retentionFraction === null) {
+      addToast({ type: 'error', message: t('proj.invDetail.retentionInvalid') })
+      return
+    }
     try {
       const changedHeader = changedInvoiceHeader(initialHeader, editHeader)
       await updateInvoice({
@@ -386,6 +402,10 @@ export default function InvoiceDetail() {
           invoiceDate: editDate || undefined,
           dueDate: editDueDate || undefined,
           ...changedHeader,
+          // Left out unless it changed, so saving a line edit never rewrites it.
+          ...(editRetention.trim() !== initialRetention.trim()
+            ? { retentionPct: retentionFraction }
+            : {}),
           currencyCode: inv?.status === 'draft' ? editCurrency || undefined : undefined,
           lines: editLines.map((l) => ({
             id: l.id || undefined,
@@ -417,6 +437,13 @@ export default function InvoiceDetail() {
   const whtApplies = inv.whtApplies
   const whtScenario = inv.whtScenario ?? null
   const whtAmt = whtApplies ? inv.whtAmount : 0
+  // The retention line under the totals: the retention invoice says what it is, a source invoice says when its retention falls
+  // due or which invoice billed it (playbook #196).
+  const retentionDueKnown = inv.retentionDueDate != null || inv.retentionDueDays != null
+  const showRetentionNote =
+    Boolean(inv.isRetentionInvoice) ||
+    Boolean(inv.retentionBilledInvoiceId) ||
+    (inv.retentionAmount > 0 && retentionDueKnown)
   const cashTarget =
     whtApplies && whtScenario === 'client_withholds'
       ? Math.max(0, inv.netPayable - whtAmt)
@@ -782,7 +809,15 @@ export default function InvoiceDetail() {
       >
         {[
           { label: t('proj.invDetail.grossTotal'), value: inv.grossTotal },
-          { label: t('proj.invDetail.retention'), value: inv.retentionAmount },
+          {
+            label:
+              (inv.retentionPct ?? 0) > 0
+                ? t('proj.invDetail.retentionWithPct', {
+                    value: formatRetentionPct(inv.retentionPct),
+                  })
+                : t('proj.invDetail.retention'),
+            value: inv.retentionAmount,
+          },
           { label: t('proj.invDetail.netPayable'), value: inv.netPayable },
         ].map(({ label, value }) => (
           <Card key={label} style={{ padding: '16px' }}>
@@ -793,6 +828,53 @@ export default function InvoiceDetail() {
           </Card>
         ))}
       </div>
+
+      {/* Retention, billed later on its own invoice (playbook #196). Shown in the system only: never on the printed invoice. */}
+      {showRetentionNote && (
+        <div
+          data-testid="invoice-retention-note"
+          style={{
+            marginTop: '12px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '4px',
+            fontSize: '13px',
+            color: theme.textSecondary,
+          }}
+        >
+          {inv.isRetentionInvoice && (
+            <div>
+              <strong style={{ color: theme.textPrimary }}>
+                {t('proj.invDetail.retentionInvoice')}
+              </strong>
+              {' · '}
+              {t('proj.invDetail.retentionInvoiceNote')}
+            </div>
+          )}
+          {inv.retentionBilledInvoiceId ? (
+            <div>
+              {t('proj.invDetail.retentionBilledOn')}{' '}
+              <Link
+                to={`/projects/invoices/${inv.retentionBilledInvoiceId}`}
+                style={{ color: theme.accentSolid, fontWeight: 600 }}
+              >
+                {inv.retentionBilledInvoiceNumber}
+              </Link>
+            </div>
+          ) : (
+            inv.retentionAmount > 0 &&
+            !inv.isRetentionInvoice && (
+              <div>
+                {inv.retentionDueDate
+                  ? t('proj.invDetail.retentionDue', { date: inv.retentionDueDate })
+                  : inv.retentionDueDays != null
+                    ? t('proj.invDetail.retentionDueAfter', { n: inv.retentionDueDays })
+                    : null}
+              </div>
+            )
+          )}
+        </div>
+      )}
 
       {bankProblem && !['issued', 'paid', 'void', 'cancelled'].includes(inv.status) && (
         <Card
@@ -934,6 +1016,34 @@ export default function InvoiceDetail() {
                         padding: '4px 8px',
                         borderRadius: '6px',
                         border: `1px solid ${theme.border}`,
+                        background: theme.bgCanvas,
+                        color: theme.textPrimary,
+                        fontSize: '12px',
+                      }}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <label
+                      htmlFor="invoice-edit-retention"
+                      style={{ fontSize: '12px', color: theme.textMuted }}
+                    >
+                      {t('proj.invDetail.retentionPct')}
+                    </label>
+                    <input
+                      id="invoice-edit-retention"
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.01"
+                      value={editRetention}
+                      onChange={(e) => {
+                        setEditRetention(e.target.value)
+                      }}
+                      style={{
+                        width: '80px',
+                        padding: '4px 8px',
+                        borderRadius: '6px',
+                        border: `1px solid ${parseRetentionText(editRetention) === null ? theme.danger : theme.border}`,
                         background: theme.bgCanvas,
                         color: theme.textPrimary,
                         fontSize: '12px',

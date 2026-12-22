@@ -629,7 +629,7 @@ async function deliverToInventory(event: OutboxRow): Promise<void> {
 }
 
 // ── Finance ───────────────────────────────────────────────────
-interface InvoiceJournalPayload {
+export interface InvoiceJournalPayload {
   company_id: string
   invoice_id: string
   gross_total: string | number
@@ -699,14 +699,20 @@ async function deliverToFinance(event: OutboxRow): Promise<void> {
   }
 }
 
-async function createInvoiceJournal(p: InvoiceJournalPayload): Promise<void> {
+export async function createInvoiceJournal(p: InvoiceJournalPayload): Promise<void> {
   // Idempotency: skip if a journal was already posted for this invoice
   // (outbox retry path, or a duplicate enqueue from a non-atomic status
   // check upstream) — same guard as createPayrollJournal.
-  const existing = await pool.query<{ journal_entry_id: string | null }>(
-    `SELECT journal_entry_id FROM project_invoices WHERE id = $1`,
-    [p.invoice_id],
-  )
+  const existing = await pool.query<{
+    journal_entry_id: string | null
+    is_retention_invoice: boolean
+  }>(`SELECT journal_entry_id, is_retention_invoice FROM project_invoices WHERE id = $1`, [
+    p.invoice_id,
+  ])
+  // A retention invoice bills retention that an earlier invoice already booked as revenue and parked in Retention Receivable
+  // (Dr Retention Receivable, Cr Revenue). Billing it moves it into Accounts Receivable: Dr AR, Cr Retention Receivable, and
+  // books no revenue a second time (playbook #196).
+  const isRetentionInvoice = Boolean(existing.rows[0]?.is_retention_invoice)
   if (existing.rows[0]?.journal_entry_id) {
     log.warn(
       { invoiceId: p.invoice_id },
@@ -731,7 +737,7 @@ async function createInvoiceJournal(p: InvoiceJournalPayload): Promise<void> {
   // matched prefix '22', leaving the journal unbalanced by retentionAmount
   // with no error (G1/G2).
   const retentionAccountId =
-    retentionAmount > 0
+    retentionAmount > 0 || isRetentionInvoice
       ? await resolvePostingAccount(p.company_id, 'retention_receivable', {
           currencyCode: p.currency_code,
         })
@@ -784,12 +790,21 @@ async function createInvoiceJournal(p: InvoiceJournalPayload): Promise<void> {
         [id, retentionAccountId, retentionAmount, p.currency_code, fxRate],
       )
     }
-    // CR: Revenue — tag with project analytic account so it shows up in project journal
-    await client.query(
-      `INSERT INTO journal_lines (journal_entry_id, account_id, analytic_account_id, debit, credit, currency_code, fx_rate, amount_company_currency)
-       VALUES ($1,$2,$3,0,$4,$5,$6,ROUND($4::numeric*$6::numeric,4))`,
-      [id, revenueAccountId, analyticAccountId, grossTotal, p.currency_code, fxRate],
-    )
+    if (isRetentionInvoice) {
+      // CR: Retention Receivable, no revenue and no project tag: the revenue was booked, and tagged, on the invoices that held it.
+      await client.query(
+        `INSERT INTO journal_lines (journal_entry_id, account_id, debit, credit, currency_code, fx_rate, amount_company_currency)
+         VALUES ($1,$2,0,$3,$4,$5,ROUND($3::numeric*$5::numeric,4))`,
+        [id, retentionAccountId, grossTotal, p.currency_code, fxRate],
+      )
+    } else {
+      // CR: Revenue — tag with project analytic account so it shows up in project journal
+      await client.query(
+        `INSERT INTO journal_lines (journal_entry_id, account_id, analytic_account_id, debit, credit, currency_code, fx_rate, amount_company_currency)
+         VALUES ($1,$2,$3,0,$4,$5,$6,ROUND($4::numeric*$6::numeric,4))`,
+        [id, revenueAccountId, analyticAccountId, grossTotal, p.currency_code, fxRate],
+      )
+    }
 
     await client.query(`UPDATE project_invoices SET journal_entry_id=$1 WHERE id=$2`, [
       id,
@@ -2375,7 +2390,7 @@ async function fetchPayslipData(payrollLineId: string): Promise<PayslipData> {
 async function fetchInvoiceData(invoiceId: string, companyId: string): Promise<InvoiceData> {
   const invRow = await pool.query<Record<string, unknown>>(
     `SELECT pi.*,
-            pc.contract_number, pc.payment_terms_days, pc.retention_pct, pc.client_name,
+            pc.contract_number, pc.payment_terms_days, pc.client_name,
             p.code AS project_code, p.name AS project_name,
             c.name AS company_name, c.legal_name, c.city, c.country
      FROM project_invoices pi

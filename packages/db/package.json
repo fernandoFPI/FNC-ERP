@@ -24,6 +24,7 @@
     "seed:permissions": "tsx seeds/seed-permissions.ts",
     "seed:expense-categories": "tsx seeds/seed-expense-categories.ts",
     "seed:test-fixtures": "tsx seeds/seed-test-fixtures.ts",
+    "seed:legacy-po": "tsx seeds/legacy/import-legacy-projects-pos.ts",
     "init-db": "psql postgresql://postgres:admin@localhost:5432/postgres -f scripts/init-db.sql"
   },
   "dependencies": {

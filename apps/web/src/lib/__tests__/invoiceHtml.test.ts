@@ -1,5 +1,12 @@
+import * as fs from 'node:fs'
+import * as path from 'node:path'
 import { describe, it, expect, afterEach } from 'vitest'
-import { buildInvoiceHTML, type BankAccount, type InvoiceRenderData } from '../invoiceHtml'
+import {
+  buildInvoiceHTML,
+  printedInvoiceTotal,
+  type BankAccount,
+  type InvoiceRenderData,
+} from '../invoiceHtml'
 import { esc, safeImageSrc } from '../htmlEscape'
 
 const PNG = 'data:image/png;base64,iVBORw0KGgo='
@@ -417,5 +424,53 @@ describe('letterhead title block and QR code', () => {
       .slice(0, -1)
       .filter((before) => !before.endsWith('alt=\\"'))
     expect(captions).toHaveLength(0)
+  })
+})
+
+describe('retention and withholding tax stay off the printed invoice (playbook #195)', () => {
+  const printed = (over: Partial<InvoiceRenderData>) =>
+    textOf(parse(buildInvoiceHTML(inv(over))).body)
+  const netPayableBox = (over: Partial<InvoiceRenderData>) =>
+    textOf(
+      Array.from(parse(buildInvoiceHTML(inv(over))).querySelectorAll('div')).find((d) =>
+        textOf(d).startsWith('Net Payable'),
+      ) ?? null,
+    )
+
+  it('draws no retention row, however much is held back', () => {
+    const text = printed({ retentionAmount: 10, retentionPct: 0.1, netPayable: 90 })
+    expect(text).not.toMatch(/retention/i)
+  })
+
+  it('draws no withholding tax row, however much applies', () => {
+    const text = printed({ whtApplies: true, whtAmount: 3 })
+    expect(text).not.toMatch(/\bWHT\b|withholding/i)
+  })
+
+  it('states the amount the invoice charges: net payable plus the retention that is held back inside the system', () => {
+    expect(netPayableBox({ retentionAmount: 10, retentionPct: 0.1, netPayable: 90 })).toContain(
+      '100.00',
+    )
+    expect(netPayableBox({ retentionAmount: 10, retentionPct: 0.1, netPayable: 90 })).not.toContain(
+      '90.00',
+    )
+  })
+
+  it('is unchanged when there is no retention', () => {
+    expect(netPayableBox({ retentionAmount: 0, netPayable: 100 })).toContain('100.00')
+  })
+
+  it('the QR page states the same total as the print (no VerifyPage test harness: pinned at the source)', () => {
+    const src = fs.readFileSync(
+      path.resolve(__dirname, '../../pages/verify/InvoiceVerifyPage.tsx'),
+      'utf8',
+    )
+    expect(src).toContain('fmt(printedInvoiceTotal(inv), inv.currencyCode)')
+    expect(src).not.toContain('fmt(inv.netPayable, inv.currencyCode)')
+  })
+
+  it('adds the two without float noise', () => {
+    expect(printedInvoiceTotal({ netPayable: 96.67, retentionAmount: 3.33 })).toBe(100)
+    expect(printedInvoiceTotal({ netPayable: 0.1, retentionAmount: 0.2 })).toBe(0.3)
   })
 })

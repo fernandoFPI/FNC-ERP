@@ -361,6 +361,54 @@ export type SetInvoicePaymentTypeMutationVariables = Exact<{
 
 export type SetInvoicePaymentTypeMutation = { setInvoicePaymentType: boolean };
 
+export type ClientFieldsFragment = { id: string, name: string, legalName: string | null, taxId: string | null, address: string | null, city: string | null, countryCode: string | null, phone: string | null, email: string | null, notes: string | null, isActive: boolean, projectCount: number, contactCount: number, contacts: Array<{ id: string, clientId: string, name: string, role: string | null, email: string | null, phone: string | null, isActive: boolean }> };
+
+export type ClientsQueryVariables = Exact<{
+  includeInactive?: boolean | null | undefined;
+  search?: string | null | undefined;
+}>;
+
+
+export type ClientsQuery = { clients: Array<{ id: string, name: string, legalName: string | null, taxId: string | null, address: string | null, city: string | null, countryCode: string | null, phone: string | null, email: string | null, notes: string | null, isActive: boolean, projectCount: number, contactCount: number, contacts: Array<{ id: string, clientId: string, name: string, role: string | null, email: string | null, phone: string | null, isActive: boolean }> }> };
+
+export type ClientQueryVariables = Exact<{
+  id: string | number;
+}>;
+
+
+export type ClientQuery = { client: { id: string, name: string, legalName: string | null, taxId: string | null, address: string | null, city: string | null, countryCode: string | null, phone: string | null, email: string | null, notes: string | null, isActive: boolean, projectCount: number, contactCount: number, contacts: Array<{ id: string, clientId: string, name: string, role: string | null, email: string | null, phone: string | null, isActive: boolean }> } | null };
+
+export type CreateClientMutationVariables = Exact<{
+  input: Types.ClientInput;
+}>;
+
+
+export type CreateClientMutation = { createClient: { id: string, name: string, legalName: string | null, taxId: string | null, address: string | null, city: string | null, countryCode: string | null, phone: string | null, email: string | null, notes: string | null, isActive: boolean, projectCount: number, contactCount: number, contacts: Array<{ id: string, clientId: string, name: string, role: string | null, email: string | null, phone: string | null, isActive: boolean }> } };
+
+export type UpdateClientMutationVariables = Exact<{
+  id: string | number;
+  input: Types.ClientInput;
+}>;
+
+
+export type UpdateClientMutation = { updateClient: { id: string, name: string, legalName: string | null, taxId: string | null, address: string | null, city: string | null, countryCode: string | null, phone: string | null, email: string | null, notes: string | null, isActive: boolean, projectCount: number, contactCount: number, contacts: Array<{ id: string, clientId: string, name: string, role: string | null, email: string | null, phone: string | null, isActive: boolean }> } };
+
+export type CreateClientContactMutationVariables = Exact<{
+  clientId: string | number;
+  input: Types.ClientContactInput;
+}>;
+
+
+export type CreateClientContactMutation = { createClientContact: { id: string, clientId: string, name: string, role: string | null, email: string | null, phone: string | null, isActive: boolean } };
+
+export type UpdateClientContactMutationVariables = Exact<{
+  id: string | number;
+  input: Types.ClientContactInput;
+}>;
+
+
+export type UpdateClientContactMutation = { updateClientContact: { id: string, clientId: string, name: string, role: string | null, email: string | null, phone: string | null, isActive: boolean } };
+
 export type ConversationEntryFieldsFragment = { id: string, source: string, kind: string | null, action: string | null, from_status: string | null, to_status: string | null, author_id: string | null, author_name: string | null, author_position: string | null, body: string | null, po_line_id: string | null, line_label: string | null, created_at: string, mine: boolean | null, asked_user_id: string | null, asked_name: string | null, reply_to_id: string | null, question_status: string | null, can_answer: boolean | null, can_close: boolean | null, attachments: Array<{ id: string, file_id: string, filename: string, mime_type: string | null, size_bytes: number | null }> | null, flags: Array<{ line_label: string, reason: string, state: string }> | null };
 
 export type DocumentConversationQueryVariables = Exact<{
@@ -2278,7 +2326,7 @@ export type PoPhotosQueryVariables = Exact<{
 
 export type PoPhotosQuery = { purchaseOrder: { id: string, po_number: string, status: string, receipts: Array<{ id: string, status: string, receipt_date: string | null, photos: Array<{ id: string, fileId: string, label: string | null, category: string, originalFilename: string, downloadUrl: string | null, createdAt: string }> }> | null } | null };
 
-export type ProjectFieldsFragment = { id: string, code: string, name: string, description: string | null, projectType: string, status: string, rfqNumber: string | null, contractName: string | null, projectLocation: string | null, projectValue: number | null, projectValueCurrency: string | null, whtApplies: boolean | null, whtScenario: string | null, whtRate: number | null, whtAmount: number | null, clientName: string | null, clientContact: string | null, managerId: string | null, managerName: string | null, plannedStartDate: string | null, plannedEndDate: string | null, budgetAmount: number | null, budgetCurrency: string | null, budgets: unknown, holdReason: string | null, cancelReason: string | null, receivingDate: string | null, submissionDate: string | null, submissionTime: string | null, siteVisitDate: string | null, siteVisitTime: string | null, questionDate: string | null, questionTime: string | null, submittedAt: string | null, approvedAt: string | null, completedAt: string | null, cancelledAt: string | null, overallCompletionPct: number | null, teamCount: number | null, openPoCount: number | null, stagesCompleted: number | null, stagesTotal: number | null, currentStageName: string | null, analyticAccountId: string | null, analyticAccountName: string | null, allowedActions: Array<string> | null, lifecyclePhase: string | null, clientDocCount: number | null, rfqLineCount: number | null, openOverdueRfiCount: number | null, openSafetyIncidentCount: number | null, overdueCorrectiveActionCount: number | null, isRfq: boolean, rfqEstimatedCost: number | null, rfqOutcome: string | null, rfqOutcomeReason: string | null, costSummary: unknown, stages: unknown, team: unknown, statusHistory: unknown, activityLog: unknown, recentPos: unknown, createdAt: string, updatedAt: string | null };
+export type ProjectFieldsFragment = { id: string, code: string, name: string, description: string | null, projectType: string, status: string, rfqNumber: string | null, contractName: string | null, projectLocation: string | null, projectValue: number | null, projectValueCurrency: string | null, whtApplies: boolean | null, whtScenario: string | null, whtRate: number | null, whtAmount: number | null, clientName: string | null, clientContact: string | null, clientId: string | null, clientContactId: string | null, managerId: string | null, managerName: string | null, plannedStartDate: string | null, plannedEndDate: string | null, budgetAmount: number | null, budgetCurrency: string | null, budgets: unknown, holdReason: string | null, cancelReason: string | null, receivingDate: string | null, submissionDate: string | null, submissionTime: string | null, siteVisitDate: string | null, siteVisitTime: string | null, questionDate: string | null, questionTime: string | null, submittedAt: string | null, approvedAt: string | null, completedAt: string | null, cancelledAt: string | null, overallCompletionPct: number | null, teamCount: number | null, openPoCount: number | null, stagesCompleted: number | null, stagesTotal: number | null, currentStageName: string | null, analyticAccountId: string | null, analyticAccountName: string | null, allowedActions: Array<string> | null, lifecyclePhase: string | null, clientDocCount: number | null, rfqLineCount: number | null, openOverdueRfiCount: number | null, openSafetyIncidentCount: number | null, overdueCorrectiveActionCount: number | null, isRfq: boolean, rfqEstimatedCost: number | null, rfqOutcome: string | null, rfqOutcomeReason: string | null, costSummary: unknown, stages: unknown, team: unknown, statusHistory: unknown, activityLog: unknown, recentPos: unknown, createdAt: string, updatedAt: string | null };
 
 export type ProjectsQueryVariables = Exact<{
   status?: Array<string | null | undefined> | string | null | undefined;
@@ -2299,7 +2347,7 @@ export type ProjectQueryVariables = Exact<{
 }>;
 
 
-export type ProjectQuery = { project: { id: string, code: string, name: string, description: string | null, projectType: string, status: string, rfqNumber: string | null, contractName: string | null, projectLocation: string | null, projectValue: number | null, projectValueCurrency: string | null, whtApplies: boolean | null, whtScenario: string | null, whtRate: number | null, whtAmount: number | null, clientName: string | null, clientContact: string | null, managerId: string | null, managerName: string | null, plannedStartDate: string | null, plannedEndDate: string | null, budgetAmount: number | null, budgetCurrency: string | null, budgets: unknown, holdReason: string | null, cancelReason: string | null, receivingDate: string | null, submissionDate: string | null, submissionTime: string | null, siteVisitDate: string | null, siteVisitTime: string | null, questionDate: string | null, questionTime: string | null, submittedAt: string | null, approvedAt: string | null, completedAt: string | null, cancelledAt: string | null, overallCompletionPct: number | null, teamCount: number | null, openPoCount: number | null, stagesCompleted: number | null, stagesTotal: number | null, currentStageName: string | null, analyticAccountId: string | null, analyticAccountName: string | null, allowedActions: Array<string> | null, lifecyclePhase: string | null, clientDocCount: number | null, rfqLineCount: number | null, openOverdueRfiCount: number | null, openSafetyIncidentCount: number | null, overdueCorrectiveActionCount: number | null, isRfq: boolean, rfqEstimatedCost: number | null, rfqOutcome: string | null, rfqOutcomeReason: string | null, costSummary: unknown, stages: unknown, team: unknown, statusHistory: unknown, activityLog: unknown, recentPos: unknown, createdAt: string, updatedAt: string | null } | null };
+export type ProjectQuery = { project: { id: string, code: string, name: string, description: string | null, projectType: string, status: string, rfqNumber: string | null, contractName: string | null, projectLocation: string | null, projectValue: number | null, projectValueCurrency: string | null, whtApplies: boolean | null, whtScenario: string | null, whtRate: number | null, whtAmount: number | null, clientName: string | null, clientContact: string | null, clientId: string | null, clientContactId: string | null, managerId: string | null, managerName: string | null, plannedStartDate: string | null, plannedEndDate: string | null, budgetAmount: number | null, budgetCurrency: string | null, budgets: unknown, holdReason: string | null, cancelReason: string | null, receivingDate: string | null, submissionDate: string | null, submissionTime: string | null, siteVisitDate: string | null, siteVisitTime: string | null, questionDate: string | null, questionTime: string | null, submittedAt: string | null, approvedAt: string | null, completedAt: string | null, cancelledAt: string | null, overallCompletionPct: number | null, teamCount: number | null, openPoCount: number | null, stagesCompleted: number | null, stagesTotal: number | null, currentStageName: string | null, analyticAccountId: string | null, analyticAccountName: string | null, allowedActions: Array<string> | null, lifecyclePhase: string | null, clientDocCount: number | null, rfqLineCount: number | null, openOverdueRfiCount: number | null, openSafetyIncidentCount: number | null, overdueCorrectiveActionCount: number | null, isRfq: boolean, rfqEstimatedCost: number | null, rfqOutcome: string | null, rfqOutcomeReason: string | null, costSummary: unknown, stages: unknown, team: unknown, statusHistory: unknown, activityLog: unknown, recentPos: unknown, createdAt: string, updatedAt: string | null } | null };
 
 export type LifecycleConfigQueryVariables = Exact<{ [key: string]: never; }>;
 
@@ -2370,10 +2418,29 @@ export type CreateRfqMutation = { createRFQ: { id: string, code: string, name: s
 export type ApproveRfqMutationVariables = Exact<{
   id: string | number;
   notes?: string | null | undefined;
+  plannedStartDate?: string | null | undefined;
+  plannedEndDate?: string | null | undefined;
 }>;
 
 
-export type ApproveRfqMutation = { approveRFQ: { id: string, status: string, lifecyclePhase: string | null, isRfq: boolean, rfqOutcome: string | null, approvedAt: string | null, allowedActions: Array<string> | null, statusHistory: unknown } };
+export type ApproveRfqMutation = { approveRFQ: { id: string, status: string, lifecyclePhase: string | null, isRfq: boolean, rfqOutcome: string | null, approvedAt: string | null, plannedStartDate: string | null, plannedEndDate: string | null, allowedActions: Array<string> | null, statusHistory: unknown } };
+
+export type SetProjectBidPricingMutationVariables = Exact<{
+  projectId: string | number;
+  input: Types.ProjectBidPricingInput;
+}>;
+
+
+export type SetProjectBidPricingMutation = { setProjectBidPricing: { id: string, projectValue: number | null, rfqEstimatedCost: number | null, whtApplies: boolean | null, whtScenario: string | null, whtRate: number | null, whtAmount: number | null, updatedAt: string | null } };
+
+export type SetProjectPlannedDatesMutationVariables = Exact<{
+  projectId: string | number;
+  plannedStartDate?: string | null | undefined;
+  plannedEndDate?: string | null | undefined;
+}>;
+
+
+export type SetProjectPlannedDatesMutation = { setProjectPlannedDates: { id: string, plannedStartDate: string | null, plannedEndDate: string | null, updatedAt: string | null } };
 
 export type RejectRfqMutationVariables = Exact<{
   id: string | number;
@@ -2385,6 +2452,10 @@ export type RejectRfqMutation = { rejectRFQ: { id: string, status: string, lifec
 
 export type SubmitToTeamMutationVariables = Exact<{
   id: string | number;
+  siteVisitDate?: string | null | undefined;
+  siteVisitTime?: string | null | undefined;
+  questionDate?: string | null | undefined;
+  questionTime?: string | null | undefined;
 }>;
 
 
@@ -2575,26 +2646,25 @@ export type ProjectContractsQueryVariables = Exact<{
 }>;
 
 
-export type ProjectContractsQuery = { projectContracts: Array<{ id: string, projectId: string, projectCode: string, projectName: string, contractNumber: string, contractName: string, clientName: string, contractValue: number, currencyCode: string, defaultBillingMethod: string, retentionPct: number, status: string, revision: number, totalInvoiced: number, totalPaid: number, outstanding: number, milestones: Array<{ id: string, name: string, sequence: number, billableAmount: number, currencyCode: string, status: string, reachedAt: string | null }>, invoices: Array<{ id: string, invoiceNumber: string, billingMethod: string, grossTotal: number, netPayable: number, status: string, invoiceDate: string, dueDate: string }>, revisions: Array<{ id: string, revision: number, contractValue: number, currencyCode: string, retentionPct: number, endDate: string | null, changeSummary: string, effectiveDate: string | null, createdByName: string | null, createdAt: string }> }> };
+export type ProjectContractsQuery = { projectContracts: Array<{ id: string, projectId: string, projectCode: string, projectName: string, contractNumber: string, contractName: string, clientName: string, contractValue: number, currencyCode: string, defaultBillingMethod: string, retentionDueDays: number | null, status: string, revision: number, totalInvoiced: number, totalPaid: number, outstanding: number, milestones: Array<{ id: string, name: string, sequence: number, billableAmount: number, currencyCode: string, status: string, reachedAt: string | null }>, invoices: Array<{ id: string, invoiceNumber: string, billingMethod: string, grossTotal: number, netPayable: number, status: string, invoiceDate: string, dueDate: string }>, revisions: Array<{ id: string, revision: number, contractValue: number, currencyCode: string, endDate: string | null, changeSummary: string, effectiveDate: string | null, createdByName: string | null, createdAt: string }> }> };
 
 export type ReviseContractMutationVariables = Exact<{
   id: string | number;
   contractValue: number;
-  retentionPct: number;
   endDate?: string | null | undefined;
   changeSummary: string;
   effectiveDate?: string | null | undefined;
 }>;
 
 
-export type ReviseContractMutation = { reviseContract: { id: string, revision: number, contractValue: number, retentionPct: number, revisions: Array<{ id: string, revision: number, contractValue: number, currencyCode: string, retentionPct: number, endDate: string | null, changeSummary: string, effectiveDate: string | null, createdByName: string | null, createdAt: string }> } };
+export type ReviseContractMutation = { reviseContract: { id: string, revision: number, contractValue: number, revisions: Array<{ id: string, revision: number, contractValue: number, currencyCode: string, endDate: string | null, changeSummary: string, effectiveDate: string | null, createdByName: string | null, createdAt: string }> } };
 
 export type ProjectContractQueryVariables = Exact<{
   id: string | number;
 }>;
 
 
-export type ProjectContractQuery = { projectContract: { id: string, contractNumber: string, contractName: string, clientName: string, contractValue: number, currencyCode: string, defaultBillingMethod: string, defaultMarginPct: number, retentionPct: number, status: string, totalInvoiced: number, totalPaid: number, outstanding: number, milestones: Array<{ id: string, name: string, sequence: number, billableAmount: number, currencyCode: string, status: string, reachedAt: string | null }>, invoices: Array<{ id: string, invoiceNumber: string, billingMethod: string, displayMode: string, grossTotal: number, retentionAmount: number, netPayable: number, status: string, invoiceDate: string, dueDate: string, lines: Array<{ id: string, lineNumber: number, description: string, sourceType: string, qty: number, unitCost: number, subtotal: number, marginPct: number, marginAmount: number, taxPct: number, taxAmount: number, lineTotal: number }>, payments: Array<{ id: string, paymentDate: string, amount: number, paymentReference: string | null, paymentMethod: string | null }> }> } | null };
+export type ProjectContractQuery = { projectContract: { id: string, contractNumber: string, contractName: string, clientName: string, contractValue: number, currencyCode: string, defaultBillingMethod: string, defaultMarginPct: number, retentionDueDays: number | null, status: string, totalInvoiced: number, totalPaid: number, outstanding: number, milestones: Array<{ id: string, name: string, sequence: number, billableAmount: number, currencyCode: string, status: string, reachedAt: string | null }>, invoices: Array<{ id: string, invoiceNumber: string, billingMethod: string, displayMode: string, grossTotal: number, retentionAmount: number, netPayable: number, status: string, invoiceDate: string, dueDate: string, lines: Array<{ id: string, lineNumber: number, description: string, sourceType: string, qty: number, unitCost: number, subtotal: number, marginPct: number, marginAmount: number, taxPct: number, taxAmount: number, lineTotal: number }>, payments: Array<{ id: string, paymentDate: string, amount: number, paymentReference: string | null, paymentMethod: string | null }> }> } | null };
 
 export type ProjectInvoicesQueryVariables = Exact<{
   projectId?: string | number | null | undefined;
@@ -2610,7 +2680,7 @@ export type ProjectInvoiceQueryVariables = Exact<{
 }>;
 
 
-export type ProjectInvoiceQuery = { projectInvoice: { id: string, invoiceNumber: string, billingMethod: string, displayMode: string, grossTotal: number, retentionAmount: number, netPayable: number, whtApplies: boolean, whtScenario: string | null, whtRate: number, whtAmount: number, status: string, invoiceDate: string, dueDate: string, currencyCode: string, bankAccountId: string | null, paymentType: string, projectCode: string | null, projectName: string | null, contractNumber: string | null, clientName: string | null, retentionPct: number | null, companyName: string | null, companyLegalName: string | null, companyCountry: string | null, companyStampImage: string | null, companyLetterheadImage: string | null, companyAddress: string | null, companyPhone: string | null, companyEmail: string | null, companyBranchName: string | null, companyBranchAddress: string | null, companyBranchCity: string | null, companyBranchPhone: string | null, paymentTermsDays: number | null, verificationToken: string | null, clientContractNo: string | null, billToAddress: string | null, deliverToAddress: string | null, deliveryDate: string | null, periodOfPerformance: string | null, rejectionReason: string | null, rejectedAt: string | null, rejectedByName: string | null, printAttachment: { id: string, fileId: string, filename: string, mimeType: string, sizeBytes: number, uploadedAt: string | null } | null, headerFlags: Array<{ field: string, reason: string, flaggedAt: string | null, flaggedByName: string | null, addressedAt: string | null, resolvedAt: string | null }> | null, lines: Array<{ id: string, lineNumber: number, description: string, sourceType: string, qty: number, uom: string | null, unitCost: number, subtotal: number, marginPct: number, marginAmount: number, taxPct: number, taxAmount: number, lineTotal: number, flagReason: string | null, flaggedAt: string | null, flaggedByName: string | null, flagAddressedAt: string | null, flagResolvedAt: string | null }>, payments: Array<{ id: string, paymentDate: string, amount: number, paymentReference: string | null, paymentMethod: string | null }> } | null };
+export type ProjectInvoiceQuery = { projectInvoice: { id: string, invoiceNumber: string, billingMethod: string, displayMode: string, grossTotal: number, retentionAmount: number, netPayable: number, whtApplies: boolean, whtScenario: string | null, whtRate: number, whtAmount: number, status: string, invoiceDate: string, dueDate: string, currencyCode: string, bankAccountId: string | null, paymentType: string, projectCode: string | null, projectName: string | null, contractNumber: string | null, clientName: string | null, retentionPct: number | null, isRetentionInvoice: boolean | null, retentionBilledInvoiceId: string | null, retentionBilledInvoiceNumber: string | null, retentionDueDate: string | null, retentionDueDays: number | null, companyName: string | null, companyLegalName: string | null, companyCountry: string | null, companyStampImage: string | null, companyLetterheadImage: string | null, companyAddress: string | null, companyPhone: string | null, companyEmail: string | null, companyBranchName: string | null, companyBranchAddress: string | null, companyBranchCity: string | null, companyBranchPhone: string | null, paymentTermsDays: number | null, verificationToken: string | null, clientContractNo: string | null, billToAddress: string | null, deliverToAddress: string | null, deliveryDate: string | null, periodOfPerformance: string | null, rejectionReason: string | null, rejectedAt: string | null, rejectedByName: string | null, printAttachment: { id: string, fileId: string, filename: string, mimeType: string, sizeBytes: number, uploadedAt: string | null } | null, headerFlags: Array<{ field: string, reason: string, flaggedAt: string | null, flaggedByName: string | null, addressedAt: string | null, resolvedAt: string | null }> | null, lines: Array<{ id: string, lineNumber: number, description: string, sourceType: string, qty: number, uom: string | null, unitCost: number, subtotal: number, marginPct: number, marginAmount: number, taxPct: number, taxAmount: number, lineTotal: number, flagReason: string | null, flaggedAt: string | null, flaggedByName: string | null, flagAddressedAt: string | null, flagResolvedAt: string | null }>, payments: Array<{ id: string, paymentDate: string, amount: number, paymentReference: string | null, paymentMethod: string | null }> } | null };
 
 export type ProjectInvoiceDefaultsQueryVariables = Exact<{
   contractId: string | number;
@@ -2669,6 +2739,7 @@ export type UpdateProjectInvoiceMutationVariables = Exact<{
   deliverToAddress?: string | null | undefined;
   deliveryDate?: string | null | undefined;
   periodOfPerformance?: string | null | undefined;
+  retentionPct?: number | null | undefined;
 }>;
 
 
@@ -2681,6 +2752,20 @@ export type VoidProjectInvoiceMutationVariables = Exact<{
 
 
 export type VoidProjectInvoiceMutation = { voidProjectInvoice: { id: string, status: string } };
+
+export type ContractRetentionQueryVariables = Exact<{
+  contractId: string | number;
+}>;
+
+
+export type ContractRetentionQuery = { contractRetention: { contractId: string, dueDays: number | null, projectClosedOn: string | null, dueDate: string | null, isDue: boolean, held: Array<{ currencyCode: string, amount: number, invoiceCount: number }>, billed: Array<{ id: string, invoiceNumber: string, status: string, currencyCode: string, amount: number }> } | null };
+
+export type CreateRetentionInvoicesMutationVariables = Exact<{
+  contractId: string | number;
+}>;
+
+
+export type CreateRetentionInvoicesMutation = { createRetentionInvoices: Array<{ id: string, invoiceNumber: string, status: string, currencyCode: string, grossTotal: number }> };
 
 export type ReachMilestoneMutationVariables = Exact<{
   contractId: string | number;
@@ -3152,7 +3237,7 @@ export type BidPackageFilesQueryVariables = Exact<{
 }>;
 
 
-export type BidPackageFilesQuery = { bidPackageFiles: Array<{ id: string, fileId: string, bidType: string, filename: string, mimeType: string, sizeBytes: number, title: string | null, description: string | null, createdAt: string, downloadUrl: string | null }> };
+export type BidPackageFilesQuery = { bidPackageFiles: Array<{ id: string, fileId: string, bidType: string, filename: string, mimeType: string, sizeBytes: number, title: string | null, description: string | null, sentBy: string | null, createdAt: string, downloadUrl: string | null }> };
 
 export type UploadBidPackageFileMutationVariables = Exact<{
   projectId: string | number;
@@ -3160,10 +3245,11 @@ export type UploadBidPackageFileMutationVariables = Exact<{
   fileId: string | number;
   title?: string | null | undefined;
   description?: string | null | undefined;
+  sentBy?: string | null | undefined;
 }>;
 
 
-export type UploadBidPackageFileMutation = { uploadBidPackageFile: Array<{ id: string, fileId: string, bidType: string, filename: string, mimeType: string, sizeBytes: number, title: string | null, description: string | null, createdAt: string, downloadUrl: string | null }> };
+export type UploadBidPackageFileMutation = { uploadBidPackageFile: Array<{ id: string, fileId: string, bidType: string, filename: string, mimeType: string, sizeBytes: number, title: string | null, description: string | null, sentBy: string | null, createdAt: string, downloadUrl: string | null }> };
 
 export type DeleteBidPackageFileMutationVariables = Exact<{
   attachmentId: string | number;
@@ -5127,6 +5213,29 @@ export type DeleteHandoverItemMutationVariables = Exact<{
 
 
 export type DeleteHandoverItemMutation = { deleteHandoverItem: boolean };
+
+export type ContractFilesQueryVariables = Exact<{
+  contractId: string | number;
+}>;
+
+
+export type ContractFilesQuery = { contractFiles: Array<{ id: string, fileId: string, filename: string, mimeType: string, sizeBytes: number, title: string, uploadedByName: string | null, createdAt: string, downloadUrl: string | null }> };
+
+export type AttachContractFileMutationVariables = Exact<{
+  contractId: string | number;
+  fileId: string | number;
+  title?: string | null | undefined;
+}>;
+
+
+export type AttachContractFileMutation = { attachContractFile: { id: string, fileId: string, filename: string, mimeType: string, sizeBytes: number, title: string, uploadedByName: string | null, createdAt: string, downloadUrl: string | null } };
+
+export type RemoveContractFileMutationVariables = Exact<{
+  id: string | number;
+}>;
+
+
+export type RemoveContractFileMutation = { removeContractFile: boolean };
 
 export type RechargeRequestFieldsFragment = { id: string, companyId: string, companyName: string | null, requestedBy: string | null, requestedByEmail: string | null, requestedForName: string | null, createdBy: string, createdByEmail: string | null, costCenterId: string, costCenterName: string | null, bundleId: string, bundleName: string | null, bundleAmount: number | null, bundleCurrencyCode: string | null, phoneNumber: string, notes: string | null, status: string, fulfilledBy: string | null, fulfilledByEmail: string | null, fulfilledAt: string | null, photoDownloadUrl: string | null, confirmedAt: string | null, photoPendingConfirmation: boolean, createdAt: string, updatedAt: string };
 

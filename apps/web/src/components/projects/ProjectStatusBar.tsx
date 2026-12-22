@@ -20,6 +20,7 @@ import {
   REJECT_RFQ,
   ADVANCE_PHASE,
 } from '../../graphql/projects'
+import { tenderScheduleMissing, tenderScheduleVariables } from '../../lib/tenderSchedule'
 
 type ProjectStatus =
   | 'pending'
@@ -64,7 +65,7 @@ interface PhaseButton {
   label: string
   variant: 'primary' | 'success' | 'warning' | 'danger'
   requiresReason?: boolean
-  requiresTimeline?: 'rfq' | 'bid'
+  requiresTimeline?: 'rfq' | 'bid' | 'award'
   gate?: string | null
   isAdvancePhase?: boolean
   targetPhase?: string
@@ -142,7 +143,13 @@ function getPhaseButtons(
       const btns: PhaseButton[] = []
       if (isRfq) {
         if (has('approve_rfq'))
-          btns.push({ key: 'approve_rfq', label: t('proj.statusBar.markAsAwarded'), variant: 'success' })
+          btns.push({
+            key: 'approve_rfq',
+            label: t('proj.statusBar.markAsAwarded'),
+            variant: 'success',
+            // The award step asks, optionally, for the planned execution dates (they used to be on the New RFQ form).
+            requiresTimeline: 'award',
+          })
         if (has('reject_rfq'))
           btns.push({
             key: 'reject_rfq',
@@ -261,6 +268,8 @@ export function ProjectStatusBar({
     questionTime: '',
     submissionDate: '',
     submissionTime: '',
+    plannedStartDate: '',
+    plannedEndDate: '',
   })
 
   const [startProject] = useMutation(START_PROJECT)
@@ -316,7 +325,14 @@ export function ProjectStatusBar({
         questionTime: sliceTime(timeline?.questionTime),
         submissionDate: '',
         submissionTime: '',
+        plannedStartDate: '',
+        plannedEndDate: '',
       })
+      return
+    }
+    if (btn.requiresTimeline === 'award') {
+      setPendingBtn(btn)
+      setTimelineForm((f) => ({ ...f, plannedStartDate: '', plannedEndDate: '' }))
       return
     }
     if (btn.requiresTimeline === 'bid') {
@@ -328,6 +344,8 @@ export function ProjectStatusBar({
         questionTime: '',
         submissionDate: timeline?.submissionDate ?? '',
         submissionTime: sliceTime(timeline?.submissionTime),
+        plannedStartDate: '',
+        plannedEndDate: '',
       })
       return
     }
@@ -362,7 +380,53 @@ export function ProjectStatusBar({
     }
   }
 
+  // Mark as Awarded: the optional planned execution dates travel WITH the award (one call, the approver's own
+  // permission), so a person who may award but not edit the project is not refused, and a refused date awards nothing.
+  // (Confirm is held back while the end is before the start, and the server refuses it too.)
+  const handleAward = async (skip: boolean) => {
+    setSaving(true)
+    try {
+      const variables: Record<string, unknown> = { id: projectId }
+      if (!skip && timelineForm.plannedStartDate)
+        variables.plannedStartDate = timelineForm.plannedStartDate
+      if (!skip && timelineForm.plannedEndDate)
+        variables.plannedEndDate = timelineForm.plannedEndDate
+      await approveRFQ({ variables })
+      setPendingBtn(null)
+      onTransitioned?.()
+    } catch (err) {
+      addToast({ type: 'error', message: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  // Start Scope Review: the site visit day and the question deadline day are required (playbook #191) and travel with
+  // the move in one call, under the move's own permission (the old flow saved them first through Edit Project, which
+  // someone who may start scope review but not edit the project could not do). The server judges the same rule.
+  const handleStartScope = async () => {
+    if (tenderScheduleMissing(timelineForm).length > 0) return
+    setSaving(true)
+    try {
+      await submitToTeam({ variables: { id: projectId, ...tenderScheduleVariables(timelineForm) } })
+      setPendingBtn(null)
+      onTransitioned?.()
+    } catch (err) {
+      addToast({ type: 'error', message: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const handleTimelineConfirm = async (skip = false) => {
+    if (pendingBtn?.requiresTimeline === 'award') {
+      await handleAward(skip)
+      return
+    }
+    if (pendingBtn?.requiresTimeline === 'rfq' && pendingBtn.key === 'submit_to_team') {
+      await handleStartScope()
+      return
+    }
     setSaving(true)
     try {
       if (!skip && pendingBtn) {
@@ -580,9 +644,10 @@ export function ProjectStatusBar({
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
             <div>
-              <label style={labelStyle(theme)}>{t('proj.statusBar.siteVisitDate')}</label>
+              <label style={labelStyle(theme)}>{t('proj.statusBar.siteVisitDate')} *</label>
               <input
                 type="date"
+                required
                 style={inputStyle(theme)}
                 value={tf.siteVisitDate}
                 onChange={setTF('siteVisitDate')}
@@ -598,9 +663,10 @@ export function ProjectStatusBar({
               />
             </div>
             <div>
-              <label style={labelStyle(theme)}>{t('proj.statusBar.questionDeadlineDate')}</label>
+              <label style={labelStyle(theme)}>{t('proj.statusBar.questionDeadlineDate')} *</label>
               <input
                 type="date"
+                required
                 style={inputStyle(theme)}
                 value={tf.questionDate}
                 onChange={setTF('questionDate')}
@@ -616,9 +682,113 @@ export function ProjectStatusBar({
               />
             </div>
           </div>
+          {tenderScheduleMissing(tf).length > 0 && (
+            <div data-testid="schedule-required" style={{ fontSize: '12px', color: theme.warning }}>
+              {t('proj.statusBar.scheduleRequired')}
+            </div>
+          )}
           <div style={{ display: 'flex', gap: '8px' }}>
             <button
+              disabled={saving || tenderScheduleMissing(tf).length > 0}
+              onClick={() => void handleTimelineConfirm(false)}
+              style={{
+                padding: '6px 16px',
+                borderRadius: '6px',
+                background: theme.accent,
+                color: '#fff',
+                border: 'none',
+                cursor: saving || tenderScheduleMissing(tf).length > 0 ? 'not-allowed' : 'pointer',
+                opacity: tenderScheduleMissing(tf).length > 0 ? 0.55 : 1,
+                fontSize: '13px',
+                fontWeight: 500,
+              }}
+            >
+              {saving
+                ? t('proj.statusBar.saving')
+                : t('proj.statusBar.confirm2', { label: pendingBtn.label })}
+            </button>
+            <button
               disabled={saving}
+              onClick={() => {
+                setPendingBtn(null)
+              }}
+              style={{
+                padding: '6px 12px',
+                borderRadius: '6px',
+                background: 'transparent',
+                border: `1px solid ${theme.border}`,
+                color: theme.textMuted,
+                cursor: 'pointer',
+                fontSize: '13px',
+              }}
+            >
+              {t('proj.statusBar.cancel')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Mark as Awarded — optional planned execution dates */}
+      {pendingBtn?.requiresTimeline === 'award' && (
+        <div
+          data-testid="award-dates"
+          style={{
+            background: theme.accentBg,
+            border: `1px solid ${theme.accentBorder}`,
+            borderRadius: '10px',
+            padding: '14px 16px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '12px',
+          }}
+        >
+          <div>
+            <div style={{ fontSize: '13px', fontWeight: 600, color: theme.textPrimary }}>
+              {t('proj.plannedDates.awardTitle')}
+            </div>
+            <div style={{ fontSize: '12px', color: theme.textSecondary, marginTop: '2px' }}>
+              {t('proj.plannedDates.awardHint')}
+            </div>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+            <div>
+              <label htmlFor="award-start" style={labelStyle(theme)}>
+                {t('proj.form.plannedStartDate')}
+              </label>
+              <input
+                id="award-start"
+                type="date"
+                style={inputStyle(theme)}
+                value={tf.plannedStartDate}
+                onChange={setTF('plannedStartDate')}
+              />
+            </div>
+            <div>
+              <label htmlFor="award-end" style={labelStyle(theme)}>
+                {t('proj.form.plannedEndDate')}
+              </label>
+              <input
+                id="award-end"
+                type="date"
+                style={inputStyle(theme)}
+                value={tf.plannedEndDate}
+                onChange={setTF('plannedEndDate')}
+              />
+            </div>
+          </div>
+          {tf.plannedStartDate && tf.plannedEndDate && tf.plannedEndDate < tf.plannedStartDate && (
+            <div role="alert" style={{ fontSize: '12px', color: '#b91c1c' }}>
+              {t('proj.plannedDates.endBeforeStart')}
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button
+              disabled={
+                saving ||
+                (!!tf.plannedStartDate &&
+                  !!tf.plannedEndDate &&
+                  tf.plannedEndDate < tf.plannedStartDate)
+              }
               onClick={() => void handleTimelineConfirm(false)}
               style={{
                 padding: '6px 16px',
@@ -631,7 +801,9 @@ export function ProjectStatusBar({
                 fontWeight: 500,
               }}
             >
-              {saving ? t('proj.statusBar.saving') : t('proj.statusBar.confirm2', { label: pendingBtn.label })}
+              {saving
+                ? t('proj.statusBar.saving')
+                : t('proj.statusBar.confirm2', { label: pendingBtn.label })}
             </button>
             <button
               disabled={saving}
@@ -641,7 +813,7 @@ export function ProjectStatusBar({
                 borderRadius: '6px',
                 background: 'transparent',
                 border: `1px solid ${theme.border}`,
-                color: theme.textMuted,
+                color: theme.textSecondary,
                 cursor: 'pointer',
                 fontSize: '13px',
               }}
@@ -658,7 +830,7 @@ export function ProjectStatusBar({
                 borderRadius: '6px',
                 background: 'transparent',
                 border: `1px solid ${theme.border}`,
-                color: theme.textMuted,
+                color: theme.textSecondary,
                 cursor: 'pointer',
                 fontSize: '13px',
               }}

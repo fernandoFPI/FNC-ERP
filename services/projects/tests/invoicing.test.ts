@@ -126,7 +126,6 @@ describe('Project contracts', () => {
         contract_value: 1_000_000,
         currency_code: 'IQD',
         default_billing_method: 'milestone',
-        retention_pct: 0.10,
         payment_terms_days: 30,
         contract_date: '2025-01-01',
       })
@@ -176,6 +175,8 @@ describe('Project contracts', () => {
         invoice_date: '2025-06-01',
         billing_method: 'milestone',
         milestone_ids: [milestoneId1],
+        // The retention is named on the invoice, not read from the contract (playbook #195).
+        retention_pct: 0.10,
       })
     expect(invRes.status).toBe(201)
     invoiceId = invRes.body.data?.id ?? invRes.body.id
@@ -392,6 +393,31 @@ describe('Invoice creation', () => {
     const inv = res.body.data ?? res.body
     expect(parseFloat(inv.gross_total)).toBe(500_000)
     expect(inv.lines).toHaveLength(1)
+  })
+
+  it('takes the retention from the request, never from the contract (playbook #195)', async () => {
+    // a retention left on the contract by an older version is ignored
+    await pool.query('UPDATE project_contracts SET retention_pct = 0.10 WHERE id=$1', [contractId])
+    const preview = (extra: Record<string, unknown>) =>
+      request(app)
+        .post('/projects/invoices/preview')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ contract_id: contractId, billing_method: 'milestone', milestone_ids: [milestoneId2], ...extra })
+    try {
+      const none = await preview({})
+      expect(none.status).toBe(200)
+      expect(parseFloat(String((none.body.data ?? none.body).totals.retention_amount))).toBe(0)
+      const named = await preview({ retention_pct: 0.2 })
+      const t = (named.body.data ?? named.body).totals
+      expect(parseFloat(String(t.retention_amount))).toBeCloseTo(parseFloat(String(t.gross_total)) * 0.2, 2)
+      for (const bad of [1.5, -0.1, '10%']) {
+        const refused = await preview({ retention_pct: bad })
+        expect(refused.status, String(bad)).toBe(409)
+        expect(refused.body.error?.code).toBe('INVALID_RETENTION')
+      }
+    } finally {
+      await pool.query('UPDATE project_contracts SET retention_pct = 0 WHERE id=$1', [contractId])
+    }
   })
 
   it('applies margin correctly per line', async () => {

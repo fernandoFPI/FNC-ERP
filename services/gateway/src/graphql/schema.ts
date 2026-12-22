@@ -123,6 +123,7 @@
     projectContract(id: ID!): ProjectContract
     projectInvoices(projectId: ID, contractId: ID, status: String): [ProjectInvoice!]!
     projectInvoice(id: ID!): ProjectInvoice
+    contractRetention(contractId: ID!): ContractRetention
     projectInvoiceDefaults(contractId: ID!): ProjectInvoiceHeaderDefaults!
     materialIssues(projectId: ID, status: String, poId: ID, requisitionId: ID, receiptNumber: String): [MaterialIssue!]!
     materialIssue(id: ID!): MaterialIssue
@@ -1169,6 +1170,10 @@
 
     isRfq: Boolean!
     rfqEstimatedCost: Float
+    # The client record the project is linked to (migration 358), when someone picked one. clientName / clientContact
+    # stay the saved text, filled from the client at that moment.
+    clientId: ID
+    clientContactId: ID
     rfqOutcome: String
     rfqOutcomeReason: String
     rfqLines: [RFQLine!]
@@ -1349,6 +1354,7 @@
     defaultBillingMethod: String!
     defaultMarginPct: Float!
     retentionPct: Float!
+    retentionDueDays: Int
     status: String!
     revision: Int!
     milestones: [ProjectMilestone!]!
@@ -1445,6 +1451,12 @@
     # The picture or PDF printed after the invoice's last page, or null. Nullable on purpose: it is read by its own
     # query and must never null the whole invoice (see headerFlags). Not on the public verification page.
     printAttachment: ProjectInvoicePrintAttachment
+    # Retention billed later (migration 361): nullable on purpose, only the invoice page query fills them.
+    isRetentionInvoice: Boolean
+    retentionBilledInvoiceId: ID
+    retentionBilledInvoiceNumber: String
+    retentionDueDate: String
+    retentionDueDays: Int
     lines: [ProjectInvoiceLine!]!
     payments: [InvoicePayment!]!
   }
@@ -3920,7 +3932,82 @@
     costCenterId: ID
     remarks: String
     rfqEstimatedCost: Float
+    clientId: ID
+    clientContactId: ID
     rfqLines: [RFQLineInput!]
+  }
+
+  type Client {
+    id: ID!
+    name: String!
+    legalName: String
+    taxId: String
+    address: String
+    city: String
+    countryCode: String
+    phone: String
+    email: String
+    notes: String
+    isActive: Boolean!
+    # Projects of the CALLER'S company linked to this client (the list itself is shared by the whole group).
+    projectCount: Int!
+    contactCount: Int!
+    createdAt: String
+    updatedAt: String
+    contacts: [ClientContact!]!
+  }
+
+  type ClientContact {
+    id: ID!
+    clientId: ID!
+    name: String!
+    role: String
+    email: String
+    phone: String
+    isActive: Boolean!
+  }
+
+  # A key left out is unchanged on update; an empty text or null clears an optional one.
+  input ClientInput {
+    name: String
+    legalName: String
+    taxId: String
+    address: String
+    city: String
+    countryCode: String
+    phone: String
+    email: String
+    notes: String
+    isActive: Boolean
+  }
+
+  input ClientContactInput {
+    name: String
+    role: String
+    email: String
+    phone: String
+    isActive: Boolean
+  }
+
+  extend type Query {
+    # The shared list of clients (needs projects.clients.view). Inactive ones only when asked for.
+    clients(includeInactive: Boolean, search: String): [Client!]!
+    client(id: ID!): Client
+  }
+
+  extend type Mutation {
+    createClient(input: ClientInput!): Client!
+    updateClient(id: ID!, input: ClientInput!): Client!
+    createClientContact(clientId: ID!, input: ClientContactInput!): ClientContact!
+    updateClientContact(id: ID!, input: ClientContactInput!): ClientContact!
+  }
+
+  input ProjectBidPricingInput {
+    projectValue: Float
+    rfqEstimatedCost: Float
+    whtApplies: Boolean
+    whtScenario: String
+    whtRate: Float
   }
 
   input ProjectUpdateInput {
@@ -3952,6 +4039,9 @@
     costCenterId: ID
     remarks: String
     rfqEstimatedCost: Float
+    # A key left out leaves the link alone; an explicit null unlinks the project (its saved text is kept).
+    clientId: ID
+    clientContactId: ID
     rfqOutcome: String
     rfqOutcomeReason: String
   }
@@ -4392,6 +4482,8 @@
 
   extend type Query {
     projectFiles(projectId: ID!, tabs: [String!]): [ProjectFile!]!
+    # The files on one contract (several allowed), newest first. Needs View Contracts and the commercial-files rule.
+    contractFiles(contractId: ID!): [ContractFile!]!
   }
 
   extend type Mutation {
@@ -4440,12 +4532,24 @@
     addProjectBudget(projectId: ID!, currencyCode: String!, amount: Float!): JSON!
     removeProjectBudget(id: ID!): Boolean!
     startProject(id: ID!): Project!
-    submitToTeam(id: ID!): Project!
+    submitToTeam(
+      id: ID!
+      siteVisitDate: String
+      siteVisitTime: String
+      questionDate: String
+      questionTime: String
+    ): Project!
     holdProject(id: ID!, reason: String!): Project!
     resumeProject(id: ID!): Project!
     submitProject(id: ID!): Project!
     approveProject(id: ID!): Project!
-    approveRFQ(id: ID!, notes: String): Project!
+    # plannedStartDate / plannedEndDate: optional, set at the award step (playbook #188). Left out = unchanged.
+    approveRFQ(id: ID!, notes: String, plannedStartDate: String, plannedEndDate: String): Project!
+    # The Bid pricing panel of the Bidding tab: Bid Price, Internal Cost Estimate and withholding tax.
+    # A field left out of the input is unchanged; an explicit null clears it.
+    setProjectBidPricing(projectId: ID!, input: ProjectBidPricingInput!): Project!
+    # The planned start / end dates (Overview). A date left out is unchanged; an explicit null clears it.
+    setProjectPlannedDates(projectId: ID!, plannedStartDate: String, plannedEndDate: String): Project!
     rejectRFQ(id: ID!, reason: String!): Project!
     rejectBackProject(id: ID!, reason: String!): Project!
     completeProject(id: ID!): Project!
@@ -4475,10 +4579,11 @@
     removeProjectTeamMember(projectId: ID!, memberId: ID!): Boolean!
     createProjectContract(projectId: ID!, input: ProjectContractInput!): ProjectContract!
     updateProjectContract(id: ID!, input: ProjectContractInput!): ProjectContract!
-    reviseContract(id: ID!, contractValue: Float!, retentionPct: Float!, endDate: String, changeSummary: String!, effectiveDate: String): ProjectContract!
+    reviseContract(id: ID!, contractValue: Float!, retentionPct: Float, endDate: String, changeSummary: String!, effectiveDate: String): ProjectContract!
     createProjectInvoice(contractId: ID!, input: ProjectInvoiceInput!): ProjectInvoice!
-    updateProjectInvoice(id: ID!, invoiceDate: String, dueDate: String, currencyCode: String, lines: [InvoiceLineEditInput!], clientContractNo: String, billToAddress: String, deliverToAddress: String, deliveryDate: String, periodOfPerformance: String): ProjectInvoice!
+    updateProjectInvoice(id: ID!, invoiceDate: String, dueDate: String, currencyCode: String, lines: [InvoiceLineEditInput!], clientContractNo: String, billToAddress: String, deliverToAddress: String, deliveryDate: String, periodOfPerformance: String, retentionPct: Float): ProjectInvoice!
     voidProjectInvoice(id: ID!, reason: String): ProjectInvoice!
+    createRetentionInvoices(contractId: ID!): [ProjectInvoice!]!
   }
 
   input InvoiceLineEditInput {
@@ -4490,6 +4595,30 @@
     unitCost: Float
   }
 
+  type RetentionAmount {
+    currencyCode: String!
+    amount: Float!
+    invoiceCount: Int!
+  }
+
+  type RetentionInvoiceRef {
+    id: ID!
+    invoiceNumber: String!
+    status: String!
+    currencyCode: String!
+    amount: Float!
+  }
+
+  type ContractRetention {
+    contractId: ID!
+    dueDays: Int
+    projectClosedOn: String
+    dueDate: String
+    isDue: Boolean!
+    held: [RetentionAmount!]!
+    billed: [RetentionInvoiceRef!]!
+  }
+
   input ProjectContractInput {
     contractName: String!
     clientName: String!
@@ -4498,6 +4627,7 @@
     defaultBillingMethod: String
     defaultMarginPct: Float
     retentionPct: Float
+    retentionDueDays: Int
     status: String
   }
 
@@ -4511,6 +4641,8 @@
     whtApplies: Boolean
     whtScenario: String
     whtRate: Float
+    # The retention held back on this invoice, as a fraction (0.1 = 10%); left out means none (playbook #195).
+    retentionPct: Float
     clientContractNo: String
     billToAddress: String
     deliverToAddress: String
@@ -5455,6 +5587,9 @@
     setInvoicePaymentType(invoiceId: ID!, paymentType: String!): Boolean!
     # Needs projects.invoices.edit. fileId is a file the caller just uploaded; a new one replaces the old.
     setInvoicePrintAttachment(invoiceId: ID!, fileId: ID!): ProjectInvoicePrintAttachment!
+    # Add a file to a contract (Manage Contracts; only while the contract is draft or active). The title defaults to the file name.
+    attachContractFile(contractId: ID!, fileId: ID!, title: String): ContractFile!
+    removeContractFile(id: ID!): Boolean!
     removeInvoicePrintAttachment(invoiceId: ID!): Boolean!
   }
 
@@ -5634,6 +5769,18 @@
     createdAt:         String!
   }
 
+  type ContractFile {
+    id:             ID!
+    fileId:         String!
+    filename:       String!
+    mimeType:       String!
+    sizeBytes:      Int!
+    title:          String!
+    uploadedByName: String
+    createdAt:      String!
+    downloadUrl:    String
+  }
+
   type BidPackageFile {
     id:          ID!
     fileId:      String!
@@ -5645,6 +5792,8 @@
     description: String
     createdAt:   String!
     downloadUrl: String
+    # Clarifications files only: 'fnc' (FNC sent it to the client) or 'client'. Null for older files and the other areas.
+    sentBy:      String
   }
 
   extend type Query {
@@ -5670,7 +5819,8 @@
     submitBidForApproval(projectId: ID!): BidCommercialSummary!
     approveBid(projectId: ID!): BidCommercialSummary!
     rejectBid(projectId: ID!, reason: String!): BidCommercialSummary!
-    uploadBidPackageFile(projectId: ID!, bidType: String!, fileId: ID!, title: String, description: String): [BidPackageFile!]!
+    # sentBy ('fnc' | 'client') is required for Clarifications and refused for the other areas.
+    uploadBidPackageFile(projectId: ID!, bidType: String!, fileId: ID!, title: String, description: String, sentBy: String): [BidPackageFile!]!
     deleteBidPackageFile(attachmentId: ID!, projectId: ID!): Boolean!
   }
 

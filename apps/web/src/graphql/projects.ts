@@ -19,6 +19,8 @@ const PROJECT_FIELDS = gql`
     whtAmount
     clientName
     clientContact
+    clientId
+    clientContactId
     managerId
     managerName
     plannedStartDate
@@ -279,16 +281,64 @@ export const CREATE_RFQ = gql`
 `
 
 export const APPROVE_RFQ = gql`
-  mutation ApproveRFQ($id: ID!, $notes: String) {
-    approveRFQ(id: $id, notes: $notes) {
+  mutation ApproveRFQ(
+    $id: ID!
+    $notes: String
+    $plannedStartDate: String
+    $plannedEndDate: String
+  ) {
+    approveRFQ(
+      id: $id
+      notes: $notes
+      plannedStartDate: $plannedStartDate
+      plannedEndDate: $plannedEndDate
+    ) {
       id
       status
       lifecyclePhase
       isRfq
       rfqOutcome
       approvedAt
+      plannedStartDate
+      plannedEndDate
       allowedActions
       statusHistory
+    }
+  }
+`
+
+// The Bid pricing panel of the Bidding tab: only the fields that changed are sent (omitted = unchanged, null = clear).
+export const SET_PROJECT_BID_PRICING = gql`
+  mutation SetProjectBidPricing($projectId: ID!, $input: ProjectBidPricingInput!) {
+    setProjectBidPricing(projectId: $projectId, input: $input) {
+      id
+      projectValue
+      rfqEstimatedCost
+      whtApplies
+      whtScenario
+      whtRate
+      whtAmount
+      updatedAt
+    }
+  }
+`
+
+// The planned start / end dates (Overview). A variable left out is unchanged, an explicit null clears it.
+export const SET_PROJECT_PLANNED_DATES = gql`
+  mutation SetProjectPlannedDates(
+    $projectId: ID!
+    $plannedStartDate: String
+    $plannedEndDate: String
+  ) {
+    setProjectPlannedDates(
+      projectId: $projectId
+      plannedStartDate: $plannedStartDate
+      plannedEndDate: $plannedEndDate
+    ) {
+      id
+      plannedStartDate
+      plannedEndDate
+      updatedAt
     }
   }
 `
@@ -306,8 +356,20 @@ export const REJECT_RFQ = gql`
 `
 
 export const SUBMIT_TO_TEAM = gql`
-  mutation SubmitToTeam($id: ID!) {
-    submitToTeam(id: $id) {
+  mutation SubmitToTeam(
+    $id: ID!
+    $siteVisitDate: String
+    $siteVisitTime: String
+    $questionDate: String
+    $questionTime: String
+  ) {
+    submitToTeam(
+      id: $id
+      siteVisitDate: $siteVisitDate
+      siteVisitTime: $siteVisitTime
+      questionDate: $questionDate
+      questionTime: $questionTime
+    ) {
       id
       status
       lifecyclePhase
@@ -651,7 +713,7 @@ export const PROJECT_CONTRACTS_QUERY = gql`
       contractValue
       currencyCode
       defaultBillingMethod
-      retentionPct
+      retentionDueDays
       status
       revision
       totalInvoiced
@@ -681,7 +743,6 @@ export const PROJECT_CONTRACTS_QUERY = gql`
         revision
         contractValue
         currencyCode
-        retentionPct
         endDate
         changeSummary
         effectiveDate
@@ -696,7 +757,6 @@ export const REVISE_CONTRACT = gql`
   mutation ReviseContract(
     $id: ID!
     $contractValue: Float!
-    $retentionPct: Float!
     $endDate: String
     $changeSummary: String!
     $effectiveDate: String
@@ -704,7 +764,6 @@ export const REVISE_CONTRACT = gql`
     reviseContract(
       id: $id
       contractValue: $contractValue
-      retentionPct: $retentionPct
       endDate: $endDate
       changeSummary: $changeSummary
       effectiveDate: $effectiveDate
@@ -712,13 +771,11 @@ export const REVISE_CONTRACT = gql`
       id
       revision
       contractValue
-      retentionPct
       revisions {
         id
         revision
         contractValue
         currencyCode
-        retentionPct
         endDate
         changeSummary
         effectiveDate
@@ -740,7 +797,7 @@ export const PROJECT_CONTRACT_QUERY = gql`
       currencyCode
       defaultBillingMethod
       defaultMarginPct
-      retentionPct
+      retentionDueDays
       status
       totalInvoiced
       totalPaid
@@ -845,6 +902,11 @@ export const PROJECT_INVOICE_QUERY = gql`
       contractNumber
       clientName
       retentionPct
+      isRetentionInvoice
+      retentionBilledInvoiceId
+      retentionBilledInvoiceNumber
+      retentionDueDate
+      retentionDueDays
       companyName
       companyLegalName
       companyCountry
@@ -985,6 +1047,7 @@ export const UPDATE_PROJECT_INVOICE = gql`
     $deliverToAddress: String
     $deliveryDate: String
     $periodOfPerformance: String
+    $retentionPct: Float
   ) {
     updateProjectInvoice(
       id: $id
@@ -997,6 +1060,7 @@ export const UPDATE_PROJECT_INVOICE = gql`
       deliverToAddress: $deliverToAddress
       deliveryDate: $deliveryDate
       periodOfPerformance: $periodOfPerformance
+      retentionPct: $retentionPct
     ) {
       id
       invoiceNumber
@@ -1094,6 +1158,43 @@ export const VOID_PROJECT_INVOICE = gql`
     voidProjectInvoice(id: $id, reason: $reason) {
       id
       status
+    }
+  }
+`
+
+// What a contract holds in retention, when it falls due and what was billed (migration 361, playbook #196).
+export const CONTRACT_RETENTION_QUERY = gql`
+  query ContractRetention($contractId: ID!) {
+    contractRetention(contractId: $contractId) {
+      contractId
+      dueDays
+      projectClosedOn
+      dueDate
+      isDue
+      held {
+        currencyCode
+        amount
+        invoiceCount
+      }
+      billed {
+        id
+        invoiceNumber
+        status
+        currencyCode
+        amount
+      }
+    }
+  }
+`
+
+export const CREATE_RETENTION_INVOICES = gql`
+  mutation CreateRetentionInvoices($contractId: ID!) {
+    createRetentionInvoices(contractId: $contractId) {
+      id
+      invoiceNumber
+      status
+      currencyCode
+      grossTotal
     }
   }
 `
@@ -2076,6 +2177,7 @@ export const BID_PACKAGE_FILES_QUERY = gql`
       sizeBytes
       title
       description
+      sentBy
       createdAt
       downloadUrl
     }
@@ -2089,6 +2191,7 @@ export const UPLOAD_BID_PACKAGE_FILE = gql`
     $fileId: ID!
     $title: String
     $description: String
+    $sentBy: String
   ) {
     uploadBidPackageFile(
       projectId: $projectId
@@ -2096,6 +2199,7 @@ export const UPLOAD_BID_PACKAGE_FILE = gql`
       fileId: $fileId
       title: $title
       description: $description
+      sentBy: $sentBy
     ) {
       id
       fileId
@@ -2105,6 +2209,7 @@ export const UPLOAD_BID_PACKAGE_FILE = gql`
       sizeBytes
       title
       description
+      sentBy
       createdAt
       downloadUrl
     }
@@ -5385,5 +5490,44 @@ export const VERIFY_HANDOVER_ITEM = gql`${HANDOVER_ITEM_FIELDS}
 export const DELETE_HANDOVER_ITEM = gql`
   mutation DeleteHandoverItem($id: ID!) {
     deleteHandoverItem(id: $id)
+  }
+`
+
+// Files on a contract (playbook #193): several per contract, kept on the contract's own Contract Documents section.
+export const CONTRACT_FILES_QUERY = gql`
+  query ContractFiles($contractId: ID!) {
+    contractFiles(contractId: $contractId) {
+      id
+      fileId
+      filename
+      mimeType
+      sizeBytes
+      title
+      uploadedByName
+      createdAt
+      downloadUrl
+    }
+  }
+`
+
+export const ATTACH_CONTRACT_FILE = gql`
+  mutation AttachContractFile($contractId: ID!, $fileId: ID!, $title: String) {
+    attachContractFile(contractId: $contractId, fileId: $fileId, title: $title) {
+      id
+      fileId
+      filename
+      mimeType
+      sizeBytes
+      title
+      uploadedByName
+      createdAt
+      downloadUrl
+    }
+  }
+`
+
+export const REMOVE_CONTRACT_FILE = gql`
+  mutation RemoveContractFile($id: ID!) {
+    removeContractFile(id: $id)
   }
 `

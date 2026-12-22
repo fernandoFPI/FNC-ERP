@@ -11,7 +11,7 @@ verifyRouter.get('/invoice/:token', asyncHandler(async (req: Request, res: Respo
     const r = await query(
       `SELECT pi.*,
               p.code AS project_code, p.name AS project_name,
-              pc.contract_number, pc.client_name, pc.retention_pct,
+              pc.contract_number, pc.client_name,
               COALESCE(sc.default_payment_terms_days, pc.payment_terms_days, 30) AS payment_terms_days,
               co.name AS company_name, co.legal_name AS company_legal_name,
               co.country_code AS company_country, co.stamp_image AS company_stamp_image,

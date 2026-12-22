@@ -140,8 +140,7 @@ function makeFile(name: string, type = 'application/pdf'): File {
 }
 
 function dropFile(f: File) {
-  const zone = screen.getByText('browse').closest('div')
-  if (!zone) throw new Error('no drop zone')
+  const zone = screen.getByTestId('bid-drop-zone')
   fireEvent.drop(zone, { dataTransfer: { files: [f] } })
 }
 
@@ -414,7 +413,6 @@ describe('uploading', () => {
     ['Technical Bid', 'technical'],
     ['Commercial Bid', 'commercial'],
     ['Cost Analysis', 'cost_analysis'],
-    ['Clarifications Bid', 'clarifications'],
   ] as const)('a file dropped on %s is attached as %s', async (tab, bidType) => {
     const { spies } = renderTab({ packageFiles: [] })
     open(tab)
@@ -457,7 +455,7 @@ describe('uploading', () => {
     post.mockReset()
     post.mockRejectedValue(new Error('boom'))
     const { spies } = renderTab({ packageFiles: [] })
-    open('Clarifications Bid')
+    open('Cost Analysis')
 
     dropFile(makeFile('report.pdf'))
 
@@ -579,6 +577,141 @@ describe('in Arabic', () => {
         expect(container.textContent).not.toMatch(/proj\.detail\./)
         expect(container.textContent).not.toContain('{{')
       }
+    } finally {
+      await i18n.changeLanguage('en')
+    }
+  })
+})
+
+describe('who sent a Clarifications file (playbook #190)', () => {
+  const dialog = () => screen.getByText('Who sent this file?')
+  const pickFile = (f: File) => {
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]')
+    if (!input) throw new Error('no file input')
+    fireEvent.change(input, { target: { files: [f] } })
+  }
+
+  it('asks who sent the file, naming it, and uploads nothing until the answer', async () => {
+    const { spies } = renderTab({ packageFiles: [] })
+    open('Clarifications Bid')
+    dropFile(makeFile('report.pdf'))
+
+    expect(dialog()).toBeInTheDocument()
+    expect(screen.getByText('report.pdf')).toBeInTheDocument()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(post).not.toHaveBeenCalled()
+    expect(spies.upload).not.toHaveBeenCalled()
+  })
+
+  it('uploads as sent by FNC', async () => {
+    const { spies } = renderTab({ packageFiles: [] })
+    open('Clarifications Bid')
+    dropFile(makeFile('report.pdf'))
+    fireEvent.click(screen.getByRole('button', { name: 'Sent by FNC' }))
+
+    await waitFor(() => {
+      expect(spies.upload).toHaveBeenCalledTimes(1)
+    })
+    expect(spies.upload).toHaveBeenCalledWith('clarifications', 'new-file-1', 'report', 'fnc')
+    expect(screen.queryByText('Who sent this file?')).not.toBeInTheDocument()
+  })
+
+  it('uploads as sent by the client', async () => {
+    const { spies } = renderTab({ packageFiles: [] })
+    open('Clarifications Bid')
+    dropFile(makeFile('report.pdf'))
+    fireEvent.click(screen.getByRole('button', { name: 'Sent by the client' }))
+
+    await waitFor(() => {
+      expect(spies.upload).toHaveBeenCalledWith('clarifications', 'new-file-1', 'report', 'client')
+    })
+  })
+
+  it('also asks when the file is chosen with the Browse picker', async () => {
+    const { spies } = renderTab({ packageFiles: [] })
+    open('Clarifications Bid')
+    // the header Upload button points the shared input at the open area
+    fireEvent.click(screen.getByRole('button', { name: 'Upload to Clarifications Bid' }))
+    pickFile(makeFile('letter.pdf'))
+
+    expect(dialog()).toBeInTheDocument()
+    expect(spies.upload).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Sent by the client' }))
+    await waitFor(() => {
+      expect(spies.upload).toHaveBeenCalledWith('clarifications', 'new-file-1', 'letter', 'client')
+    })
+  })
+
+  it('uploads nothing when the dialog is dismissed, and asks again for the next file', async () => {
+    const { spies } = renderTab({ packageFiles: [] })
+    open('Clarifications Bid')
+    dropFile(makeFile('one.pdf'))
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => {
+      expect(screen.queryByText('Who sent this file?')).not.toBeInTheDocument()
+    })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(post).not.toHaveBeenCalled()
+    expect(spies.upload).not.toHaveBeenCalled()
+
+    dropFile(makeFile('two.pdf'))
+    expect(dialog()).toBeInTheDocument()
+    expect(screen.getByText('two.pdf')).toBeInTheDocument()
+  })
+
+  it.each([['Technical Bid'], ['Commercial Bid'], ['Cost Analysis']])(
+    'does not ask on %s, and sends no sender',
+    async (tab) => {
+      const { spies } = renderTab({ packageFiles: [] })
+      open(tab)
+      dropFile(makeFile('report.pdf'))
+
+      await waitFor(() => {
+        expect(spies.upload).toHaveBeenCalledTimes(1)
+      })
+      expect(screen.queryByText('Who sent this file?')).not.toBeInTheDocument()
+      expect(spies.upload.mock.calls[0]).toHaveLength(3)
+    },
+  )
+
+  it('tags each Clarifications file with who sent it, and leaves an old file untagged', () => {
+    renderTab({
+      packageFiles: [
+        file('c1', 'clarifications', 'From us', { sentBy: 'fnc' }),
+        file('c2', 'clarifications', 'From them', { sentBy: 'client' }),
+        file('c3', 'clarifications', 'Old one'),
+        file('c4', 'clarifications', 'Old null', { sentBy: null }),
+      ],
+    })
+    open('Clarifications Bid')
+
+    expect(screen.getByTestId('bid-sent-by-c1')).toHaveTextContent('Sent by FNC')
+    expect(screen.getByTestId('bid-sent-by-c2')).toHaveTextContent('Sent by the client')
+    expect(screen.queryByTestId('bid-sent-by-c3')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('bid-sent-by-c4')).not.toBeInTheDocument()
+  })
+
+  it('does not tag files of other areas', () => {
+    renderTab({
+      packageFiles: [file('t1', 'technical', 'Method', { sentBy: 'fnc' })],
+    })
+    expect(screen.queryByTestId('bid-sent-by-t1')).not.toBeInTheDocument()
+  })
+
+  it('is in Arabic too, with no raw key', async () => {
+    await i18n.changeLanguage('ar')
+    try {
+      const { container } = renderTab({
+        packageFiles: [file('c1', 'clarifications', 'x', { sentBy: 'fnc' })],
+      })
+      for (const b of within(screen.getByRole('navigation')).getAllByRole('button')) {
+        fireEvent.click(b)
+      }
+      expect(screen.getByTestId('bid-sent-by-c1')).toHaveTextContent('أرسلته FNC')
+      dropFile(makeFile('report.pdf'))
+      expect(screen.getByText('من أرسل هذا الملف؟')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'أرسله العميل' })).toBeInTheDocument()
+      expect(container.textContent).not.toMatch(/proj\.detail\./)
     } finally {
       await i18n.changeLanguage('en')
     }

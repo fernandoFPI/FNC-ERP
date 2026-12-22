@@ -108,6 +108,15 @@ function fmtShortDate(d: string | null | undefined): string | null {
   return Number.isNaN(t.getTime()) ? null : t.toLocaleDateString('en-GB')
 }
 
+/**
+ * The amount the printed invoice (and the QR page) states as the total: the net payable PLUS the retention, because the
+ * retention is held back inside the system and is not shown on the printed copy; the client sees the amount the invoice
+ * charges, not a lower figure with nothing to explain it. The withholding tax never changed the net payable.
+ */
+export function printedInvoiceTotal(inv: { netPayable: number; retentionAmount: number }): number {
+  return Math.round((inv.netPayable + (inv.retentionAmount || 0)) * 10000) / 10000
+}
+
 export function buildInvoiceHTML(
   inv: InvoiceRenderData,
   bankAccount?: BankAccount | null,
@@ -134,7 +143,6 @@ export function buildInvoiceHTML(
   const taxTotal = inv.lines.reduce((s, l) => s + l.taxAmount, 0)
   const hasMargin = marginTotal > 0
   const hasTax = taxTotal > 0
-  const retentionPct = inv.retentionPct ?? 0
 
   // ── Header block (dates, Deliver To / Bill To, contract row) ─────────────
   const none = '—'
@@ -392,27 +400,10 @@ export function buildInvoiceHTML(
       </div>`
           : ''
       }
-      ${
-        inv.retentionAmount > 0
-          ? `
-      <div style="display:flex;justify-content:space-between;padding:7px 12px;font-size:12px;color:#c53030;border-bottom:1px solid #eef0f3">
-        <span>Retention (${(retentionPct * 100).toFixed(0)}%)</span>
-        <span style="font-family:monospace">(${fmt(inv.retentionAmount, cur)})</span>
-      </div>`
-          : ''
-      }
-      ${
-        inv.whtApplies && (inv.whtAmount ?? 0) > 0
-          ? `
-      <div style="display:flex;justify-content:space-between;padding:7px 12px;font-size:12px;color:#c53030;border-bottom:1px solid #eef0f3">
-        <span>WHT</span>
-        <span style="font-family:monospace">(${fmt(inv.whtAmount ?? 0, cur)})</span>
-      </div>`
-          : ''
-      }
+      <!-- Retention and withholding tax are kept in the system and shown on the invoice page, never on the printed copy. -->
       <div style="display:flex;justify-content:space-between;align-items:center;padding:14px 16px;background:#1a3c5e;border-radius:6px;margin-top:8px">
         <span style="font-size:13px;font-weight:700;color:white;text-transform:uppercase;letter-spacing:0.8px">Net Payable</span>
-        <span style="font-size:18px;font-weight:700;font-family:monospace;color:white">${fmt(inv.netPayable, cur)}</span>
+        <span style="font-size:18px;font-weight:700;font-family:monospace;color:white">${fmt(printedInvoiceTotal(inv), cur)}</span>
       </div>
     </div>
   </section>

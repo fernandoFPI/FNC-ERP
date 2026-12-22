@@ -19,6 +19,8 @@ import {
   whtRateFromPercent,
   type ProjectWhtScenario,
 } from '../../../lib/projectWht'
+import { canonicalGovernorate, locationOptions } from '../../../lib/iraqGovernorates'
+import { ClientPicker } from '../../../components/projects/ClientPicker'
 import type { CreateRfqMutation, CreateRfqMutationVariables, ProjectQuery, ProjectQueryVariables, UpdateProjectMutation, UpdateProjectMutationVariables } from '../../../graphql/generated'
 
 interface Employee {
@@ -79,6 +81,8 @@ interface FormState {
   projectType: string
   clientName: string
   clientContact: string
+  clientId: string
+  clientContactId: string
   projectValue: string
   currencyCode: string
   startDate: string
@@ -115,6 +119,8 @@ const BLANK: FormState = {
   projectType: 'construction',
   clientName: '',
   clientContact: '',
+  clientId: '',
+  clientContactId: '',
   projectValue: '',
   currencyCode: 'IQD',
   startDate: '',
@@ -132,7 +138,7 @@ const BLANK: FormState = {
 }
 
 export default function ProjectForm() {
-  const { t } = useTranslation()
+  const { t, i18n: i18nInstance } = useTranslation()
   const navigate = useNavigate()
   const { id } = useParams()
   const { theme } = useTheme()
@@ -143,7 +149,9 @@ export default function ProjectForm() {
   const [errors, setErrors] = useState<Partial<Record<keyof FormState, string>>>({})
 
   const addToast = useToastStore((s) => s.addToast)
-  const { isSystemLevel } = usePermission()
+  const { isSystemLevel, can } = usePermission()
+  // Someone who may open the Clients list picks the client from it; anyone else types it, as before (playbook #189).
+  const canPickClient = can('projects.clients.view')
   const [customTypeMode, setCustomTypeMode] = useState(false)
   const [customTypeText, setCustomTypeText] = useState('')
   const [customTypeOptions, setCustomTypeOptions] = useState<{ value: string; label: string }[]>([])
@@ -200,10 +208,13 @@ export default function ProjectForm() {
     setForm({
       name: p.name,
       contractName: p.contractName ?? '',
-      projectLocation: p.projectLocation ?? '',
+      // "basra" / "Basrah" become the governorate's own name; anything else ("Hamrin") is kept exactly as stored.
+      projectLocation: canonicalGovernorate(p.projectLocation) ?? p.projectLocation ?? '',
       projectType: p.projectType,
       clientName: p.clientName ?? '',
       clientContact: p.clientContact ?? '',
+      clientId: p.clientId ?? '',
+      clientContactId: p.clientContactId ?? '',
       projectValue: p.projectValue != null ? String(p.projectValue) : '',
       currencyCode: p.budgetCurrency ?? 'IQD',
       startDate: p.plannedStartDate ?? '',
@@ -240,12 +251,14 @@ export default function ProjectForm() {
     const e: typeof errors = {}
     if (!form.name.trim()) e.name = t('proj.form.required')
     if (!form.projectType) e.projectType = t('proj.form.required')
-    if (form.projectValue && isNaN(Number(form.projectValue))) e.projectValue = t('proj.form.mustBeNumber')
+    if (isDirectSupply && form.projectValue && isNaN(Number(form.projectValue)))
+      e.projectValue = t('proj.form.mustBeNumber')
     if (!form.receivingDate) e.receivingDate = t('proj.form.required')
     if (!form.submissionDate) e.submissionDate = t('proj.form.required')
     setErrors(e)
-    // The rate only matters while WHT applies; the server refuses anything this lets through.
-    const whtOk = !wht.applies || whtRateFromPercent(wht.ratePct) !== null
+    // The rate only matters while WHT applies (and the WHT box exists only for a Direct Supply project);
+    // the server refuses anything this lets through.
+    const whtOk = !isDirectSupply || !wht.applies || whtRateFromPercent(wht.ratePct) !== null
     setWhtRateError(whtOk ? '' : t('proj.form.whtRateInvalid'))
     return Object.keys(e).length === 0 && whtOk
   }
@@ -257,19 +270,20 @@ export default function ProjectForm() {
       contractName: form.contractName || null,
       projectLocation: form.projectLocation || null,
       projectType: form.projectType,
-      clientName: form.clientName || null,
-      clientContact: form.clientContact || null,
-      projectValue: form.projectValue ? Number(form.projectValue) : null,
+      // Picking a client: the server fills the saved name and contact from the client, so only the two ids are sent,
+      // and only when they changed (a key left out leaves the link alone). Typing: the text, as before.
+      ...(canPickClient
+        ? {
+            ...(form.clientId !== (project?.clientId ?? '') ||
+            form.clientContactId !== (project?.clientContactId ?? '')
+              ? { clientId: form.clientId || null, clientContactId: form.clientContactId || null }
+              : {}),
+          }
+        : { clientName: form.clientName || null, clientContact: form.clientContact || null }),
       // The one Currency selector labels the Bid Price (and so its tax) as well as the project's currency.
       // Before, only budgetCurrency was sent and the Bid Price stayed labelled IQD whatever was picked.
       budgetCurrency: form.currencyCode,
       projectValueCurrency: form.currencyCode,
-      // Withholding tax. Sent whole every time: switched off, the server clears the scenario and rate.
-      whtApplies: wht.applies,
-      whtScenario: wht.applies ? wht.scenario : null,
-      whtRate: wht.applies ? (whtRateFromPercent(wht.ratePct) ?? 0) : 0,
-      plannedStartDate: form.startDate || null,
-      plannedEndDate: form.endDate || null,
       description: form.description || null,
       receivingDate: form.receivingDate || null,
       submissionDate: form.submissionDate || null,
@@ -278,8 +292,23 @@ export default function ProjectForm() {
       siteVisitTime: form.siteVisitTime || null,
       questionDate: form.questionDate || null,
       questionTime: form.questionTime || null,
-      rfqEstimatedCost: form.rfqEstimatedCost ? Number(form.rfqEstimatedCost) : null,
       projectManagerId: form.managerId || null,
+      // Bid pricing and the planned dates are NOT on this form for a normal project any more (playbook #188):
+      // the Bidding tab holds the first, the award step and the Overview the second. They are left out of the
+      // request, so the server keeps what is stored. A Direct Supply project starts in Execution with no Bidding
+      // stage, so it keeps both on the form and sends them as before.
+      ...(isDirectSupply
+        ? {
+            projectValue: form.projectValue ? Number(form.projectValue) : null,
+            rfqEstimatedCost: form.rfqEstimatedCost ? Number(form.rfqEstimatedCost) : null,
+            // Withholding tax. Sent whole every time: switched off, the server clears the scenario and rate.
+            whtApplies: wht.applies,
+            whtScenario: wht.applies ? wht.scenario : null,
+            whtRate: wht.applies ? (whtRateFromPercent(wht.ratePct) ?? 0) : 0,
+            plannedStartDate: form.startDate || null,
+            plannedEndDate: form.endDate || null,
+          }
+        : {}),
     }
     try {
       if (isEdit) {
@@ -603,17 +632,40 @@ export default function ProjectForm() {
               options={CURRENCIES.map((c) => ({ value: c, label: c }))}
               error={errors.currencyCode}
             />
-            {field('projectLocation', t('proj.form.projectLocation'))}
+            <SearchableSelect
+              field
+              label={t('proj.form.projectLocation')}
+              value={form.projectLocation}
+              onChange={(v) => {
+                setForm((f) => ({ ...f, projectLocation: v }))
+              }}
+              options={locationOptions(form.projectLocation, i18nInstance.language, {
+                none: t('proj.form.none'),
+                currentValue: (value) => t('proj.form.currentLocationValue', { value }),
+              })}
+            />
           </div>
         </div>
 
         {/* ── Client ────────────────────────────────────────── */}
         <div style={card}>
           <div style={cardTitle}>{t('proj.form.client')}</div>
-          <div style={grid2}>
-            {field('clientName', t('proj.form.clientName'))}
-            {field('clientContact', t('proj.form.clientContactEmail'))}
-          </div>
+          {canPickClient ? (
+            <ClientPicker
+              value={{ clientId: form.clientId, contactId: form.clientContactId }}
+              onChange={(c) => {
+                setForm((f) => ({ ...f, clientId: c.clientId, clientContactId: c.contactId }))
+              }}
+              typedName={form.clientName}
+              typedContact={form.clientContact}
+              canCreate={can('projects.clients.edit', 'edit')}
+            />
+          ) : (
+            <div style={grid2}>
+              {field('clientName', t('proj.form.clientName'))}
+              {field('clientContact', t('proj.form.clientContactEmail'))}
+            </div>
+          )}
         </div>
 
         {/* ── Team ──────────────────────────────────────────── */}
@@ -639,131 +691,134 @@ export default function ProjectForm() {
           </p>
         </div>
 
-        {/* ── Financials ────────────────────────────────────── */}
-        <div style={card}>
-          <div style={cardTitle}>{t('proj.form.financials')}</div>
-          <div style={grid2}>
-            {field('projectValue', t('proj.form.bidPriceProjectValue'), 'number', '0.00')}
-            {field('rfqEstimatedCost', t('proj.form.internalCostEstimate'), 'number', '0.00')}
-          </div>
-
-          {/* Withholding tax: the same three settings an invoice carries. The amount is worked out from the
-              Bid Price above, so it is shown, never typed. */}
-          <div
-            style={{
-              marginTop: '18px',
-              paddingTop: '16px',
-              borderTop: `1px solid ${theme.border}`,
-            }}
-          >
-            <div style={{ ...cardTitle, marginBottom: '10px' }}>
-              {t('proj.form.withholdingTax')}
+        {/* ── Financials (Direct Supply only: every other project sets these on the Bidding tab) ── */}
+        {isDirectSupply && (
+          <div style={card}>
+            <div style={cardTitle}>{t('proj.form.financials')}</div>
+            <div style={grid2}>
+              {field('projectValue', t('proj.form.bidPriceProjectValue'), 'number', '0.00')}
+              {field('rfqEstimatedCost', t('proj.form.internalCostEstimate'), 'number', '0.00')}
             </div>
-            <label
+
+            {/* Withholding tax: the same three settings an invoice carries. The amount is worked out from the
+                Bid Price above, so it is shown, never typed. */}
+            <div
               style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                fontSize: '13px',
-                color: theme.textPrimary,
-                cursor: 'pointer',
+                marginTop: '18px',
+                paddingTop: '16px',
+                borderTop: `1px solid ${theme.border}`,
               }}
             >
-              <input
-                type="checkbox"
-                checked={wht.applies}
-                onChange={(e) => {
-                  setWht((w) => ({ ...w, applies: e.target.checked }))
-                  setWhtRateError('')
-                }}
-                style={{ width: '15px', height: '15px' }}
-              />
-              {t('proj.form.applyWhtToThisProject')}
-            </label>
-            {wht.applies ? (
-              <div style={{ ...grid3, marginTop: '12px', alignItems: 'start' }}>
-                <SearchableSelect field
-                  label={t('proj.form.whtScenario')}
-                  value={wht.scenario}
-                  onChange={(v) => {
-                    setWht((w) => ({
-                      ...w,
-                      scenario: v === 'fnc_pays' ? 'fnc_pays' : 'client_withholds',
-                    }))
-                  }}
-                  options={[
-                    {
-                      value: 'client_withholds',
-                      label: t('proj.form.clientWithholdsPaysTaxAuthority'),
-                    },
-                    { value: 'fnc_pays', label: t('proj.form.clientPaysFullFncRemitsAnnually') },
-                  ]}
-                />
-                <div>
-                  <label style={labelStyle}>
-                    {t('proj.form.whtRate')}
-                    {whtRateError && (
-                      <span
-                        style={{
-                          color: '#ef4444',
-                          fontWeight: 400,
-                          marginInlineStart: '6px',
-                          textTransform: 'none',
-                        }}
-                      >
-                        {whtRateError}
-                      </span>
-                    )}
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    max="100"
-                    step="0.1"
-                    style={inputStyle(!!whtRateError)}
-                    value={wht.ratePct}
-                    onChange={(e) => {
-                      setWht((w) => ({ ...w, ratePct: e.target.value }))
-                      setWhtRateError('')
-                    }}
-                  />
-                </div>
-                {(() => {
-                  const amount = estimateProjectWht(
-                    form.projectValue,
-                    whtRateFromPercent(wht.ratePct),
-                  )
-                  return (
-                    <div>
-                      <label style={labelStyle}>{t('proj.form.estimatedWht')}</label>
-                      <div
-                        data-testid="estimated-wht"
-                        style={{
-                          ...inputStyle(),
-                          background: theme.bgSurface,
-                          fontWeight: amount === null ? 400 : 700,
-                          color: amount === null ? theme.textMuted : theme.textPrimary,
-                          fontVariantNumeric: 'tabular-nums',
-                        }}
-                      >
-                        {amount === null ? '—' : formatCurrency(amount, form.currencyCode)}
-                      </div>
-                      <div style={{ marginTop: '4px', fontSize: '11px', color: theme.textMuted }}>
-                        {amount === null
-                          ? t('proj.form.enterBidPriceToSeeWht')
-                          : t('proj.form.bidPriceTimesRate')}
-                      </div>
-                    </div>
-                  )
-                })()}
+              <div style={{ ...cardTitle, marginBottom: '10px' }}>
+                {t('proj.form.withholdingTax')}
               </div>
-            ) : (
-              <p style={{ margin: '8px 0 0', fontSize: '12px', color: theme.textMuted }}>
-                {t('proj.form.whtOffHint')}
-              </p>
-            )}
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  fontSize: '13px',
+                  color: theme.textPrimary,
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={wht.applies}
+                  onChange={(e) => {
+                    setWht((w) => ({ ...w, applies: e.target.checked }))
+                    setWhtRateError('')
+                  }}
+                  style={{ width: '15px', height: '15px' }}
+                />
+                {t('proj.form.applyWhtToThisProject')}
+              </label>
+              {wht.applies ? (
+                <div style={{ ...grid3, marginTop: '12px', alignItems: 'start' }}>
+                  <SearchableSelect
+                    field
+                    label={t('proj.form.whtScenario')}
+                    value={wht.scenario}
+                    onChange={(v) => {
+                      setWht((w) => ({
+                        ...w,
+                        scenario: v === 'fnc_pays' ? 'fnc_pays' : 'client_withholds',
+                      }))
+                    }}
+                    options={[
+                      {
+                        value: 'client_withholds',
+                        label: t('proj.form.clientWithholdsPaysTaxAuthority'),
+                      },
+                      { value: 'fnc_pays', label: t('proj.form.clientPaysFullFncRemitsAnnually') },
+                    ]}
+                  />
+                  <div>
+                    <label style={labelStyle}>
+                      {t('proj.form.whtRate')}
+                      {whtRateError && (
+                        <span
+                          style={{
+                            color: '#ef4444',
+                            fontWeight: 400,
+                            marginInlineStart: '6px',
+                            textTransform: 'none',
+                          }}
+                        >
+                          {whtRateError}
+                        </span>
+                      )}
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="100"
+                      step="0.1"
+                      style={inputStyle(!!whtRateError)}
+                      value={wht.ratePct}
+                      onChange={(e) => {
+                        setWht((w) => ({ ...w, ratePct: e.target.value }))
+                        setWhtRateError('')
+                      }}
+                    />
+                  </div>
+                  {(() => {
+                    const amount = estimateProjectWht(
+                      form.projectValue,
+                      whtRateFromPercent(wht.ratePct),
+                    )
+                    return (
+                      <div>
+                        <label style={labelStyle}>{t('proj.form.estimatedWht')}</label>
+                        <div
+                          data-testid="estimated-wht"
+                          style={{
+                            ...inputStyle(),
+                            background: theme.bgSurface,
+                            fontWeight: amount === null ? 400 : 700,
+                            color: amount === null ? theme.textMuted : theme.textPrimary,
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          {amount === null ? '—' : formatCurrency(amount, form.currencyCode)}
+                        </div>
+                        <div style={{ marginTop: '4px', fontSize: '11px', color: theme.textMuted }}>
+                          {amount === null
+                            ? t('proj.form.enterBidPriceToSeeWht')
+                            : t('proj.form.bidPriceTimesRate')}
+                        </div>
+                      </div>
+                    )
+                  })()}
+                </div>
+              ) : (
+                <p style={{ margin: '8px 0 0', fontSize: '12px', color: theme.textMuted }}>
+                  {t('proj.form.whtOffHint')}
+                </p>
+              )}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* ── RFQ Dates ─────────────────────────────────────── */}
         <div style={card}>
@@ -798,17 +853,19 @@ export default function ProjectForm() {
           </div>
         </div>
 
-        {/* ── Execution Dates ───────────────────────────────── */}
-        <div style={card}>
-          <div style={cardTitle}>{t('proj.form.executionDates')}</div>
-          <p style={{ margin: '0 0 14px', fontSize: '12px', color: theme.textMuted }}>
-            {t('proj.form.plannedProjectStartAndEndDates')}
-          </p>
-          <div style={grid2}>
-            {field('startDate', t('proj.form.plannedStartDate'), 'date')}
-            {field('endDate', t('proj.form.plannedEndDate'), 'date')}
+        {/* ── Execution Dates (Direct Supply only: every other project is asked at the award step) ── */}
+        {isDirectSupply && (
+          <div style={card}>
+            <div style={cardTitle}>{t('proj.form.executionDates')}</div>
+            <p style={{ margin: '0 0 14px', fontSize: '12px', color: theme.textMuted }}>
+              {t('proj.form.plannedProjectStartAndEndDates')}
+            </p>
+            <div style={grid2}>
+              {field('startDate', t('proj.form.plannedStartDate'), 'date')}
+              {field('endDate', t('proj.form.plannedEndDate'), 'date')}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* ── Description ───────────────────────────────────── */}
         <div style={card}>

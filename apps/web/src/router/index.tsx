@@ -114,6 +114,8 @@ const POReturnDetail = lazy(() => import('../pages/procurement/purchase-orders/P
 const ProjectsLayout = lazy(() => import('../pages/projects/ProjectsLayout'))
 const ProjectsPage = lazy(() => import('../pages/projects/list/ProjectsPage'))
 const ProjectForm = lazy(() => import('../pages/projects/form/ProjectForm'))
+const ClientsPage = lazy(() => import('../pages/projects/clients/ClientsPage'))
+const ClientForm = lazy(() => import('../pages/projects/clients/ClientForm'))
 const ProjectDetail = lazy(() => import('../pages/projects/detail/ProjectDetail'))
 const ContractsPage = lazy(() => import('../pages/projects/contracts/ContractsPage'))
 const ContractDetail = lazy(() => import('../pages/projects/contracts/ContractDetail'))
@@ -690,6 +692,13 @@ export const router = createBrowserRouter([
           { index: true, element: withPerm('projects.view', <ProjectsPage />) },
           { path: 'list', element: <Navigate to="/projects" replace /> },
           { path: 'new', element: withPerm('projects.edit', <ProjectForm />, 'edit') },
+          // The shared list of clients (playbook #189). Declared before ':id', which would otherwise read "clients" as a project.
+          { path: 'clients', element: withPerm('projects.clients.view', <ClientsPage />) },
+          {
+            path: 'clients/new',
+            element: withPerm('projects.clients.edit', <ClientForm />, 'edit'),
+          },
+          { path: 'clients/:id', element: withPerm('projects.clients.view', <ClientForm />) },
           { path: ':id', element: withSuspense(<ProjectDetail />) },
           { path: ':id/edit', element: withPerm('projects.edit', <ProjectForm />, 'edit') },
           { path: 'contracts', element: withPerm('projects.contracts.view', <ContractsPage />) },

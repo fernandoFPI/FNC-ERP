@@ -118,6 +118,17 @@ invoicesRouter.get(
   },
 )
 
+// The retention held back on an invoice made from sources, as a fraction (0.1 = 10%), named by the request. A contract no longer
+// carries a retention (playbook #195); left out means none, anything but a number from 0 to 1 is refused.
+function retentionFromBody(body: Record<string, unknown>): number {
+  const v = body['retention_pct']
+  if (v === undefined || v === null) return 0
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 1) {
+    throw new BillingError('INVALID_RETENTION', 'retention_pct must be a fraction from 0 to 1')
+  }
+  return v
+}
+
 // POST /projects/invoices/preview — no DB writes
 invoicesRouter.post(
   '/preview',
@@ -147,10 +158,7 @@ invoicesRouter.post(
         const params = parseBillingParams(body)
         const rawLines = await buildInvoiceLines(ctx, params)
         const calculatedLines = rawLines.map((l) => ({ ...l, ...calculateLineAmounts(l) }))
-        const totals = calculateInvoiceTotals(
-          calculatedLines,
-          parseFloat(c['retention_pct'] as string),
-        )
+        const totals = calculateInvoiceTotals(calculatedLines, retentionFromBody(body))
         sendOk(res, { lines: calculatedLines, totals })
       } finally {
         client.release()
@@ -186,7 +194,7 @@ invoicesRouter.post('/', requirePermission('projects.invoices.edit', 'edit'), as
     if (!contract.rows[0]) return sendError(res, 404, 'NOT_FOUND', 'Contract not found')
     const c = contract.rows[0] as Record<string, unknown>
     const paymentTermsDays = parseInt(c['payment_terms_days'] as string)
-    const retentionPct = parseFloat(c['retention_pct'] as string)
+    const retentionPct = retentionFromBody(body)
 
     const dueDate = new Date(invoiceDate)
     dueDate.setDate(dueDate.getDate() + paymentTermsDays)
@@ -226,9 +234,9 @@ invoicesRouter.post('/', requirePermission('projects.invoices.edit', 'edit'), as
         `INSERT INTO project_invoices
            (contract_id, project_id, company_id, invoice_number, billing_method, display_mode,
             progress_pct, previous_progress_pct,
-            subtotal, margin_total, gross_total, retention_amount, net_payable, currency_code,
+            subtotal, margin_total, gross_total, retention_pct, retention_amount, net_payable, currency_code,
             invoice_date, due_date, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING *`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$18,$12,$13,$14,$15,$16,$17) RETURNING *`,
         [
           contractId,
           c['project_id'],
@@ -247,6 +255,7 @@ invoicesRouter.post('/', requirePermission('projects.invoices.edit', 'edit'), as
           invoiceDate,
           dueDate.toISOString().slice(0, 10),
           userId,
+          retentionPct,
         ],
       )
       const invoice = firstRowOrThrow(invoiceResult)
@@ -833,6 +842,12 @@ invoicesRouter.post(
         await client.query(
           `UPDATE project_invoices SET status='cancelled', updated_at=NOW() WHERE id=$1`,
           [id],
+        )
+        // A cancelled retention invoice frees the retention it billed (playbook #196).
+        await client.query(
+          `UPDATE project_invoices SET retention_billed_invoice_id=NULL, updated_at=NOW()
+            WHERE retention_billed_invoice_id=$1 AND company_id=$2`,
+          [id, companyId],
         )
         await client.query('COMMIT')
         await logAudit({

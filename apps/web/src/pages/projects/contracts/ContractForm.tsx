@@ -1,5 +1,6 @@
 import { Trans, useTranslation } from 'react-i18next'
 import { useState, useEffect, useRef } from 'react'
+import { parseRetentionDaysText, retentionDaysText } from '../../../lib/retentionDays'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation } from '@apollo/client'
 import {
@@ -103,7 +104,7 @@ export default function ContractForm() {
     currencyCode: 'IQD',
     defaultBillingMethod: DEFAULT_CONTRACT_BILLING_METHOD,
     defaultMarginPct: '0',
-    retentionPct: '0',
+    retentionDueDays: '',
     status: 'draft',
   })
 
@@ -128,7 +129,7 @@ export default function ContractForm() {
         currencyCode: c.currencyCode,
         defaultBillingMethod: c.defaultBillingMethod,
         defaultMarginPct: String(c.defaultMarginPct),
-        retentionPct: String(c.retentionPct),
+        retentionDueDays: retentionDaysText(c.retentionDueDays),
         status: c.status,
       })
       const loaded: MilestoneRow[] = c.milestones.map((m: Record<string, unknown>) => ({
@@ -160,11 +161,13 @@ export default function ContractForm() {
       return
     }
     setProjectError('')
+    const retentionDueDays = parseRetentionDaysText(form.retentionDueDays)
+    if (retentionDueDays === undefined) return
     const input = {
       ...form,
       contractValue: parseFloat(form.contractValue) || 0,
       defaultMarginPct: parseFloat(form.defaultMarginPct) || 0,
-      retentionPct: parseFloat(form.retentionPct) || 0,
+      retentionDueDays,
     }
     try {
       if (isEdit) {
@@ -648,15 +651,29 @@ export default function ContractForm() {
                 setForm((f) => ({ ...f, defaultMarginPct: e.target.value }))
               }}
             />
-            <Input field
-              label={t('proj.contractForm.retention')}
-              type="number"
-              step="0.1"
-              value={form.retentionPct}
-              onChange={(e) => {
-                setForm((f) => ({ ...f, retentionPct: e.target.value }))
-              }}
-            />
+            <div>
+              <Input
+                field
+                label={t('proj.detail.retentionDueDays')}
+                type="number"
+                min="0"
+                max="3650"
+                step="1"
+                placeholder="365"
+                value={form.retentionDueDays}
+                onChange={(e) => {
+                  setForm((f) => ({ ...f, retentionDueDays: e.target.value }))
+                }}
+                error={
+                  parseRetentionDaysText(form.retentionDueDays) === undefined
+                    ? t('proj.detail.retentionDueDaysInvalid')
+                    : undefined
+                }
+              />
+              <div style={{ fontSize: '12px', color: theme.textSecondary, marginTop: '6px' }}>
+                {t('proj.detail.retentionDueDaysHint')}
+              </div>
+            </div>
           </div>
 
           <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>

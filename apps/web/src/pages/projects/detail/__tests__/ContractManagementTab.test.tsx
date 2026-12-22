@@ -44,7 +44,6 @@ const rev = (n: number, summary: string, value: number) => ({
   revision: n,
   contractValue: value,
   currencyCode: 'USD',
-  retentionPct: 10,
   endDate: null,
   changeSummary: summary,
   effectiveDate: null,
@@ -65,7 +64,6 @@ const c1: Contract = {
   contractValue: 1250000,
   currencyCode: 'USD',
   defaultBillingMethod: 'milestone',
-  retentionPct: 10,
   status: 'active',
   revision: 2,
   totalInvoiced: 750000,
@@ -87,7 +85,6 @@ const c2: Contract = {
   contractValue: 450000000,
   currencyCode: 'IQD',
   defaultBillingMethod: 'progress',
-  retentionPct: 5,
   status: 'draft',
   revision: 1,
   totalInvoiced: 0,
@@ -273,6 +270,32 @@ describe('the picker and the contract card', () => {
   })
 })
 
+describe('retention is not a contract setting any more (playbook #195)', () => {
+  // The Invoices table keeps its own Retention column header (an invoice's retention): everything else must be free of it.
+  const retentionTexts = () =>
+    screen
+      .queryAllByText(/retention/i)
+      .filter((el) => el.tagName !== 'TH')
+      // the form's own "Retention due (days after the project closes)" box is not a retention percentage (playbook #196)
+      .filter((el) => !/retention due|billed at any time/i.test(el.textContent ?? ''))
+      .map((el) => el.textContent)
+
+  it('shows no retention on the contract card', () => {
+    show()
+    expect(retentionTexts()).toEqual([])
+  })
+
+  it('has no retention box in the Edit, New Contract or Revise forms', () => {
+    const { unmount } = show()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(retentionTexts()).toEqual([])
+    unmount()
+    show()
+    fireEvent.click(screen.getByRole('button', { name: 'Revise' }))
+    expect(retentionTexts()).toEqual([])
+  })
+})
+
 describe('the contract sections', () => {
   it('lists Milestones, Invoices and Revisions with their counts, Milestones first', () => {
     show()
@@ -338,6 +361,76 @@ describe('milestones', () => {
     fireEvent.click(screen.getByRole('button', { name: 'More actions for Mobilisation' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Edit' }))
     expect(screen.getByText(i18n.t('proj.detail.editMilestone'))).toBeInTheDocument()
+  })
+
+  it('has no Sequence box when adding a milestone: it goes to the end, after the highest number', () => {
+    const onCreateMilestone = vi.fn()
+    show({ onCreateMilestone })
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Milestone' }))
+    expect(screen.getByRole('heading', { name: 'Add Milestone' })).toBeInTheDocument()
+    expect(screen.queryByText(/^sequence$/i)).not.toBeInTheDocument()
+    expect(screen.getAllByRole('spinbutton')).toHaveLength(1) // only the billable amount
+    fireEvent.change(screen.getByPlaceholderText(/design approval/i), { target: { value: 'Handover' } })
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '5000' } })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Add Milestone' }).at(-1) as HTMLElement)
+    expect(onCreateMilestone).toHaveBeenCalledTimes(1)
+    expect(onCreateMilestone).toHaveBeenCalledWith(
+      'c1',
+      expect.objectContaining({ name: 'Handover', sequence: 4, currencyCode: 'USD' }),
+    )
+  })
+
+  it('picks the currency of a new milestone from a list, starting on the contract\'s own', () => {
+    const onCreateMilestone = vi.fn()
+    show({ onCreateMilestone })
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Milestone' }))
+    const box = screen.getByRole<HTMLSelectElement>('combobox')
+    expect(box.value).toBe('USD')
+    expect([...box.options].map((o) => o.value)).toEqual(expect.arrayContaining(['IQD', 'USD', 'EUR']))
+    expect(box.options[0].value).toBe('IQD')
+    fireEvent.change(box, { target: { value: 'IQD' } })
+    fireEvent.change(screen.getByPlaceholderText(/design approval/i), { target: { value: 'Handover' } })
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '5000' } })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Add Milestone' }).at(-1) as HTMLElement)
+    expect(onCreateMilestone).toHaveBeenCalledWith('c1', expect.objectContaining({ currencyCode: 'IQD' }))
+  })
+
+  it('numbers a new milestone after the highest one, even when an earlier one was deleted', () => {
+    const gap: Contract = { ...c1, milestones: [ms('m1', 'First', 1, 100, 'pending'), ms('m7', 'Seventh', 7, 100, 'pending')] }
+    const onCreateMilestone = vi.fn()
+    show({ contracts: [gap], onCreateMilestone })
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Milestone' }))
+    fireEvent.change(screen.getByPlaceholderText(/design approval/i), { target: { value: 'Next' } })
+    fireEvent.change(screen.getByRole('spinbutton'), { target: { value: '10' } })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Add Milestone' }).at(-1) as HTMLElement)
+    expect(onCreateMilestone).toHaveBeenCalledWith('c1', expect.objectContaining({ sequence: 8 }))
+  })
+
+  it('a milestone saved in a currency that is not in the list keeps it when edited', () => {
+    const odd: Contract = { ...c1, milestones: [ms('m5', 'Odd currency', 1, 100, 'pending', 'JOD')] }
+    show({ contracts: [odd] })
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for Odd currency' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit' }))
+    const box = screen.getByRole<HTMLSelectElement>('combobox')
+    expect(box.value).toBe('JOD')
+    expect([...box.options].map((o) => o.value)).toContain('JOD')
+  })
+
+  it('a milestone of an IQD contract starts on IQD', () => {
+    show()
+    fireEvent.click(within(picker()).getByRole('button', { name: /CT-2026-021/ }))
+    fireEvent.click(screen.getByRole('button', { name: '+ Add Milestone' }))
+    expect(screen.getByRole<HTMLSelectElement>('combobox').value).toBe('IQD')
+  })
+
+  it('editing a milestone keeps its own sequence, with no box for it either', () => {
+    const onUpdateMilestone = vi.fn()
+    show({ onUpdateMilestone })
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for Foundations complete' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Edit' }))
+    expect(screen.queryByText(/^sequence$/i)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    expect(onUpdateMilestone).toHaveBeenCalledWith('m2', expect.objectContaining({ sequence: 2 }))
   })
 
   it('deletes a milestone only after the question is answered yes', () => {

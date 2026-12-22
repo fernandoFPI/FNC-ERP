@@ -423,6 +423,14 @@ export const PERMISSION_REGISTRY: ModuleDef[] = [
           { key: 'projects.attachments.edit', get label() { return i18n.t('perm.reg.manageAttachments', { defaultValue: "Manage Attachments" }) }, sortOrder: 398 },
         ],
       },
+      {
+        key: 'clients',
+        get label() { return i18n.t('perm.reg.clients', { defaultValue: "Clients" }) },
+        permissions: [
+          { key: 'projects.clients.view', get label() { return i18n.t('perm.reg.viewClients', { defaultValue: "View Clients" }) }, sortOrder: 399 },
+          { key: 'projects.clients.edit', get label() { return i18n.t('perm.reg.manageClients', { defaultValue: "Manage Clients" }) }, sortOrder: 400 },
+        ],
+      },
     ],
   },
   {

@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next'
 import i18n, { enumLabel } from '../../i18n'
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { buildInvoiceHTML, type InvoiceRenderData, type BankAccount } from '../../lib/invoiceHtml'
+import { buildInvoiceHTML, printedInvoiceTotal, type InvoiceRenderData, type BankAccount } from '../../lib/invoiceHtml'
 
 interface VerifyResponse {
   valid: boolean
@@ -350,7 +350,7 @@ export default function InvoiceVerifyPage() {
                   <Row label={t('verify.invoice.dueDate')} value={fmtDate(String(inv.dueDate))} />
                   <Row label={t('verify.invoice.client')} value={inv.clientName ?? '—'} />
                   <Row label={t('verify.invoice.project')} value={inv.projectName ?? '—'} />
-                  <Row label={t('verify.invoice.netPayable')} value={fmt(inv.netPayable, inv.currencyCode)} bold />
+                  <Row label={t('verify.invoice.netPayable')} value={fmt(printedInvoiceTotal(inv), inv.currencyCode)} bold />
                 </div>
               </div>
 
