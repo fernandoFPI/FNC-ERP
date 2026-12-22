@@ -11604,6 +11604,8 @@ export function EngineeringTab({
     showTransmittalRef?: boolean
     confirmLabel: string
     requireConfirmPhrase?: string
+    /** The note box is required (skipping the review must say why). */
+    requireNote?: boolean
   }
   interface ClientCommentDraft {
     description: string
@@ -11701,6 +11703,15 @@ export function EngineeringTab({
         showDueDate: true,
         confirmLabel: t('proj.detail.sendForApproval'),
       },
+      {
+        label: t('proj.detail.bypassReview'),
+        action: 'bypass_to_ready',
+        variant: 'teal',
+        modalTitle: t('proj.detail.bypassReviewTitle'),
+        modalDesc: t('proj.detail.bypassReviewDesc'),
+        confirmLabel: t('proj.detail.bypassReviewConfirm'),
+        requireNote: true,
+      },
     ],
     under_check: [
       {
@@ -11720,6 +11731,15 @@ export function EngineeringTab({
         modalTitle: t('proj.detail.returnToAuthor'),
         modalDesc: t('proj.detail.theDocumentWillBeReturnedTo'),
         confirmLabel: t('proj.detail.returnToAuthor'),
+      },
+      {
+        label: t('proj.detail.bypassReview'),
+        action: 'bypass_to_ready',
+        variant: 'teal',
+        modalTitle: t('proj.detail.bypassReviewTitle'),
+        modalDesc: t('proj.detail.bypassReviewDesc'),
+        confirmLabel: t('proj.detail.bypassReviewConfirm'),
+        requireNote: true,
       },
     ],
     under_approval: [
@@ -11746,6 +11766,15 @@ export function EngineeringTab({
         modalTitle: t('proj.detail.returnToAuthor'),
         modalDesc: t('proj.detail.theDocumentWillBeReturnedTo3'),
         confirmLabel: t('proj.detail.returnToAuthor'),
+      },
+      {
+        label: t('proj.detail.bypassReview'),
+        action: 'bypass_to_ready',
+        variant: 'teal',
+        modalTitle: t('proj.detail.bypassReviewTitle'),
+        modalDesc: t('proj.detail.bypassReviewDesc'),
+        confirmLabel: t('proj.detail.bypassReviewConfirm'),
+        requireNote: true,
       },
     ],
     ready_to_issue: [
@@ -12634,7 +12663,9 @@ export function EngineeringTab({
             {!isHistory &&
               (() => {
                 const wfBtns = (WORKFLOW[doc.status] ?? []).filter((b) =>
-                  b.action === 'approve_for_issue' || b.action === 'issue'
+                  b.action === 'approve_for_issue' ||
+                  b.action === 'issue' ||
+                  b.action === 'bypass_to_ready'
                     ? !!canApprove
                     : !!isAdmin,
                 )
@@ -15862,11 +15893,16 @@ export function EngineeringTab({
               )}
             {/* Note */}
             <div>
-              {lbl(t('proj.detail.notesComments'))}
+              {lbl(t('proj.detail.notesComments'), !!workflowAction.btn.requireNote)}
               <textarea
                 value={workflowAction.note}
+                maxLength={workflowAction.btn.requireNote ? 500 : undefined}
                 onChange={(e) => { setWorkflowAction((a) => (a ? { ...a, note: e.target.value } : a)); }}
-                placeholder={t('proj.detail.optionalAddContextOrInstructionsFor')}
+                placeholder={
+                  workflowAction.btn.requireNote
+                    ? t('proj.detail.bypassReasonPlaceholder')
+                    : t('proj.detail.optionalAddContextOrInstructionsFor')
+                }
                 style={{
                   width: '100%',
                   padding: '9px 12px',
@@ -15908,15 +15944,20 @@ export function EngineeringTab({
               </button>
               {(() => {
                 const phraseOk =
-                  !workflowAction.btn.requireConfirmPhrase ||
-                  workflowAction.enteredPhrase === workflowAction.btn.requireConfirmPhrase
+                  (!workflowAction.btn.requireConfirmPhrase ||
+                    workflowAction.enteredPhrase === workflowAction.btn.requireConfirmPhrase) &&
+                  (!workflowAction.btn.requireNote || workflowAction.note.trim() !== '')
                 return (
                   <button
                     onClick={() => void confirmWorkflow()}
                     disabled={!phraseOk}
                     title={
                       !phraseOk
-                        ? t('proj.detail.typeToConfirm', { requireConfirmPhrase: workflowAction.btn.requireConfirmPhrase })
+                        ? workflowAction.btn.requireConfirmPhrase
+                          ? t('proj.detail.typeToConfirm', {
+                              requireConfirmPhrase: workflowAction.btn.requireConfirmPhrase,
+                            })
+                          : t('proj.detail.bypassReasonPlaceholder')
                         : undefined
                     }
                     style={{

@@ -6286,3 +6286,25 @@ Tests: `services/gateway/tests/project-change-log.test.ts` (28, real Postgres th
     the mark check, killed together), 20 web (the survivors were a missing "cannot be dismissed while creating" test and a retention
     invoice fixture with no retention amount, both fixed), 3 worker, all killed. Needs migration 361 on dev AND test (#11), then
     gateway, projects, worker restarted. Related to #6, #23, #84, #195.
+
+197. **Skipping a review is an action of its own, for the people who approve, with a reason.** The user: "in Preliminary Engineering add
+    a bypass to the review and approve on documents"; asked who may use it, "anyone who can approve". An engineering document walks an
+    internal track, draft, under check, under approval, ready to issue, and then goes to the client (`performDocWorkflowAction`,
+    `projects.engineering.edit` for the early steps and `projects.engineering.approve` for Approve for Issue, Issue and the client's
+    response). Reading it first showed the track was already half skippable: Send for Approval is valid from `draft`, so the internal check was
+    already optional, and only the approval step could not be jumped. Design, no migration: one more action, `bypass_to_ready`, valid
+    from draft, preliminary, under_check and under_approval to `ready_to_issue`, gated by the APPROVE key exactly like
+    `approve_for_issue` (an editor is refused; an administrator and an approver pass). Three rules: (a) *a reason is required*, trimmed,
+    at most 500 characters, judged before anything is read or written, and stored on the document's activity row as "Review
+    bypassed: <reason>" with who did it and the from and to status; the web box is marked required, limited to 500 and holds Confirm back
+    (the server refuses without it as well); (b) *it only skips what comes BEFORE the approval*: from ready_to_issue, an issued state
+    (IFA, IFR, IFC, IFI), AFC, as_built or cancelled it is refused, so it cannot rewrite a document that has already gone out; (c) *the
+    author is told, and told it was skipped*: the existing "approved for issue" notice with the reason in its text, and the checker's and
+    approver's reminders are resolved like a normal approval. The button is "Approve now (skip review)" on the three early statuses,
+    shown only to someone holding the approve right; the ordinary Approve for Issue and Send for Approval are unchanged. Traps: the
+    web mutation's operation name is `PerformDocWorkflowAction`, not the constant's name (a mock keyed on the wrong name sees 0 calls);
+    the required-reason rule is on `args.notes`, which the notifier also reads, so it is rewritten to carry the "Review bypassed:" prefix
+    after the check. Mutation-checked: 9 server (7 first, one pattern did not match and was covered by the author notice test) and 6 web
+    mutations, all killed after a max-length test was added. Tests: `services/gateway/tests/eng-doc-bypass-review.test.ts` (12, real
+    Postgres through the real schema), `apps/web/.../EngineeringBypassReview.test.tsx` (8, renders the real tab). Not verified in a
+    browser or in Arabic on the real page. Related to #112 and #115 (a rule on who may skip or change an approval step) and #24.

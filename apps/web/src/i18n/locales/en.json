@@ -7212,6 +7212,11 @@
       "value": "Value"
     },
     "detail": {
+      "bypassReview": "Approve now (skip review)",
+      "bypassReviewTitle": "Skip the review and approve for issue",
+      "bypassReviewDesc": "The internal check and approval are skipped and the document becomes Ready to Issue. The reason is saved in the document's history and its author is told.",
+      "bypassReviewConfirm": "Skip review and approve",
+      "bypassReasonPlaceholder": "Why is the review being skipped? (required)",
       "retentionDueDays": "Retention due (days after the project closes)",
       "retentionDueDaysHint": "Leave empty for no date. The retention can be billed at any time.",
       "retentionDueDaysInvalid": "Enter a whole number of days from 0 to 3650",

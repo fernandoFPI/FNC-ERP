@@ -21541,11 +21541,19 @@ export const resolvers = {
       ctx: GQLContext,
     ) => {
       if (!ctx.auth) throw new Error('Unauthorized')
-      const approveActions = ['approve_for_issue', 'issue', 'record_client_response']
+      const approveActions = ['approve_for_issue', 'issue', 'record_client_response', 'bypass_to_ready']
       if (approveActions.includes(args.action)) {
         await requirePermGW(ctx.auth, 'projects.engineering.approve', 'approve')
       } else {
         await requirePermGW(ctx.auth, 'projects.engineering.edit', 'edit')
+      }
+      // Skipping the internal check and approval is allowed to whoever may approve (the same people as Approve for Issue),
+      // but never silently: the reason is required and is written to the document's history (playbook #197).
+      const bypassReason = args.action === 'bypass_to_ready' ? (args.notes ?? '').trim() : ''
+      if (args.action === 'bypass_to_ready') {
+        if (!bypassReason) throw new Error('Write the reason for skipping the review')
+        if (bypassReason.length > 500) throw new Error('The reason can be at most 500 characters')
+        args.notes = `Review bypassed: ${bypassReason}`
       }
 
       // Fetch current doc + project info
@@ -21608,6 +21616,12 @@ export const resolvers = {
             validFrom: ['under_approval'],
             toStatus: 'ready_to_issue',
             label: 'Approved for Issue',
+          },
+          // The whole internal track in one step: no check, no second approval. Only from the steps before it.
+          bypass_to_ready: {
+            validFrom: ['draft', 'preliminary', 'under_check', 'under_approval'],
+            toStatus: 'ready_to_issue',
+            label: 'Approved for Issue (review bypassed)',
           },
           mark_as_built: {
             validFrom: ['AFC', 'approved_with_comments', 'acknowledged'],
@@ -21815,7 +21829,7 @@ export const resolvers = {
           actionLabel: label,
         })
         await resolveDocReminders(args.id, 'approver')
-      } else if (args.action === 'approve_for_issue') {
+      } else if (args.action === 'approve_for_issue' || args.action === 'bypass_to_ready') {
         // Notify originator — ready to issue
         await notifyEngDocUser({
           ...notifBase,
@@ -21823,7 +21837,10 @@ export const resolvers = {
           notifType: 'eng_doc_approved_for_issue',
           priority: 'normal',
           title: `Document Approved for Issue: ${docRef}`,
-          body: `${actorName} has approved ${docRef} — ${docTitle}. The document is now ready to issue to the client.`,
+          body:
+            args.action === 'bypass_to_ready'
+              ? `${actorName} has approved ${docRef} — ${docTitle} without the internal review (${bypassReason}). The document is now ready to issue to the client.`
+              : `${actorName} has approved ${docRef} — ${docTitle}. The document is now ready to issue to the client.`,
           eventType: 'approved',
           role: 'originator',
           actionLabel: 'Approved for Issue — ready to send to client',
