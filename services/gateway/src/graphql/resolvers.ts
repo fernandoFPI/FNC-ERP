@@ -31755,10 +31755,10 @@ export const resolvers = {
         // The invoice and its lines as they are right now, for the Activity tab's "what changed" (playbook #199). The row is
         // locked so two edits at once each compare with what the other left.
         const beforeRow = (
-          await client.query(`SELECT * FROM project_invoices WHERE id=$1 AND company_id=$2 FOR UPDATE`, [
-            args.id,
-            auth.companyId,
-          ])
+          await client.query(
+            `SELECT * FROM project_invoices WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+            [args.id, auth.companyId],
+          )
         ).rows[0] as Record<string, unknown> | undefined
         const linesBefore = await client.query(
           `SELECT id, description, qty, unit_cost, uom FROM project_invoice_lines WHERE invoice_id=$1 ORDER BY line_number`,
@@ -47591,16 +47591,17 @@ Object.assign(resolvers.Mutation, {
     if (['issued', 'paid', 'void', 'cancelled'].includes(status))
       throw new Error('Cannot change bank account on an issued invoice')
     const bankAuth = ctx.auth
-    const oldBankId = ((inv.rows[0] as Record<string, unknown>).bank_account_id as string | null) ?? null
+    const oldBankId =
+      ((inv.rows[0] as Record<string, unknown>).bank_account_id as string | null) ?? null
     const newBankId = args.bankAccountId ?? null
     // The change and its history row go together (playbook #199, #48). Choosing what is already chosen writes nothing.
     await withTransaction(
       { companyId: bankAuth.companyId, userId: bankAuth.userId, role: bankAuth.role },
       async (client) => {
-        await client.query(`UPDATE project_invoices SET bank_account_id=$2, updated_at=NOW() WHERE id=$1`, [
-          args.invoiceId,
-          newBankId,
-        ])
+        await client.query(
+          `UPDATE project_invoices SET bank_account_id=$2, updated_at=NOW() WHERE id=$1`,
+          [args.invoiceId, newBankId],
+        )
         if (oldBankId === newBankId) return
         // the label is kept in the row, so the history still reads right after the account is renamed or removed
         const labelOf = async (bankId: string | null): Promise<string | null> => {
@@ -47651,10 +47652,10 @@ Object.assign(resolvers.Mutation, {
     await withTransaction(
       { companyId: typeAuth.companyId, userId: typeAuth.userId, role: typeAuth.role },
       async (client) => {
-        await client.query(`UPDATE project_invoices SET payment_type=$2, updated_at=NOW() WHERE id=$1`, [
-          args.invoiceId,
-          args.paymentType,
-        ])
+        await client.query(
+          `UPDATE project_invoices SET payment_type=$2, updated_at=NOW() WHERE id=$1`,
+          [args.invoiceId, args.paymentType],
+        )
         if (oldType === args.paymentType) return
         await client.query(
           `INSERT INTO audit_log (user_id, company_id, action, table_name, record_id, old_values, new_values)

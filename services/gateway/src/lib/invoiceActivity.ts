@@ -75,18 +75,29 @@ export function mapAuditRow(row: Row): Omit<InvoiceActivityEntry, 'id' | 'at' | 
   const old = obj(row.old_values)
 
   if (action === 'CREATE') return null // "created" comes from the invoice's own columns (above)
-  if (action === INVOICE_AUDIT_ACTIONS.edited)
-    return { kind: 'edited', data: JSON.stringify(now) }
+  if (action === INVOICE_AUDIT_ACTIONS.edited) return { kind: 'edited', data: JSON.stringify(now) }
   if (action === INVOICE_AUDIT_ACTIONS.bankAccount)
-    return { kind: 'bank_account', data: JSON.stringify({ from: str(old.label), to: str(now.label) }) }
+    return {
+      kind: 'bank_account',
+      data: JSON.stringify({ from: str(old.label), to: str(now.label) }),
+    }
   if (action === INVOICE_AUDIT_ACTIONS.paymentType)
-    return { kind: 'payment_type', data: JSON.stringify({ from: str(old.payment_type), to: str(now.payment_type) }) }
+    return {
+      kind: 'payment_type',
+      data: JSON.stringify({ from: str(old.payment_type), to: str(now.payment_type) }),
+    }
   if (action === INVOICE_AUDIT_ACTIONS.bankAccountDataFix)
-    return { kind: 'bank_account', data: JSON.stringify({ from: null, to: null, correction: true, reason: str(now.reason) }) }
+    return {
+      kind: 'bank_account',
+      data: JSON.stringify({ from: null, to: null, correction: true, reason: str(now.reason) }),
+    }
 
   if (action === 'UPDATE') {
     if ('print_attachment_file_id' in now) {
-      return { kind: now.print_attachment_file_id === null ? 'attachment_removed' : 'attachment_set', data: '{}' }
+      return {
+        kind: now.print_attachment_file_id === null ? 'attachment_removed' : 'attachment_set',
+        data: '{}',
+      }
     }
     const status = str(now.status)
     const note = str(now.note)
@@ -94,7 +105,8 @@ export function mapAuditRow(row: Row): Omit<InvoiceActivityEntry, 'id' | 'at' | 
     if (status === 'approved') return { kind: 'approved', data: JSON.stringify({ note }) }
     if (status === 'issued') return { kind: 'issued', data: JSON.stringify({ note }) }
     if (status === 'cancelled') return { kind: 'cancelled', data: JSON.stringify({ note }) }
-    if (status === 'void') return { kind: 'voided', data: JSON.stringify({ reason: str(now.void_reason) }) }
+    if (status === 'void')
+      return { kind: 'voided', data: JSON.stringify({ reason: str(now.void_reason) }) }
     if (status === 'draft' && str(now.rejection_reason) !== null) {
       return {
         kind: 'rejected',
@@ -128,7 +140,7 @@ export async function loadInvoiceActivity(
       WHERE pi.id = $1 AND pi.company_id = $2`,
     [invoiceId, companyId],
   )
-  const invoice = inv.rows[0]
+  const invoice = inv.rows.at(0)
   if (!invoice) return [] // another company's invoice is indistinguishable from none
 
   const [audit, payments, billedBy, lineFlags, headerFlags] = await Promise.all([
@@ -183,7 +195,9 @@ export async function loadInvoiceActivity(
   // the retention invoice's own CREATE row says which invoices it billed
   const createRow = audit.rows.find((r) => r.action === 'CREATE')
   const sourceIds = Array.isArray(obj(createRow?.new_values).source_invoices)
-    ? (obj(createRow?.new_values).source_invoices as unknown[]).map(String).filter((s) => UUID_RE.test(s))
+    ? (obj(createRow?.new_values).source_invoices as unknown[])
+        .map(String)
+        .filter((s) => UUID_RE.test(s))
     : []
   let sourceNumbers: string[] = []
   if (sourceIds.length > 0) {
@@ -229,7 +243,11 @@ export async function loadInvoiceActivity(
       kind: 'rejected',
       at: String(invoice.rejected_at_utc),
       userName: str(invoice.rejected_by_name),
-      data: JSON.stringify({ reason: str(invoice.rejection_reason), linesFlagged: 0, headerFieldsFlagged: 0 }),
+      data: JSON.stringify({
+        reason: str(invoice.rejection_reason),
+        linesFlagged: 0,
+        headerFieldsFlagged: 0,
+      }),
     })
   }
 
@@ -268,7 +286,11 @@ export async function loadInvoiceActivity(
       kind: 'flag_confirmed',
       at: String(f.at),
       userName: str(f.user_name),
-      data: JSON.stringify({ target: 'line', lineNumber: Number(f.line_number), description: str(f.description) }),
+      data: JSON.stringify({
+        target: 'line',
+        lineNumber: Number(f.line_number),
+        description: str(f.description),
+      }),
     })
   }
   for (const f of headerFlags.rows) {
