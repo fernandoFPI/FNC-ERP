@@ -6330,3 +6330,63 @@ Tests: `services/gateway/tests/project-change-log.test.ts` (28, real Postgres th
     was written): different names per kind in `/etc/fnc-sentinel/sentinel.env`, and refuse a name repeated across kinds when the
     config is loaded (or key the state by name AND kind). How to spot it: a probe whose latest state is ok while its
     `probe_results` rows for the same name show `ok = false` in another kind. Related to #169, #168.
+199. **A history tab is only as full as what its writers recorded, and the earlier fix (#185) made it load without asking what it showed.** The
+    user, with a screenshot of an invoice's Activity tab: "not showing the full details, I thought we fixed this". #185 had fixed a tab
+    that read a route nobody built (always empty); after it the tab loaded, and showed two entries, each reading "Update" and
+    "status: approved". Read-only checks on production (22 Dec 2026) said why, and it was four separate things:
+    (a) *Most actions never wrote a history row.* `audit_log` held, for invoices: 36 bare status moves (`{status}` only), 35 print-attachment
+    rows, 22 rejections, 1 data fix, and 0 `CREATE` rows for the 35 invoices (the only writer, the REST create, is not what the web uses).
+    The gateway mutations that create, EDIT, pay, VOID, set the bank account or set the payment type, and the REST submit-for-review,
+    wrote nothing, so none of it could ever show. (b) *What was written was thin:* approve / issue / cancel store only the new status.
+    (c) *The page printed the database's words:* the action name ("Update") and the first three stored keys. (d) *Payments live in their
+    own table* (`project_invoice_payments`, with who and when) and the tab read only `table_name = 'project_invoices'`, so two real
+    payments were invisible. How to spot it: for a tab that lists "history", list every mutation that changes the record and ask which
+    of them writes a row; count `audit_log` rows per action and per stored key for the table; compare the number of records with a
+    `CREATE` row against the number of records.
+    Fix (migration-free): one gateway query, `invoiceActivity(invoiceId)` (`lib/invoiceActivity.ts`), builds the history from four
+    sources and sends KINDS plus plain data, never sentences; the page words them in the viewer's language
+    (`components/projects/InvoiceActivity.tsx`, `proj.invActivity.*` in both locale files, Baghdad time through `formatDateTime`, #155):
+    1. the invoice's own columns ("created" and who: so every old invoice has it; the audit `CREATE` row of a retention invoice only adds
+       the invoices it billed and is NOT a second entry);
+    2. its payments table (every payment ever recorded, with who, date, method, reference, notes);
+    3. the audit rows filed for it (status moves, rejections with their reason and counts, void with its reason, print attachment, and the new
+       actions below);
+    4. rows about OTHER records that belong to it: a fixed flag on a line (`project_invoice_lines`, keyed by the line id) and on a header
+       field (`project_invoice_header_flags` has NO id of its own: its audit row is filed under the INVOICE id with the field name in the
+       values; my first version joined on a column that does not exist and was caught by reading the migration), and the retention invoice
+       that billed this invoice (found by `new_values -> 'source_invoices' @> to_jsonb(<this id>)`).
+    A fact that exists in two places is shown once: "issued" and "rejected" come from the audit row and fall back to the invoice's columns
+    only when the audit has none (invoices handled before those rows were written); a row the tab cannot word is kept as `other` under
+    its action name, never dropped (a history that hides what it cannot word is how this tab was empty).
+    Going forward the writers record what happened, in the same transaction as the change with plain SQL (`logAudit` swallows its errors
+    and a failed statement would turn COMMIT into a silent ROLLBACK, #48): `updateProjectInvoice` writes `INVOICE_EDITED` with a
+    before / after SUMMARY (`lib/invoiceChangeSummary.ts`: header fields that changed with both values, totals that moved, lines added /
+    removed / changed matched by id, lists capped at 20 with an overflow count, descriptions cut at 80 characters; the invoice row is read
+    `FOR UPDATE` at the start so two edits at once each compare with what the other left); a save that changes nothing writes nothing (a
+    rounding speck under 0.00005 is not a change). `voidProjectInvoice` writes the old status and the reason; `setInvoiceBankAccount`
+    (`INVOICE_BANK_ACCOUNT`, the account's NAME kept in the row so the history survives a rename) and `setInvoicePaymentType` write only when
+    the value really changes; the REST `submit-for-review` writes `{draft} -> {review}` inside its transaction. The action names are one
+    constant (`INVOICE_AUDIT_ACTIONS`) used by the writers and the reader, and a web test reads the gateway's kind list and fails when a
+    kind is added there and not worded here (#30). Payments are NOT audited a second time (the table is the record, so a second row would
+    show every payment twice).
+    NOT recoverable: edits, bank-account and payment-type changes made BEFORE this change left no trace, and cannot be rebuilt; they start
+    showing from now. Not done: the REST approve / issue / cancel rows still store only the status (the invoice's `issued_by` / `issued_at`
+    columns cover issuing for old rows); the Employee and rental-maintenance Activity tabs still read `auditTrail` for tables nothing writes
+    for (empty, by the #185 design); the shared `Timeline` component still prints the device's local time (#155).
+    Traps met. (1) A mutation run found three survivors that named missing tests: another company's audit rows about the invoice's lines
+    and header fields (the first tests only planted another company's rows for the invoice itself), and the tie-break for entries made at
+    the same instant (two rows with one `created_at` are the normal case for one transaction, and the order must not depend on the
+    database). One survivor is equivalent and left: the company join on the payments query, because a payment is read by its invoice id
+    and that invoice was already confirmed to be the caller's. (2) PowerShell's `>` writes UTF-16: a patch file made with it made
+    `git apply` reject nearly every hunk (use `git diff --output=file`), and `[string].Split(string)` in Windows PowerShell 5.1 splits on
+    CHARACTERS, so an occurrence counter built on it returned nonsense. (3) `graphql/projects.ts` starts with a byte-order mark, so
+    `grep "^import"` finds nothing in it. (4) jsdom reads a hex colour back as `rgb(...)`: compare through the same normalisation.
+    Tests: `services/gateway/tests/invoice-activity.test.ts` (36, real Postgres through the real ApolloServer: the rules alone, every
+    mutation's history row and the no-row cases, nothing shown twice, other companies, ordering, access), `services/projects/tests/
+    invoice-submit-history.test.ts` (3), web `InvoiceActivity.test.tsx` (24, English and Arabic), `lib/__tests__/invoiceActivity.test.ts`
+    and the rewritten Activity case in `InvoiceDetail.test.tsx`. Mutation-checked: 42 on the gateway and projects code (41 killed, three of
+    them only after tests were added for what they showed missing, and one equivalent) and 27 on the web component, rules and page wiring, all
+    killed (three first read "not a result": a pattern with non-ASCII arrows, which Windows PowerShell 5.1 reads in the wrong encoding when the
+    list is a JSON file without a byte-order mark, and a wrongly indented one; they were redone with correct patterns, never counted as kills). Needs the gateway
+    and the projects service restarted, and a hard refresh. Not verified in a browser or in Arabic on a real invoice. Related to #185 (the
+    first fix of this tab), #48 (an audit row inside the transaction), #155 (Baghdad time), #195 and #196 (retention).

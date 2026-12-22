@@ -2032,6 +2032,14 @@ export type InviteUserInput = {
   email: Scalars['String']['input'];
 };
 
+export type InvoiceActivityEntry = {
+  at: Scalars['String']['output'];
+  data: Scalars['String']['output'];
+  id: Scalars['ID']['output'];
+  kind: Scalars['String']['output'];
+  userName?: Maybe<Scalars['String']['output']>;
+};
+
 export type InvoiceHeaderFlag = {
   addressedAt?: Maybe<Scalars['String']['output']>;
   field: Scalars['String']['output'];
@@ -8102,6 +8110,7 @@ export type Query = {
   intercoTransaction?: Maybe<IntercoTransactionDetail>;
   intercoTransactions: IntercoTransactionPage;
   inventoryValuationReport: InventoryValuation;
+  invoiceActivity: Array<InvoiceActivityEntry>;
   journalEntries?: Maybe<Array<Maybe<JournalEntry>>>;
   journalEntry?: Maybe<JournalEntry>;
   leaveBalances?: Maybe<Array<Maybe<LeaveBalance>>>;
@@ -8658,6 +8667,11 @@ export type QueryInventoryValuationReportArgs = {
   asOfDate: Scalars['String']['input'];
   companyId?: InputMaybe<Scalars['ID']['input']>;
   locationId?: InputMaybe<Scalars['ID']['input']>;
+};
+
+
+export type QueryInvoiceActivityArgs = {
+  invoiceId: Scalars['ID']['input'];
 };
 
 

@@ -347,6 +347,19 @@ invoicesRouter.post(
            WHERE invoice_id=$1 AND flag_resolved_at IS NULL AND flag_addressed_at IS NULL`,
           [id],
         )
+        // Part of the invoice's history (the Activity tab reads it, playbook #199). Plain SQL in this transaction: logAudit
+        // swallows its own errors and a failed statement here would turn COMMIT into a silent ROLLBACK (playbook #48).
+        await client.query(
+          `INSERT INTO audit_log (user_id, company_id, action, table_name, record_id, old_values, new_values)
+           VALUES ($1,$2,'UPDATE','project_invoices',$3,$4::jsonb,$5::jsonb)`,
+          [
+            getAuth(req).userId,
+            companyId,
+            id,
+            JSON.stringify({ status: 'draft' }),
+            JSON.stringify({ status: 'review' }),
+          ],
+        )
         await client.query('COMMIT')
       } catch (err) {
         await client.query('ROLLBACK')

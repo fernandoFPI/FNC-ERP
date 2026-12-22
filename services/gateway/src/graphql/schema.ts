@@ -2249,6 +2249,14 @@
     createdAt: String!
   }
 
+  type InvoiceActivityEntry {
+    id: ID!
+    kind: String!
+    at: String!
+    userName: String
+    data: String!
+  }
+
   type JournalLinkedPO {
     po_id: ID!
     po_number: String!
@@ -2499,6 +2507,9 @@
     # trust it as a free-form lookup key into audit_log, which spans every
     # table in the system (some far more sensitive than a journal entry).
     auditTrail(tableName: String!, recordId: ID!): [AuditLogEntry!]!
+    # The Activity tab of a project invoice (playbook #199): everything that happened to it, newest first, as kinds plus
+    # plain data (the page words them). Needs the right that opens the invoice page; another company's invoice is empty.
+    invoiceActivity(invoiceId: ID!): [InvoiceActivityEntry!]!
     fxRates(fromCurrency: String, toCurrency: String, fromDate: String, toDate: String): [FXRate!]!
     accountingPeriods: [AccountingPeriod!]!
     profitLoss(fromDate: String!, toDate: String!, costCenterId: ID): ProfitLossReport

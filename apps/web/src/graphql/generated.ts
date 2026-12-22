@@ -2675,6 +2675,13 @@ export type ProjectInvoicesQueryVariables = Exact<{
 
 export type ProjectInvoicesQuery = { projectInvoices: Array<{ id: string, invoiceNumber: string, billingMethod: string, grossTotal: number, retentionAmount: number, netPayable: number, status: string, invoiceDate: string, dueDate: string, payments: Array<{ id: string, paymentDate: string, amount: number }> }> };
 
+export type InvoiceActivityQueryVariables = Exact<{
+  invoiceId: string | number;
+}>;
+
+
+export type InvoiceActivityQuery = { invoiceActivity: Array<{ id: string, kind: string, at: string, userName: string | null, data: string }> };
+
 export type ProjectInvoiceQueryVariables = Exact<{
   id: string | number;
 }>;

@@ -130,6 +130,8 @@ import {
   resolveInvoiceHeader,
 } from '../lib/invoiceHeader.js'
 import { normalizeInvoiceUnit } from '../lib/invoiceUnit.js'
+import { INVOICE_AUDIT_ACTIONS, loadInvoiceActivity } from '../lib/invoiceActivity.js'
+import { summariseInvoiceEdit } from '../lib/invoiceChangeSummary.js'
 import { assertInvoiceLineDescription } from '../lib/invoiceLineDescription.js'
 import { assertVendorNameFree } from '../lib/vendorName.js'
 import { addApprovalNote, listApprovalNotes, requireApprovalNote } from '../lib/approvalNotes.js'
@@ -14051,6 +14053,18 @@ export const resolvers = {
         userEmail: row.user_email,
         createdAt: row.created_at,
       }))
+    },
+
+    // The Activity tab of a project invoice (playbook #199). The same right that opens the invoice page; every read inside
+    // is scoped to the caller's company, so another company's invoice answers an empty list.
+    invoiceActivity: async (_: unknown, args: { invoiceId: string }, ctx: GQLContext) => {
+      if (!ctx.auth) return []
+      await requirePermGW(ctx.auth, 'projects.invoices.view', 'view')
+      return loadInvoiceActivity(
+        (sql, params) => query(sql, params) as Promise<{ rows: Record<string, unknown>[] }>,
+        ctx.auth.companyId,
+        args.invoiceId,
+      )
     },
 
     paymentVouchers: async (
@@ -31737,6 +31751,19 @@ export const resolvers = {
       try {
         await client.query('BEGIN')
 
+        // The invoice and its lines as they are right now, for the Activity tab's "what changed" (playbook #199). The row is
+        // locked so two edits at once each compare with what the other left.
+        const beforeRow = (
+          await client.query(`SELECT * FROM project_invoices WHERE id=$1 AND company_id=$2 FOR UPDATE`, [
+            args.id,
+            auth.companyId,
+          ])
+        ).rows[0] as Record<string, unknown> | undefined
+        const linesBefore = await client.query(
+          `SELECT id, description, qty, unit_cost, uom FROM project_invoice_lines WHERE invoice_id=$1 ORDER BY line_number`,
+          [args.id],
+        )
+
         if (args.lines !== undefined) {
           // Delete lines that were removed (exist in DB but not in the new list)
           const keptIds = args.lines.map((l) => l.id).filter((id): id is string => Boolean(id))
@@ -31906,6 +31933,34 @@ export const resolvers = {
           headerParams,
         )
 
+        // What this save changed, kept with the invoice's history. Plain SQL inside this transaction (logAudit swallows its own
+        // errors, and a failed statement in a transaction would turn COMMIT into a silent ROLLBACK, playbook #48). A save that
+        // changed nothing writes nothing.
+        const afterRow = (
+          await client.query(`SELECT * FROM project_invoices WHERE id=$1`, [args.id])
+        ).rows[0] as Record<string, unknown> | undefined
+        const linesAfter = await client.query(
+          `SELECT id, description, qty, unit_cost, uom FROM project_invoice_lines WHERE invoice_id=$1 ORDER BY line_number`,
+          [args.id],
+        )
+        const editSummary =
+          beforeRow && afterRow
+            ? summariseInvoiceEdit(beforeRow, afterRow, linesBefore.rows, linesAfter.rows)
+            : null
+        if (editSummary && afterRow) {
+          await client.query(
+            `INSERT INTO audit_log (user_id, company_id, action, table_name, record_id, old_values, new_values)
+             VALUES ($1,$2,$3,'project_invoices',$4,NULL,$5::jsonb)`,
+            [
+              auth.userId,
+              auth.companyId,
+              INVOICE_AUDIT_ACTIONS.edited,
+              args.id,
+              JSON.stringify({ ...editSummary, currencyCode: afterRow.currency_code ?? null }),
+            ],
+          )
+        }
+
         await client.query('COMMIT')
       } catch (e) {
         await client.query('ROLLBACK')
@@ -32015,16 +32070,38 @@ export const resolvers = {
         throw new Error('Issued or paid invoices cannot be voided — raise a credit note instead')
       }
       // A voided retention invoice frees the retention it billed, in the same statement (playbook #196).
-      const r = await query(
-        `WITH v AS (
-           UPDATE project_invoices SET status='void', void_reason=$3, updated_at=NOW()
-            WHERE id=$1 AND company_id=$2 RETURNING *
-         ), freed AS (
-           UPDATE project_invoices SET retention_billed_invoice_id=NULL, updated_at=NOW()
-            WHERE retention_billed_invoice_id IN (SELECT id FROM v) AND company_id=$2
-         )
-         SELECT * FROM v`,
-        [args.id, ctx.auth.companyId, args.reason ?? null],
+      const voidAuth = ctx.auth
+      const voidReason = (args.reason ?? '').trim() || null
+      // The history row is written with the change, in one transaction (playbook #199, #48).
+      const r = await withTransaction(
+        { companyId: voidAuth.companyId, userId: voidAuth.userId, role: voidAuth.role },
+        async (client) => {
+          const done = await client.query(
+            `WITH v AS (
+               UPDATE project_invoices SET status='void', void_reason=$3, updated_at=NOW()
+                WHERE id=$1 AND company_id=$2 RETURNING *
+             ), freed AS (
+               UPDATE project_invoices SET retention_billed_invoice_id=NULL, updated_at=NOW()
+                WHERE retention_billed_invoice_id IN (SELECT id FROM v) AND company_id=$2
+             )
+             SELECT * FROM v`,
+            [args.id, voidAuth.companyId, args.reason ?? null],
+          )
+          if (done.rows[0]) {
+            await client.query(
+              `INSERT INTO audit_log (user_id, company_id, action, table_name, record_id, old_values, new_values)
+               VALUES ($1,$2,'UPDATE','project_invoices',$3,$4::jsonb,$5::jsonb)`,
+              [
+                voidAuth.userId,
+                voidAuth.companyId,
+                args.id,
+                JSON.stringify({ status: curStatus }),
+                JSON.stringify({ status: 'void', void_reason: voidReason }),
+              ],
+            )
+          }
+          return done
+        },
       )
       if (!r.rows[0]) throw new Error('Invoice not found')
       const row = r.rows[0] as Record<string, unknown>
@@ -47503,18 +47580,50 @@ Object.assign(resolvers.Mutation, {
     ctx: GQLContext,
   ) => {
     if (!ctx.auth) throw new Error('Unauthorized')
-    const inv = await query(`SELECT status FROM project_invoices WHERE id=$1 AND company_id=$2`, [
-      args.invoiceId,
-      ctx.auth.companyId,
-    ])
+    const inv = await query(
+      `SELECT status, bank_account_id FROM project_invoices WHERE id=$1 AND company_id=$2`,
+      [args.invoiceId, ctx.auth.companyId],
+    )
     if (!inv.rows[0]) throw new Error('Invoice not found')
     const status = (inv.rows[0] as Record<string, unknown>).status as string
     if (['issued', 'paid', 'void', 'cancelled'].includes(status))
       throw new Error('Cannot change bank account on an issued invoice')
-    await query(`UPDATE project_invoices SET bank_account_id=$2, updated_at=NOW() WHERE id=$1`, [
-      args.invoiceId,
-      args.bankAccountId ?? null,
-    ])
+    const bankAuth = ctx.auth
+    const oldBankId = ((inv.rows[0] as Record<string, unknown>).bank_account_id as string | null) ?? null
+    const newBankId = args.bankAccountId ?? null
+    // The change and its history row go together (playbook #199, #48). Choosing what is already chosen writes nothing.
+    await withTransaction(
+      { companyId: bankAuth.companyId, userId: bankAuth.userId, role: bankAuth.role },
+      async (client) => {
+        await client.query(`UPDATE project_invoices SET bank_account_id=$2, updated_at=NOW() WHERE id=$1`, [
+          args.invoiceId,
+          newBankId,
+        ])
+        if (oldBankId === newBankId) return
+        // the label is kept in the row, so the history still reads right after the account is renamed or removed
+        const labelOf = async (bankId: string | null): Promise<string | null> => {
+          if (!bankId) return null
+          const b = await client.query(
+            `SELECT bank_name, account_name FROM bank_accounts WHERE id=$1`,
+            [bankId],
+          )
+          const row = b.rows[0] as { bank_name: string; account_name: string } | undefined
+          return row ? `${row.bank_name} - ${row.account_name}` : null
+        }
+        await client.query(
+          `INSERT INTO audit_log (user_id, company_id, action, table_name, record_id, old_values, new_values)
+           VALUES ($1,$2,$3,'project_invoices',$4,$5::jsonb,$6::jsonb)`,
+          [
+            bankAuth.userId,
+            bankAuth.companyId,
+            INVOICE_AUDIT_ACTIONS.bankAccount,
+            args.invoiceId,
+            JSON.stringify({ label: await labelOf(oldBankId) }),
+            JSON.stringify({ label: await labelOf(newBankId) }),
+          ],
+        )
+      },
+    )
     return true
   },
 
@@ -47524,20 +47633,41 @@ Object.assign(resolvers.Mutation, {
     ctx: GQLContext,
   ) => {
     if (!ctx.auth) throw new Error('Unauthorized')
-    const inv = await query(`SELECT status FROM project_invoices WHERE id=$1 AND company_id=$2`, [
-      args.invoiceId,
-      ctx.auth.companyId,
-    ])
+    const inv = await query(
+      `SELECT status, payment_type FROM project_invoices WHERE id=$1 AND company_id=$2`,
+      [args.invoiceId, ctx.auth.companyId],
+    )
     if (!inv.rows[0]) throw new Error('Invoice not found')
     const status = (inv.rows[0] as Record<string, unknown>).status as string
     if (['issued', 'paid', 'void', 'cancelled'].includes(status))
       throw new Error('Cannot change payment type on an issued invoice')
     if (!['wire_transfer', 'cash'].includes(args.paymentType))
       throw new Error('Invalid payment type')
-    await query(`UPDATE project_invoices SET payment_type=$2, updated_at=NOW() WHERE id=$1`, [
-      args.invoiceId,
-      args.paymentType,
-    ])
+    const typeAuth = ctx.auth
+    const oldType = ((inv.rows[0] as Record<string, unknown>).payment_type as string | null) ?? null
+    // The change and its history row go together (playbook #199, #48). Choosing what is already chosen writes nothing.
+    await withTransaction(
+      { companyId: typeAuth.companyId, userId: typeAuth.userId, role: typeAuth.role },
+      async (client) => {
+        await client.query(`UPDATE project_invoices SET payment_type=$2, updated_at=NOW() WHERE id=$1`, [
+          args.invoiceId,
+          args.paymentType,
+        ])
+        if (oldType === args.paymentType) return
+        await client.query(
+          `INSERT INTO audit_log (user_id, company_id, action, table_name, record_id, old_values, new_values)
+           VALUES ($1,$2,$3,'project_invoices',$4,$5::jsonb,$6::jsonb)`,
+          [
+            typeAuth.userId,
+            typeAuth.companyId,
+            INVOICE_AUDIT_ACTIONS.paymentType,
+            args.invoiceId,
+            JSON.stringify({ payment_type: oldType }),
+            JSON.stringify({ payment_type: args.paymentType }),
+          ],
+        )
+      },
+    )
     return true
   },
 
