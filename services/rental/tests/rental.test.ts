@@ -6,6 +6,7 @@ import { createTestUser, cleanRentalData, TEST_COMPANY_ID } from './setup.js'
 
 const app = createApp()
 let token: string
+let userId: string
 let assetId: string
 let contractId: string
 
@@ -13,6 +14,7 @@ beforeAll(async () => {
   await cleanRentalData() // clear any stale data from previous runs
   const user = await createTestUser()
   token = user.token
+  userId = user.userId
 })
 
 afterAll(async () => {
@@ -90,6 +92,16 @@ describe('Equipment rental', () => {
     expect(res.body.data.days_billed).toBe(29)  // 29 days from Jun 1 to Jun 30
     // amount = 29 × 500_000 × 1 = 14_500_000
     expect(parseFloat(res.body.data.amount as string)).toBe(14_500_000)
+  })
+
+  it('names the person who raised the invoice in the journal event, so the journal is theirs and not an arbitrary user\'s (playbook #200)', async () => {
+    const ev = await pool.query<{ actor_id: string | null; invoice_id: string }>(
+      `SELECT payload->>'actor_id' AS actor_id, payload->>'invoice_id' AS invoice_id FROM service_outbox
+        WHERE event_type='RENTAL_INVOICE_JOURNAL_REQUESTED' AND payload->>'contract_id'=$1`,
+      [contractId],
+    )
+    expect(ev.rows).toHaveLength(1)
+    expect(ev.rows[0]!.actor_id).toBe(userId)
   })
 
   it('completing contract releases assets back to available', async () => {

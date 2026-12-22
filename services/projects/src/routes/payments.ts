@@ -123,6 +123,8 @@ paymentsRouter.post('/', requirePermission('projects.invoices.edit', 'edit'), as
           JSON.stringify({
             company_id: companyId,
             invoice_id: invoiceId,
+            // the payment row, so the journal is created by the person who recorded it (playbook #200)
+            payment_id: payment['id'],
             project_id: inv['project_id'],
             amount: body.amount,
             currency_code: body.currency_code ?? inv['currency_code'],

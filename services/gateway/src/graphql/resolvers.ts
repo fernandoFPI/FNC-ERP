@@ -20,6 +20,7 @@ import {
   getProjectCloseoutInvoiceState,
   projectCloseoutBlocker,
   FINISHED_PO_STATUSES_SQL,
+  SYSTEM_USER_ID,
 } from '@fnc-erp/db'
 import type { PoolClient } from '@fnc-erp/db'
 import { isProjectLifecyclePhaseKey } from '../lib/projectLifecycle.js'
@@ -35298,7 +35299,8 @@ const phase5QueryResolvers = {
     const page = args.page ?? 1
     const lim = args.limit ?? 20
     const offset = (page - 1) * lim
-    let sql = `SELECT u.id, u.email, u.is_active, u.mfa_enabled, u.last_login FROM users u WHERE 1=1`
+    // the built-in System user (creator of journals made by a scheduled job, migration 362) is not a person to manage
+    let sql = `SELECT u.id, u.email, u.is_active, u.mfa_enabled, u.last_login FROM users u WHERE u.id <> '${SYSTEM_USER_ID}'`
     const params: unknown[] = []
     let idx = 1
     if (args.search) {
@@ -35312,7 +35314,7 @@ const phase5QueryResolvers = {
     sql += ` ORDER BY u.created_at DESC LIMIT $${idx++} OFFSET $${idx++}`
     params.push(lim, offset)
     const r = await query(sql, params)
-    const cnt = await query(`SELECT COUNT(*) FROM users`, [])
+    const cnt = await query(`SELECT COUNT(*) FROM users WHERE id <> $1`, [SYSTEM_USER_ID])
 
     const userIds = r.rows.map((row: Record<string, unknown>) => row.id as string)
     const [sessionCountsR, rolesR] = userIds.length

@@ -1,4 +1,4 @@
-import { query, withSystemTransaction, firstRowOrThrow } from '@fnc-erp/db'
+import { query, withSystemTransaction, firstRowOrThrow, SYSTEM_USER_ID } from '@fnc-erp/db'
 import { createServiceLogger } from '@fnc-erp/logger'
 
 const log = createServiceLogger('asset-depreciation')
@@ -29,8 +29,8 @@ export async function runMonthlyDepreciation(): Promise<void> {
     return
   }
 
-  const systemUser = await query<{ id: string }>(`SELECT id FROM users LIMIT 1`)
-  const createdBy = systemUser.rows[0]?.['id'] ?? null
+  // A scheduled run has nobody behind it: the entries are created by the built-in System user (playbook #200).
+  const createdBy = SYSTEM_USER_ID
 
   let totalDrafted = 0
 

@@ -6390,3 +6390,42 @@ Tests: `services/gateway/tests/project-change-log.test.ts` (28, real Postgres th
     list is a JSON file without a byte-order mark, and a wrongly indented one; they were redone with correct patterns, never counted as kills). Needs the gateway
     and the projects service restarted, and a hard refresh. Not verified in a browser or in Arabic on a real invoice. Related to #185 (the
     first fix of this tab), #48 (an audit row inside the transaction), #155 (Baghdad time), #195 and #196 (retention).
+
+200. **A creator filled in with "the first row of users": the journal showed a stranger.** NY-INV-2026-0013 (Nishtimani Yakam) was
+    made by Bashar Kiryo on 13 Dec and issued by him on 20 Dec, but Journal Entries showed "Created By: Haya Mazin" for its journal
+    and for its payment journal (PAY-a27fdbe8); two older invoices' journals (NY-INV-2026-0011 and 0012, 11 Nov) showed Sadeer
+    Babaka although Diana issued them. None of them had done anything. The journals of an invoice, a payment, a vendor bill, a vendor
+    payment, a rental invoice and a payroll run are made by the WORKER from an outbox event, which has no signed-in user, and
+    `journal_entries.created_by` is NOT NULL, so seven places in `services/worker` took `SELECT id FROM users LIMIT 1`: whichever row
+    the database returned first, in any company. It is not even stable (Postgres returns rows in physical order, and a login that
+    updates a user's row moves it), which is why the same company showed Sadeer in November and Haya in December. Nothing errored and
+    no amount was wrong, so nothing noticed until someone read the Created By line next to a different invoice creator. Found while
+    answering "why is it showing another person" on the page fixed in #187. How to spot it: a column that records "who" and is filled by
+    a background job; grep the worker for `FROM users` with no `WHERE`, `LIMIT 1` or a hard-coded email; compare a journal's creator with
+    the creator of its source document (`journal_entries.source_id`), and look for the SAME name across unrelated documents.
+    Fix (migration 362, `packages/db/src/journalCreator.ts`): the creator is the person whose action caused the journal, read by
+    the worker from the source row so no event format had to change at the moment of deploy: project invoice, `issued_by` then
+    `created_by`; vendor bill, `approved_by` then `created_by`; vendor payment, the payment's `created_by`; payroll run, `approved_by`,
+    `processed_by`, `created_by`; invoice payment, the payment's `created_by` (the projects service now sends `payment_id`, and an event
+    queued before that is matched by invoice, amount and date, newest first); rental invoice, `actor_id` sent by the rental route. A job with
+    nobody behind it (the monthly depreciation run, the scheduled rental billing) names the built-in **System** user
+    (`SYSTEM_USER_ID`, id `...f001`, "Automatic System", inactive, no password anyone can match, no role in any company, hidden from the
+    admin user list and its total). One function, `resolveJournalCreator(candidates)`, returns the first candidate that is a real user, in
+    order, and System when none is, so a deleted user can never make the foreign key refuse a journal. Rules kept: (a) the worker reads
+    the actor from the database, not only from the event, so an event queued before the deploy is still attributed correctly; (b) a new
+    background producer must call the helper, never pick a user itself (a test fails for any `FROM users LIMIT 1` in `src/jobs`); (c) a
+    scheduled job is "System", never "the owner of the thing it touched" (an asset's creator did not depreciate it).
+    Production data (2026-12-22, after a manual `pg_dump`, a rehearsal that rolled back, one guarded transaction and a fresh-connection
+    check): the four affected journals (three invoice journals and one payment journal, the only ones the worker had made) now show the person
+    who issued the invoice or recorded the payment, only `created_by` changed (amounts, accounts, status and `posted_by` untouched), one
+    `audit_log` row each (`correct_journal_creator`, old and new id). The other worker-made types (vendor bill, vendor payment, rental,
+    payroll, depreciation) had no journals on production, so nothing else needed correcting. Not done, on purpose: `posted_by` and the
+    audit trail's "who" of the original UPDATEs were never wrong; the Journal Entries page still shows `created_by` as it always did.
+    Also worth knowing: this worktree resolves `@fnc-erp/db` to the main checkout's built copy, so a new export is invisible to its tests
+    until aliased to the source (a temporary vitest config / tsconfig `paths`, deleted before the commit). A test of "who" needs two users
+    (a maker and a finisher) and a guard against the pick "happening to be right": with one user in the database the old query also passes.
+    Tests: `services/worker/tests/journal-creator.test.ts` (18, real Postgres: the helper and the migration, and each producer's creator
+    with its fallback, including an event with no payment id and a scheduled job) and `services/gateway/tests/users-list-system-user.test.ts`
+    (3); mutation-checked, every safeguard undone in turn (each source column and its order, the payment-id and fallback matching, the
+    helper's existence check, order and empty case, the depreciation line). Needs migration 362 on dev AND test, the worker, projects,
+    rental and gateway restarted (#9, #19). Related to #14 (a test that cannot see the bug unless the data has two people), #48 and #187.

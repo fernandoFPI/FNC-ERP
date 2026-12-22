@@ -5,6 +5,7 @@ import {
   withSystemTransaction,
   firstRowOrThrow,
   resolvePostingAccount,
+  resolveJournalCreator,
 } from '@fnc-erp/db'
 import { env } from '@fnc-erp/config'
 import { logger } from '@fnc-erp/logger'
@@ -642,6 +643,8 @@ export interface InvoiceJournalPayload {
 interface PaymentJournalPayload {
   company_id: string
   invoice_id: string
+  // the payment row (set by the projects service since playbook #200); older queued events do not carry it
+  payment_id?: string | null
   amount: string | number
   currency_code: string
   payment_date: string
@@ -744,8 +747,13 @@ export async function createInvoiceJournal(p: InvoiceJournalPayload): Promise<vo
       : null
 
   // Look up project's analytic account to tag on revenue line
-  const invRes = await pool.query<{ analytic_account_id: string | null; invoice_number: string }>(
-    `SELECT p.analytic_account_id, pi.invoice_number
+  const invRes = await pool.query<{
+    analytic_account_id: string | null
+    invoice_number: string
+    issued_by: string | null
+    created_by: string | null
+  }>(
+    `SELECT p.analytic_account_id, pi.invoice_number, pi.issued_by, pi.created_by
      FROM project_invoices pi
      JOIN projects p ON p.id = pi.project_id
      WHERE pi.id = $1`,
@@ -764,8 +772,11 @@ export async function createInvoiceJournal(p: InvoiceJournalPayload): Promise<vo
     fxRate = fxRes.rows[0] ? parseFloat(String(fxRes.rows[0]['rate'])) : 1.0
   }
 
-  const createdBy = await pool.query<{ id: string }>(`SELECT id FROM users LIMIT 1`)
-  const userId = createdBy.rows[0]?.['id'] ?? ''
+  // The person who issued the invoice caused this journal; the one who made the invoice is the fallback for an old row.
+  const userId = await resolveJournalCreator([
+    invRes.rows[0]?.issued_by,
+    invRes.rows[0]?.created_by,
+  ])
 
   const jeId = await withSystemTransaction(async (client) => {
     const jeResult = await client.query<{ id: string }>(
@@ -816,7 +827,7 @@ export async function createInvoiceJournal(p: InvoiceJournalPayload): Promise<vo
   log.info({ jeId, invoiceId: p.invoice_id }, 'invoice GL journal created')
 }
 
-async function createPaymentJournal(p: PaymentJournalPayload): Promise<void> {
+export async function createPaymentJournal(p: PaymentJournalPayload): Promise<void> {
   const cashAmount = parseFloat(String(p.amount))
   const whtAmount = p.wht_applies ? parseFloat(String(p.wht_amount ?? 0)) : 0
   const arCredit = cashAmount + whtAmount // total AR cleared = cash + WHT portion
@@ -828,8 +839,17 @@ async function createPaymentJournal(p: PaymentJournalPayload): Promise<void> {
     currencyCode: p.currency_code,
   })
 
-  const createdBy = await pool.query<{ id: string }>(`SELECT id FROM users LIMIT 1`)
-  const userId = createdBy.rows[0]?.['id'] ?? ''
+  // The person who recorded the payment. An event queued before the payment id was in the payload is matched to its row by
+  // invoice, amount and date instead (the newest such payment).
+  const payer = await pool.query<{ created_by: string | null }>(
+    p.payment_id
+      ? `SELECT created_by FROM project_invoice_payments WHERE id = $1`
+      : `SELECT created_by FROM project_invoice_payments
+          WHERE invoice_id = $1 AND amount = $2::numeric AND payment_date = $3::date
+          ORDER BY created_at DESC LIMIT 1`,
+    p.payment_id ? [p.payment_id] : [p.invoice_id, cashAmount, p.payment_date],
+  )
+  const userId = await resolveJournalCreator([payer.rows[0]?.created_by])
 
   const jeId = await withSystemTransaction(async (client) => {
     const jeResult = await client.query<{ id: string }>(
@@ -907,7 +927,7 @@ async function createPaymentJournal(p: PaymentJournalPayload): Promise<void> {
   )
 }
 
-async function createVendorInvoiceJournal(p: VendorInvoiceJournalPayload): Promise<void> {
+export async function createVendorInvoiceJournal(p: VendorInvoiceJournalPayload): Promise<void> {
   const totalAmount = parseFloat(String(p.total_amount))
   if (totalAmount <= 0) return
 
@@ -926,12 +946,20 @@ async function createVendorInvoiceJournal(p: VendorInvoiceJournalPayload): Promi
   const invRes = await pool.query<{
     cost_center_id: string | null
     analytic_account_id: string | null
-  }>(`SELECT cost_center_id, analytic_account_id FROM vendor_invoices WHERE id=$1`, [p.invoice_id])
+    approved_by: string | null
+    created_by: string | null
+  }>(
+    `SELECT cost_center_id, analytic_account_id, approved_by, created_by FROM vendor_invoices WHERE id=$1`,
+    [p.invoice_id],
+  )
   const costCenterId = invRes.rows[0]?.cost_center_id ?? null
   const analyticAccountId = invRes.rows[0]?.analytic_account_id ?? null
 
-  const sysUser = await pool.query<{ id: string }>(`SELECT id FROM users LIMIT 1`)
-  const userId = sysUser.rows[0]?.['id'] ?? ''
+  // This journal is made when the bill is approved: the approver caused it, the person who entered the bill is the fallback.
+  const userId = await resolveJournalCreator([
+    invRes.rows[0]?.approved_by,
+    invRes.rows[0]?.created_by,
+  ])
 
   // FX conversion
   let fxRate = 1.0
@@ -977,7 +1005,7 @@ async function createVendorInvoiceJournal(p: VendorInvoiceJournalPayload): Promi
   log.info({ jeId, invoiceId: p.invoice_id }, 'vendor invoice AP journal created')
 }
 
-async function createVendorPaymentJournal(p: VendorPaymentJournalPayload): Promise<void> {
+export async function createVendorPaymentJournal(p: VendorPaymentJournalPayload): Promise<void> {
   const paymentAmount = parseFloat(String(p.amount))
   const totalWht = p.whtApplies ? parseFloat(String(p.whtAmount ?? 0)) : 0
   const netPayable = p.netPayable && p.netPayable > 0 ? p.netPayable : null
@@ -1006,8 +1034,12 @@ async function createVendorPaymentJournal(p: VendorPaymentJournalPayload): Promi
       ? await resolvePostingAccount(p.companyId, 'wht_payable', { currencyCode: p.currencyCode })
       : null
 
-  const sysUser = await pool.query<{ id: string }>(`SELECT id FROM users LIMIT 1`)
-  const userId = sysUser.rows[0]?.['id'] ?? ''
+  // The person who recorded the payment.
+  const payer = await pool.query<{ created_by: string | null }>(
+    `SELECT created_by FROM vendor_payments WHERE id = $1`,
+    [p.paymentId],
+  )
+  const userId = await resolveJournalCreator([payer.rows[0]?.created_by])
 
   const jeId = await withSystemTransaction(async (client) => {
     const jeResult = await client.query<{ id: string }>(
@@ -1073,9 +1105,11 @@ interface RentalInvoiceJournalPayload {
   amount: number
   revenue_account_id?: string
   analytic_account_id?: string
+  // the person who raised the invoice; the scheduled billing job has none (the journal is then created by System)
+  actor_id?: string | null
 }
 
-async function createRentalInvoiceJournal(p: RentalInvoiceJournalPayload): Promise<void> {
+export async function createRentalInvoiceJournal(p: RentalInvoiceJournalPayload): Promise<void> {
   const amount = parseFloat(String(p.amount))
   if (amount <= 0) return
 
@@ -1087,8 +1121,7 @@ async function createRentalInvoiceJournal(p: RentalInvoiceJournalPayload): Promi
     lineOverrideAccountId: p.revenue_account_id ?? null,
   })
 
-  const sysUser = await pool.query<{ id: string }>(`SELECT id FROM users LIMIT 1`)
-  const userId = sysUser.rows[0]?.['id'] ?? ''
+  const userId = await resolveJournalCreator([p.actor_id])
 
   const jeId = await withSystemTransaction(async (client) => {
     const jeResult = await client.query<{ id: string }>(
@@ -1170,8 +1203,19 @@ export async function createPayrollJournal(p: PayrollJournalPayload): Promise<vo
   const salariesPayableId = await resolvePostingAccount(p.company_id, 'salaries_payable')
   const taxSSPayableId = await resolvePostingAccount(p.company_id, 'payroll_tax_payable')
 
-  const sysUser = await pool.query<{ id: string }>(`SELECT id FROM users LIMIT 1`)
-  const userId = sysUser.rows[0]?.['id'] ?? ''
+  // The payroll journal is made when the run is approved: the approver caused it, the person who ran it is the fallback.
+  const runner = await pool.query<{
+    approved_by: string | null
+    processed_by: string | null
+    created_by: string | null
+  }>(`SELECT approved_by, processed_by, created_by FROM payroll_runs WHERE id = $1`, [
+    p.payroll_run_id,
+  ])
+  const userId = await resolveJournalCreator([
+    runner.rows[0]?.approved_by,
+    runner.rows[0]?.processed_by,
+    runner.rows[0]?.created_by,
+  ])
 
   const jeId = await withSystemTransaction(async (client) => {
     const jeResult = await client.query<{ id: string }>(

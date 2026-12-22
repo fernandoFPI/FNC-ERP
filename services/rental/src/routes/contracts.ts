@@ -475,6 +475,8 @@ contractsRouter.post(
             invoice_id: (result.rows[0] as { id: string })['id'],
             contract_id: id,
             company_id: companyId,
+            // who raised the invoice: the journal is made by them (playbook #200); the scheduled billing job sends none
+            actor_id: getAuth(req).userId,
             amount: totalAmount,
             revenue_account_id: c['revenue_account_id'],
             analytic_account_id: c['analytic_account_id'],
