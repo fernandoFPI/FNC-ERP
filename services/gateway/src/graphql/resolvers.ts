@@ -389,7 +389,7 @@ async function fetchAllHealth(): Promise<HealthEntry[]> {
     rental: env.RENTAL_SERVICE_URL,
     notifications: env.NOTIFICATIONS_SERVICE_URL,
     reporting: env.REPORTING_SERVICE_URL,
-    gateway: `http://localhost:${process.env.PORT ?? 3000}`,
+    gateway: `http://localhost:${env.GATEWAY_PORT}`,
   }
   return Promise.all(
     Object.entries(serviceUrls).map(async ([name, baseUrl]) => {
