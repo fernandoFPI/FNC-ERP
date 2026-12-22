@@ -6308,3 +6308,25 @@ Tests: `services/gateway/tests/project-change-log.test.ts` (28, real Postgres th
     mutations, all killed after a max-length test was added. Tests: `services/gateway/tests/eng-doc-bypass-review.test.ts` (12, real
     Postgres through the real schema), `apps/web/.../EngineeringBypassReview.test.tsx` (8, renders the real tab). Not verified in a
     browser or in Arabic on the real page. Related to #112 and #115 (a rule on who may skip or change an approval step) and #24.
+198. **A port that nginx owned only by luck, and a monitor that hid its own alarm behind a name.** 2026-12-15, 06:11 UTC: the
+    ERP site was down for about five minutes ("erp is showing offline but Sentinel is working fine"). Two separate faults.
+    (a) *nginx could not bind 443 because `tailscale serve` held it.* Ubuntu's unattended upgrade (nginx 1.28.3-2ubuntu1.14 to
+    .16 at 06:11:32) stopped and started nginx, and the start failed with `bind() to 0.0.0.0:443 failed (98: Address already in
+    use)`, five times, then `Failed`; nothing restarts a failed nginx by itself, so the site stayed down. The holder was
+    `tailscaled` (`ss -ltnp` showed `100.111.240.63%tailscale0:443`): on 2026-12-08 the Sentinel console was published with
+    `tailscale serve` on https:443, and a listener on the same port conflicts with nginx's wildcard `0.0.0.0:443` whenever nginx
+    has to bind AFTER it (the same Linux rule as #169: a wildcard bind fails while a specific-address listener exists). nginx had
+    survived earlier restarts (9 Dec) because it won the race for the port; the upgrade restart lost it. Fix: `tailscale serve
+    --https=443 off`, then `systemctl start nginx` (the https name `fnc-vps.tail78a701.ts.net` of Sentinel stops working; the
+    plain TCP forward on 100.111.240.63:8080 stays). Lesson: a second program that publishes a port on this host must not use
+    80 or 443 (use 8443 or another), and "it ran for days" proves nothing about a port it may not be able to take back. How to
+    spot it: `systemctl is-active nginx` says `failed`, `ss -ltnp | grep :443` lists something that is not nginx, `journalctl -u
+    nginx` shows `Address already in use`; after any package upgrade that touches nginx, check the site answers.
+    (b) *Sentinel saw the outage and said nothing.* Its probe history held four failed HTTP and four failed TLS checks for `erp`
+    (06:12 to 06:15), and no alert, because the same name `erp` was used for the HTTP, TLS and DNS probes and `probe_state` has
+    `name` as its only primary key: each round the three probes upsert the SAME row, the DNS probe (always up) writes last and
+    sets `consecutive_failures = 0`, so the row read "ok" while the history said "down". A name is not unique per kind in
+    `PROBES_*`; the config (`erp=...` three times) looked natural and the schema allowed it. Fix to make (not yet made when this
+    was written): different names per kind in `/etc/fnc-sentinel/sentinel.env`, and refuse a name repeated across kinds when the
+    config is loaded (or key the state by name AND kind). How to spot it: a probe whose latest state is ok while its
+    `probe_results` rows for the same name show `ok = false` in another kind. Related to #169, #168.

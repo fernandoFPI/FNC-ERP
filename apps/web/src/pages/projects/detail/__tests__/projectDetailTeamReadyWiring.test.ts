@@ -15,9 +15,10 @@ describe('the Team tab asks whether the team is ready', () => {
   it('draws the question inside the Team tab, above its member list', () => {
     expect(at, 'TeamReadyPrompt is used').toBeGreaterThan(-1)
     const teamStart = src.indexOf("{key === 'team' &&")
-    const header = src.indexOf('{/* Header */}', teamStart)
+    const list = src.indexOf('<TeamTab', teamStart)
     expect(teamStart, 'the Team tab block').toBeGreaterThan(-1)
-    expect(at > teamStart && at < header, 'between the start of the Team tab and its header').toBe(
+    expect(list, 'the Team tab component').toBeGreaterThan(teamStart)
+    expect(at > teamStart && at < list, 'between the start of the Team tab and <TeamTab').toBe(
       true,
     )
   })

@@ -110,7 +110,29 @@ function show(statuses: string[], canApprove = true) {
     </MemoryRouter>,
   )
 }
-const bypassButtons = () => screen.queryAllByRole('button', { name: 'Approve now (skip review)' })
+// A row shows ONE main next step and keeps the rest in its "more actions" menu; the skip is a rare move, so it lives in that menu.
+const BYPASS = 'Approve now (skip review)'
+const openMenu = (n: number) => {
+  fireEvent.click(screen.getByRole('button', { name: `More actions for Title ${n}` }))
+}
+const closeMenu = () => {
+  fireEvent.mouseDown(document.body)
+}
+/** How many of the documents 1..count offer the skip in their menu. */
+const offeredOn = (count: number) => {
+  let offered = 0
+  for (let n = 1; n <= count; n++) {
+    openMenu(n)
+    offered += screen.queryAllByRole('menuitem', { name: BYPASS }).length
+    closeMenu()
+  }
+  return offered
+}
+/** Open document n's menu and choose the skip. */
+const chooseBypass = (n: number) => {
+  openMenu(n)
+  fireEvent.click(screen.getByRole('menuitem', { name: BYPASS }))
+}
 const perform = () => h.mutation('PerformDocWorkflowAction')
 
 beforeEach(() => {
@@ -121,24 +143,24 @@ beforeEach(() => {
 describe('Engineering documents: Approve now (skip review)', () => {
   it('is offered on a draft, a document under check and one under approval', () => {
     show(['draft', 'under_check', 'under_approval'])
-    expect(bypassButtons()).toHaveLength(3)
+    expect(offeredOn(3)).toBe(3)
   })
 
   it('is not offered once the document is past the internal track', () => {
     show(['ready_to_issue', 'IFA', 'AFC', 'as_built'])
-    expect(bypassButtons()).toHaveLength(0)
+    expect(offeredOn(4)).toBe(0)
   })
 
   it('is for whoever may approve: someone who can only edit does not see it', () => {
     show(['draft', 'under_check', 'under_approval'], false)
-    expect(bypassButtons()).toHaveLength(0)
+    expect(offeredOn(3)).toBe(0)
     // the ordinary buttons are still there for the editor
     expect(screen.getAllByRole('button', { name: 'Send for Check' }).length).toBeGreaterThan(0)
   })
 
   it('asks why, and holds Confirm back until a reason is written (spaces do not count)', () => {
     show(['draft'])
-    fireEvent.click(bypassButtons()[0])
+    chooseBypass(1)
     const dialog = screen.getByRole('dialog')
     const confirm = within(dialog).getByRole('button', { name: 'Skip review and approve' })
     expect(confirm).toBeDisabled()
@@ -151,7 +173,7 @@ describe('Engineering documents: Approve now (skip review)', () => {
 
   it('sends the action and the reason, and says the document was approved', async () => {
     show(['under_check'])
-    fireEvent.click(bypassButtons()[0])
+    chooseBypass(1)
     const dialog = screen.getByRole('dialog')
     fireEvent.change(within(dialog).getByPlaceholderText(/why is the review being skipped/i), {
       target: { value: 'Reviewed offline by the client' },
@@ -172,7 +194,7 @@ describe('Engineering documents: Approve now (skip review)', () => {
 
   it('the reason box stops at 500 characters, the same limit as the server; the ordinary note box has none', () => {
     show(['draft', 'under_approval'])
-    fireEvent.click(bypassButtons()[0])
+    chooseBypass(1)
     const box = within(screen.getByRole('dialog')).getByPlaceholderText(
       /why is the review being skipped/i,
     )
@@ -184,7 +206,7 @@ describe('Engineering documents: Approve now (skip review)', () => {
 
   it('Cancel sends nothing', () => {
     show(['draft'])
-    fireEvent.click(bypassButtons()[0])
+    chooseBypass(1)
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
     expect(perform()).not.toHaveBeenCalled()
   })
