@@ -29,7 +29,7 @@ import { Button } from '../../../components/ui/Button'
 import { TabBar } from '../../../components/ui/TabBar'
 import { ConfirmDialog } from '../../../components/ui/ConfirmDialog'
 import { AmountDisplay } from '../../../components/ui/AmountDisplay'
-import { ActivityLog } from '../../../components/ui/ActivityLog'
+import { InvoiceActivity } from '../../../components/projects/InvoiceActivity'
 import { ExpenseLineFlag } from '../../../components/finance/ExpenseLineFlag'
 import { InvoiceHeaderReview } from '../../../components/projects/InvoiceHeaderReview'
 import { InvoiceAttachmentPanel } from '../../../components/projects/InvoiceAttachmentPanel'
@@ -1515,7 +1515,7 @@ export default function InvoiceDetail() {
         )}
 
         {/* Activity tab */}
-        {tab === 'activity' && id && <ActivityLog recordId={id} tableName="project_invoices" />}
+        {tab === 'activity' && id && <InvoiceActivity invoiceId={id} />}
       </div>
 
       <ConfirmDialog

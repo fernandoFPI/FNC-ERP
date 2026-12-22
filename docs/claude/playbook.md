@@ -6330,3 +6330,102 @@ Tests: `services/gateway/tests/project-change-log.test.ts` (28, real Postgres th
     was written): different names per kind in `/etc/fnc-sentinel/sentinel.env`, and refuse a name repeated across kinds when the
     config is loaded (or key the state by name AND kind). How to spot it: a probe whose latest state is ok while its
     `probe_results` rows for the same name show `ok = false` in another kind. Related to #169, #168.
+199. **A history tab is only as full as what its writers recorded, and the earlier fix (#185) made it load without asking what it showed.** The
+    user, with a screenshot of an invoice's Activity tab: "not showing the full details, I thought we fixed this". #185 had fixed a tab
+    that read a route nobody built (always empty); after it the tab loaded, and showed two entries, each reading "Update" and
+    "status: approved". Read-only checks on production (22 Dec 2026) said why, and it was four separate things:
+    (a) *Most actions never wrote a history row.* `audit_log` held, for invoices: 36 bare status moves (`{status}` only), 35 print-attachment
+    rows, 22 rejections, 1 data fix, and 0 `CREATE` rows for the 35 invoices (the only writer, the REST create, is not what the web uses).
+    The gateway mutations that create, EDIT, pay, VOID, set the bank account or set the payment type, and the REST submit-for-review,
+    wrote nothing, so none of it could ever show. (b) *What was written was thin:* approve / issue / cancel store only the new status.
+    (c) *The page printed the database's words:* the action name ("Update") and the first three stored keys. (d) *Payments live in their
+    own table* (`project_invoice_payments`, with who and when) and the tab read only `table_name = 'project_invoices'`, so two real
+    payments were invisible. How to spot it: for a tab that lists "history", list every mutation that changes the record and ask which
+    of them writes a row; count `audit_log` rows per action and per stored key for the table; compare the number of records with a
+    `CREATE` row against the number of records.
+    Fix (migration-free): one gateway query, `invoiceActivity(invoiceId)` (`lib/invoiceActivity.ts`), builds the history from four
+    sources and sends KINDS plus plain data, never sentences; the page words them in the viewer's language
+    (`components/projects/InvoiceActivity.tsx`, `proj.invActivity.*` in both locale files, Baghdad time through `formatDateTime`, #155):
+    1. the invoice's own columns ("created" and who: so every old invoice has it; the audit `CREATE` row of a retention invoice only adds
+       the invoices it billed and is NOT a second entry);
+    2. its payments table (every payment ever recorded, with who, date, method, reference, notes);
+    3. the audit rows filed for it (status moves, rejections with their reason and counts, void with its reason, print attachment, and the new
+       actions below);
+    4. rows about OTHER records that belong to it: a fixed flag on a line (`project_invoice_lines`, keyed by the line id) and on a header
+       field (`project_invoice_header_flags` has NO id of its own: its audit row is filed under the INVOICE id with the field name in the
+       values; my first version joined on a column that does not exist and was caught by reading the migration), and the retention invoice
+       that billed this invoice (found by `new_values -> 'source_invoices' @> to_jsonb(<this id>)`).
+    A fact that exists in two places is shown once: "issued" and "rejected" come from the audit row and fall back to the invoice's columns
+    only when the audit has none (invoices handled before those rows were written); a row the tab cannot word is kept as `other` under
+    its action name, never dropped (a history that hides what it cannot word is how this tab was empty).
+    Going forward the writers record what happened, in the same transaction as the change with plain SQL (`logAudit` swallows its errors
+    and a failed statement would turn COMMIT into a silent ROLLBACK, #48): `updateProjectInvoice` writes `INVOICE_EDITED` with a
+    before / after SUMMARY (`lib/invoiceChangeSummary.ts`: header fields that changed with both values, totals that moved, lines added /
+    removed / changed matched by id, lists capped at 20 with an overflow count, descriptions cut at 80 characters; the invoice row is read
+    `FOR UPDATE` at the start so two edits at once each compare with what the other left); a save that changes nothing writes nothing (a
+    rounding speck under 0.00005 is not a change). `voidProjectInvoice` writes the old status and the reason; `setInvoiceBankAccount`
+    (`INVOICE_BANK_ACCOUNT`, the account's NAME kept in the row so the history survives a rename) and `setInvoicePaymentType` write only when
+    the value really changes; the REST `submit-for-review` writes `{draft} -> {review}` inside its transaction. The action names are one
+    constant (`INVOICE_AUDIT_ACTIONS`) used by the writers and the reader, and a web test reads the gateway's kind list and fails when a
+    kind is added there and not worded here (#30). Payments are NOT audited a second time (the table is the record, so a second row would
+    show every payment twice).
+    NOT recoverable: edits, bank-account and payment-type changes made BEFORE this change left no trace, and cannot be rebuilt; they start
+    showing from now. Not done: the REST approve / issue / cancel rows still store only the status (the invoice's `issued_by` / `issued_at`
+    columns cover issuing for old rows); the Employee and rental-maintenance Activity tabs still read `auditTrail` for tables nothing writes
+    for (empty, by the #185 design); the shared `Timeline` component still prints the device's local time (#155).
+    Traps met. (1) A mutation run found three survivors that named missing tests: another company's audit rows about the invoice's lines
+    and header fields (the first tests only planted another company's rows for the invoice itself), and the tie-break for entries made at
+    the same instant (two rows with one `created_at` are the normal case for one transaction, and the order must not depend on the
+    database). One survivor is equivalent and left: the company join on the payments query, because a payment is read by its invoice id
+    and that invoice was already confirmed to be the caller's. (2) PowerShell's `>` writes UTF-16: a patch file made with it made
+    `git apply` reject nearly every hunk (use `git diff --output=file`), and `[string].Split(string)` in Windows PowerShell 5.1 splits on
+    CHARACTERS, so an occurrence counter built on it returned nonsense. (3) `graphql/projects.ts` starts with a byte-order mark, so
+    `grep "^import"` finds nothing in it. (4) jsdom reads a hex colour back as `rgb(...)`: compare through the same normalisation.
+    Tests: `services/gateway/tests/invoice-activity.test.ts` (36, real Postgres through the real ApolloServer: the rules alone, every
+    mutation's history row and the no-row cases, nothing shown twice, other companies, ordering, access), `services/projects/tests/
+    invoice-submit-history.test.ts` (3), web `InvoiceActivity.test.tsx` (24, English and Arabic), `lib/__tests__/invoiceActivity.test.ts`
+    and the rewritten Activity case in `InvoiceDetail.test.tsx`. Mutation-checked: 42 on the gateway and projects code (41 killed, three of
+    them only after tests were added for what they showed missing, and one equivalent) and 27 on the web component, rules and page wiring, all
+    killed (three first read "not a result": a pattern with non-ASCII arrows, which Windows PowerShell 5.1 reads in the wrong encoding when the
+    list is a JSON file without a byte-order mark, and a wrongly indented one; they were redone with correct patterns, never counted as kills). Needs the gateway
+    and the projects service restarted, and a hard refresh. Not verified in a browser or in Arabic on a real invoice. Related to #185 (the
+    first fix of this tab), #48 (an audit row inside the transaction), #155 (Baghdad time), #195 and #196 (retention).
+
+200. **A creator filled in with "the first row of users": the journal showed a stranger.** NY-INV-2026-0013 (Nishtimani Yakam) was
+    made by Bashar Kiryo on 13 Dec and issued by him on 20 Dec, but Journal Entries showed "Created By: Haya Mazin" for its journal
+    and for its payment journal (PAY-a27fdbe8); two older invoices' journals (NY-INV-2026-0011 and 0012, 11 Nov) showed Sadeer
+    Babaka although Diana issued them. None of them had done anything. The journals of an invoice, a payment, a vendor bill, a vendor
+    payment, a rental invoice and a payroll run are made by the WORKER from an outbox event, which has no signed-in user, and
+    `journal_entries.created_by` is NOT NULL, so seven places in `services/worker` took `SELECT id FROM users LIMIT 1`: whichever row
+    the database returned first, in any company. It is not even stable (Postgres returns rows in physical order, and a login that
+    updates a user's row moves it), which is why the same company showed Sadeer in November and Haya in December. Nothing errored and
+    no amount was wrong, so nothing noticed until someone read the Created By line next to a different invoice creator. Found while
+    answering "why is it showing another person" on the page fixed in #187. How to spot it: a column that records "who" and is filled by
+    a background job; grep the worker for `FROM users` with no `WHERE`, `LIMIT 1` or a hard-coded email; compare a journal's creator with
+    the creator of its source document (`journal_entries.source_id`), and look for the SAME name across unrelated documents.
+    Fix (migration 362, `packages/db/src/journalCreator.ts`): the creator is the person whose action caused the journal, read by
+    the worker from the source row so no event format had to change at the moment of deploy: project invoice, `issued_by` then
+    `created_by`; vendor bill, `approved_by` then `created_by`; vendor payment, the payment's `created_by`; payroll run, `approved_by`,
+    `processed_by`, `created_by`; invoice payment, the payment's `created_by` (the projects service now sends `payment_id`, and an event
+    queued before that is matched by invoice, amount and date, newest first); rental invoice, `actor_id` sent by the rental route. A job with
+    nobody behind it (the monthly depreciation run, the scheduled rental billing) names the built-in **System** user
+    (`SYSTEM_USER_ID`, id `...f001`, "Automatic System", inactive, no password anyone can match, no role in any company, hidden from the
+    admin user list and its total). One function, `resolveJournalCreator(candidates)`, returns the first candidate that is a real user, in
+    order, and System when none is, so a deleted user can never make the foreign key refuse a journal. Rules kept: (a) the worker reads
+    the actor from the database, not only from the event, so an event queued before the deploy is still attributed correctly; (b) a new
+    background producer must call the helper, never pick a user itself (a test fails for any `FROM users LIMIT 1` in `src/jobs`); (c) a
+    scheduled job is "System", never "the owner of the thing it touched" (an asset's creator did not depreciate it).
+    Production data (2026-12-22, after a manual `pg_dump`, a rehearsal that rolled back, one guarded transaction and a fresh-connection
+    check): the four affected journals (three invoice journals and one payment journal, the only ones the worker had made) now show the person
+    who issued the invoice or recorded the payment, only `created_by` changed (amounts, accounts, status and `posted_by` untouched), one
+    `audit_log` row each (`correct_journal_creator`, old and new id). The other worker-made types (vendor bill, vendor payment, rental,
+    payroll, depreciation) had no journals on production, so nothing else needed correcting. Not done, on purpose: `posted_by` and the
+    audit trail's "who" of the original UPDATEs were never wrong; the Journal Entries page still shows `created_by` as it always did.
+    Also worth knowing: this worktree resolves `@fnc-erp/db` to the main checkout's built copy, so a new export is invisible to its tests
+    until aliased to the source (a temporary vitest config / tsconfig `paths`, deleted before the commit). A test of "who" needs two users
+    (a maker and a finisher) and a guard against the pick "happening to be right": with one user in the database the old query also passes.
+    Tests: `services/worker/tests/journal-creator.test.ts` (18, real Postgres: the helper and the migration, and each producer's creator
+    with its fallback, including an event with no payment id and a scheduled job) and `services/gateway/tests/users-list-system-user.test.ts`
+    (3); mutation-checked, every safeguard undone in turn (each source column and its order, the payment-id and fallback matching, the
+    helper's existence check, order and empty case, the depreciation line). Needs migration 362 on dev AND test, the worker, projects,
+    rental and gateway restarted (#9, #19). Related to #14 (a test that cannot see the bug unless the data has two people), #48 and #187.

@@ -869,6 +869,19 @@ export const PROJECT_INVOICES_QUERY = gql`
   }
 `
 
+// The Activity tab of an invoice (playbook #199): kinds plus plain data, worded by the page.
+export const INVOICE_ACTIVITY_QUERY = gql`
+  query InvoiceActivity($invoiceId: ID!) {
+    invoiceActivity(invoiceId: $invoiceId) {
+      id
+      kind
+      at
+      userName
+      data
+    }
+  }
+`
+
 export const PROJECT_INVOICE_QUERY = gql`
   query ProjectInvoice($id: ID!) {
     projectInvoice(id: $id) {

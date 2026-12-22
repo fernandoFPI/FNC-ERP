@@ -4,8 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { ThemeProvider } from '../../../../theme/ThemeContext'
 import i18n from '../../../../i18n'
 import type * as ApolloClientModule from '@apollo/client'
-import { PROJECT_INVOICE_QUERY } from '../../../../graphql/projects'
-import { AUDIT_TRAIL_QUERY } from '../../../../graphql/finance'
+import { PROJECT_INVOICE_QUERY, INVOICE_ACTIVITY_QUERY } from '../../../../graphql/projects'
 
 const apiPost = vi.fn()
 vi.mock('../../../../lib/axios', () => ({
@@ -28,17 +27,17 @@ let currentInvoice: Record<string, unknown> = {}
 // What the bank-accounts query returns; undefined = it failed (a user without finance.ar.view gets a permission error).
 let bankQueryData: unknown = { bankAccounts: [] }
 const refetch = vi.fn()
-// The Activity tab's audit query: what it answers, and the options it was asked with.
-let auditEntries: unknown[] = []
-const auditCalls: { doc: unknown; options: Record<string, unknown> | undefined }[] = []
+// The Activity tab's query: what it answers, and the options it was asked with.
+let activityEntries: unknown[] = []
+const activityCalls: { doc: unknown; options: Record<string, unknown> | undefined }[] = []
 vi.mock('@apollo/client', async (importOriginal) => {
   const actual = await importOriginal<typeof ApolloClientModule>()
   return {
     ...actual,
     useQuery: (doc: unknown, options?: Record<string, unknown>) => {
-      if (doc === AUDIT_TRAIL_QUERY) {
-        auditCalls.push({ doc, options })
-        return { data: { auditTrail: auditEntries }, loading: false, error: undefined }
+      if (doc === INVOICE_ACTIVITY_QUERY) {
+        activityCalls.push({ doc, options })
+        return { data: { invoiceActivity: activityEntries }, loading: false, error: undefined }
       }
       return doc === PROJECT_INVOICE_QUERY
         ? { data: { projectInvoice: currentInvoice }, loading: false, refetch }
@@ -140,8 +139,8 @@ beforeEach(() => {
   apiPost.mockReset().mockResolvedValue({ data: {} })
   refetch.mockReset()
   bankQueryData = { bankAccounts: [] }
-  auditEntries = []
-  auditCalls.length = 0
+  activityEntries = []
+  activityCalls.length = 0
   perms = { 'projects.invoices.view': true, 'projects.invoices.edit': true }
 })
 
@@ -753,27 +752,25 @@ describe('InvoiceDetail: a wire-transfer invoice needs a bank account', () => {
 })
 
 describe('InvoiceDetail: the Activity tab', () => {
-  it('reads the audit trail of THIS invoice and lists it (it used to read a route that did not exist and stayed empty)', async () => {
-    auditEntries = [
+  it("asks for THIS invoice's activity only when the tab is opened, and words it as sentences (it used to print 'Update' and 'status: approved')", async () => {
+    activityEntries = [
       {
-        __typename: 'AuditLogEntry',
+        __typename: 'InvoiceActivityEntry',
         id: 'a1',
-        action: 'APPROVE_INVOICE',
-        tableName: 'project_invoices',
-        recordId: 'inv-1',
-        oldValues: null,
-        newValues: JSON.stringify({ status: 'approved' }),
-        userEmail: 'Dana Smith',
-        createdAt: '2026-12-14 09:00:00+00',
+        kind: 'approved',
+        at: '2026-12-14T09:00:00.000000Z',
+        userName: 'Dana Smith',
+        data: JSON.stringify({ note: null }),
       },
     ]
     await openInvoice(invoice())
     // Nothing is asked for until the tab is opened.
-    expect(auditCalls).toHaveLength(0)
+    expect(activityCalls).toHaveLength(0)
     fireEvent.click(screen.getByRole('button', { name: 'Activity' }))
-    expect(await screen.findByText('Approve invoice')).toBeInTheDocument()
-    expect(screen.getByText('status: approved')).toBeInTheDocument()
-    const asked = auditCalls.at(-1)
-    expect(asked?.options?.variables).toEqual({ tableName: 'project_invoices', recordId: 'inv-1' })
+    expect(await screen.findByText('Approved')).toBeInTheDocument()
+    expect(screen.queryByText(/^Update$/)).not.toBeInTheDocument()
+    expect(screen.queryByText('status: approved')).not.toBeInTheDocument()
+    const asked = activityCalls.at(-1)
+    expect(asked?.options?.variables).toEqual({ invoiceId: 'inv-1' })
   })
 })

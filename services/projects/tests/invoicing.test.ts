@@ -600,6 +600,20 @@ describe('Invoice payments', () => {
     )
     expect(rows.rows.length).toBeGreaterThan(0)
   })
+
+  it('names the payment in the journal event, so the worker can make the person who recorded it the journal creator (playbook #200)', async () => {
+    const rows = await pool.query<{ payment_id: string | null }>(
+      `SELECT payload->>'payment_id' AS payment_id FROM service_outbox
+        WHERE event_type='INVOICE_PAYMENT_JOURNAL_REQUESTED' AND payload->>'invoice_id'=$1`,
+      [paymentInvoiceId],
+    )
+    expect(rows.rows.length).toBeGreaterThan(0)
+    for (const r of rows.rows) {
+      expect(r.payment_id).toBeTruthy()
+      const p = await pool.query(`SELECT 1 FROM project_invoice_payments WHERE id=$1 AND invoice_id=$2`, [r.payment_id, paymentInvoiceId])
+      expect(p.rows).toHaveLength(1)
+    }
+  })
 })
 
 // ─────────────────────────────────────────────────────────────────────────────

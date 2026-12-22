@@ -11,6 +11,7 @@ export {
 export type { EntityType, AttachmentRouteOptions } from './attachments.js'
 export type { PoolClient, QueryResult } from './client.js'
 export { withRLS, setRLSContext } from './rls.js'
+export { SYSTEM_USER_ID, resolveJournalCreator } from './journalCreator.js'
 export { withTransaction, withSystemTransaction, withIntercoTransaction } from './transaction.js'
 export type { TransactionContext } from './transaction.js'
 export { getSystemConfig } from './system-config.js'
