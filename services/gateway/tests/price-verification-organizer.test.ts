@@ -56,7 +56,7 @@ async function makeProduct(suffix: string): Promise<string> {
 // reassigns organizer_id directly — isolates the test to exactly the
 // isOrganizer check inside submitPOPriceVerification/rejectPOVerification*,
 // not procurement.po.edit or anything else.
-async function makePOAtPriceVerification(): Promise<{ poId: string; lineId: string }> {
+async function makePOAtPriceVerification(): Promise<{ poId: string; lineId: string; productId: string }> {
   const productId = await makeProduct('po')
   const created = await resolvers.Mutation.createPurchaseOrder(
     null,
@@ -79,7 +79,7 @@ async function makePOAtPriceVerification(): Promise<{ poId: string; lineId: stri
     { id: poId, linePrices: [{ lineId, marketPrice: 5, currencyCode: 'IQD' }] },
     adminCtx as never,
   )
-  return { poId, lineId }
+  return { poId, lineId, productId }
 }
 
 async function makeReqAtPriceVerification(): Promise<{ reqId: string; lineId: string }> {
@@ -195,6 +195,17 @@ afterAll(async () => {
 })
 
 describe('PO price_verification — organizer replaces the old procurement_2nd position', () => {
+  // Playbook #201: a market quote stays on the line; it is never written into the product's own Cost.
+  it('market pricing leaves the product Cost alone and writes no cost history', async () => {
+    const { productId, lineId } = await makePOAtPriceVerification()
+    const line = await pool.query<{ market_price: string }>(`SELECT market_price FROM po_lines WHERE id=$1`, [lineId])
+    expect(parseFloat(line.rows[0]!.market_price)).toBe(5)
+    const product = await pool.query<{ standard_cost: string | null }>(`SELECT standard_cost FROM products WHERE id=$1`, [productId])
+    expect(parseFloat(product.rows[0]!.standard_cost ?? '0')).toBe(0)
+    const history = await pool.query(`SELECT 1 FROM product_cost_history WHERE product_id=$1`, [productId])
+    expect(history.rows).toHaveLength(0)
+  })
+
   it('the organizer (non-admin, no permissions) can submit price verification; a stranger cannot', async () => {
     const { poId, lineId } = await makePOAtPriceVerification()
     await expect(

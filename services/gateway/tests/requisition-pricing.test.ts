@@ -244,24 +244,60 @@ describe('submitRequisitionMarketPricing', () => {
     )
     expect(reqCols.rows).toHaveLength(0)
 
-    const product = await pool.query<{ standard_cost: string; cost_currency: string }>(
+    // A quote is not what the stock costs: the product's own Cost is NOT touched (playbook #201).
+    const product = await pool.query<{ standard_cost: string | null; cost_currency: string | null }>(
       `SELECT standard_cost, cost_currency FROM products WHERE id=$1`,
       [productId],
     )
-    expect(parseFloat(product.rows[0]!.standard_cost)).toBe(12)
-    expect(product.rows[0]!.cost_currency).toBe('USD')
-
-    const historyRow = await pool.query<{ source_type: string; source_label: string | null }>(
-      `SELECT source_type, source_label FROM product_cost_history WHERE product_id=$1 ORDER BY changed_at DESC LIMIT 1`,
-      [productId],
-    )
-    expect(historyRow.rows[0]!.source_type).toBe('requisition_market_pricing')
+    expect(parseFloat(product.rows[0]!.standard_cost ?? '0')).toBe(0) // 0 = never recorded
+    expect(product.rows[0]!.cost_currency).not.toBe('USD')
+    const history = await pool.query(`SELECT 1 FROM product_cost_history WHERE product_id=$1`, [productId])
+    expect(history.rows).toHaveLength(0)
 
     const req = await pool.query<{ procurement_officer_id: string | null }>(
       `SELECT procurement_officer_id FROM requisitions WHERE id=$1`,
       [reqId],
     )
     expect(req.rows[0]!.procurement_officer_id).toBe(employeeId)
+  })
+
+  // The NF-REQ-2026-0292 case: product Cost 1.00 USD, market quote 1.50, then the requisition goes back to the
+  // inventory check and the keeper covers the line from stock. The store price must be the Cost (1.00), not the quote.
+  it('a market quote never becomes the product Cost, so a later inventory check copies the real Cost as store price', async () => {
+    const productId = await makeProduct('quote-vs-cost')
+    await pool.query(`UPDATE products SET standard_cost=1, cost_currency='USD' WHERE id=$1`, [productId])
+    await receive(productId, warehouseId, 10, 1)
+    const { reqId, lineId } = await makeReqAtPriceVerification({ qtyOrdered: 6, marketPrice: 1.5, productId })
+
+    const afterQuote = await pool.query<{ standard_cost: string; cost_currency: string }>(
+      `SELECT standard_cost, cost_currency FROM products WHERE id=$1`,
+      [productId],
+    )
+    expect(parseFloat(afterQuote.rows[0]!.standard_cost)).toBe(1)
+    expect(afterQuote.rows[0]!.cost_currency).toBe('USD')
+    const quoteHistory = await pool.query(
+      `SELECT 1 FROM product_cost_history WHERE product_id=$1 AND source_type='requisition_market_pricing'`,
+      [productId],
+    )
+    expect(quoteHistory.rows).toHaveLength(0)
+
+    await resolvers.Mutation.rejectRequisitionVerificationToInventoryCheck(
+      null,
+      { id: reqId, reason: 'cover it from stock', lineFlags: [{ lineId, reason: 'cover it from stock' }] },
+      ctx as never,
+    )
+    await resolvers.Mutation.confirmRequisitionInventoryCheck(
+      null,
+      { id: reqId, lineStockQtys: [{ lineId, qtyFromStock: 6, sourceLocationId: warehouseId }] },
+      ctx as never,
+    )
+    const line = await pool.query<{ store_price: string; store_price_currency: string; market_price: string }>(
+      `SELECT store_price, store_price_currency, market_price FROM po_lines WHERE id=$1`,
+      [lineId],
+    )
+    expect(parseFloat(line.rows[0]!.store_price)).toBe(1)
+    expect(line.rows[0]!.store_price_currency).toBe('USD')
+    expect(line.rows[0]!.market_price).not.toBeNull()
   })
 })
 
