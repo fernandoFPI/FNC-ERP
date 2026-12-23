@@ -5,6 +5,7 @@ import proxy from 'express-http-proxy'
 import path from 'path'
 import { ApolloServer } from '@apollo/server'
 import { expressMiddleware } from '@apollo/server/express4'
+import { permissionProbePlugin } from './lib/permissionProbe.js'
 import { env } from '@fnc-erp/config'
 import { requireAuth } from '@fnc-erp/auth'
 import { buildHealthStatus, asyncHandler } from '@fnc-erp/db'
@@ -187,7 +188,7 @@ export async function createApp(): Promise<express.Application> {
   app.use('/api/v1/mobile', mobileSyncRouter)
 
   // ── 12. GraphQL ──────────────────────────────────────────────
-  const apollo = new ApolloServer({ typeDefs, resolvers })
+  const apollo = new ApolloServer({ typeDefs, resolvers, plugins: [permissionProbePlugin()] })
   await apollo.start()
 
   app.use(
