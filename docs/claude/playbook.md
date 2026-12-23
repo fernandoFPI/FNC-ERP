@@ -6429,3 +6429,34 @@ Tests: `services/gateway/tests/project-change-log.test.ts` (28, real Postgres th
     (3); mutation-checked, every safeguard undone in turn (each source column and its order, the payment-id and fallback matching, the
     helper's existence check, order and empty case, the depreciation line). Needs migration 362 on dev AND test, the worker, projects,
     rental and gateway restarted (#9, #19). Related to #14 (a test that cannot see the bug unless the data has two people), #48 and #187.
+
+201. **A quote written into the product's own Cost makes every reader of that Cost believe the stock is worth the quote.**
+    "The store price changes to the market price while the PO is not approved or bought yet", for stock-covered lines. Both
+    market-pricing mutations (`submitRequisitionMarketPricing`, and the whole-flow `submitPOMarketPricing`) called
+    `recordProductCostChange` for every priced line, so the vendor's QUOTE became `products.standard_cost` the moment market
+    pricing was submitted, before anything was approved, ordered or received. Two readers copy that Cost as if it were what the
+    stock costs: the inventory check (`confirmRequisitionInventoryCheck` copies it into `po_lines.store_price`) and the
+    "Inventory cost" column (live until approval, frozen only at approval, #152). NF-REQ-2026-0292 line 4: product Cost 1.00 USD,
+    quoted 1.50, the approver sent it back to the inventory check, the keeper covered all 6 units from stock, and the second
+    confirm copied 1.50 as the store price, so store, market and verified price all read 1.50 while the shelf was valued at 1.00.
+    The design came from `ae60b613` ("cache the market price so the next store pricing can auto-fill") and `5b2a6ac1` (one Cost per
+    product): a quote is the wrong thing to cache as a cost. It had been "fixed" before in pieces (the tolerance gate `e518861d`
+    parks a LARGE jump, #152 freezes the column after approval) but the write itself was never removed, so any quote inside the
+    tolerance, and every quote before approval, still moved the Cost.
+    Production, read-only, 2026-12-23: market pricing had changed 105 products' Cost 159 times in the last 30 days; 137 products
+    (Factory 131, Al Watanyia 4, Yakam 2) have a CURRENT Cost whose latest history row is a market-pricing quote, 120 of them hold stock,
+    and 14 open requisition stock lines carry a store price copied from such a Cost. Of the 137, 93 have no real cost event logged at all
+    (the Cost is only ever a quote), 36 differ from the last real cost event (receipt, adjustment, correction, manual edit).
+    Fix: market pricing keeps the quote on the LINE (`market_price`, `unit_price`, `total_price`, `currency_code`) and no longer
+    touches `products.standard_cost`, `cost_currency` or `product_cost_history` (both the requisition and the PO path). The product
+    Cost now changes only on a real event: a Store In receipt, a stock adjustment, a cost correction, a catalog link or a manual
+    edit. Consequence to know: the next requisition's store price comes from the last real cost, not the last quote; a product
+    that was never received or adjusted has no cost (store price 0 until one is set). The old rows stay in the history and keep their
+    labels in Cost History and Cost Approvals.
+    NOT done: the 137 products whose Cost is a quote are not changed by this fix. Which of them to restore (to the last real event,
+    or leave) is a data decision, since 93 have nothing to restore to. How to spot the class: a "cache the last X so the next form can
+    pre-fill it" that writes into a column other screens treat as a fact; grep every `recordProductCostChange(` sourceType and ask
+    "has this actually been paid or received?". Related to #43, #56, #67, #96, #111, #152.
+    Tests: `services/gateway/tests/requisition-pricing.test.ts` (the NF-REQ-2026-0292 sequence end to end: Cost 1.00 USD, quote 1.50,
+    back to inventory check, covered from stock, store price stays 1.00 USD; and no history row), `price-verification-organizer.test.ts`
+    (the PO path). Mutation-checked: the old write put back into each path fails exactly the tests above, files restored byte-identical.

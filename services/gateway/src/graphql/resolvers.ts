@@ -31755,10 +31755,10 @@ export const resolvers = {
         // The invoice and its lines as they are right now, for the Activity tab's "what changed" (playbook #199). The row is
         // locked so two edits at once each compare with what the other left.
         const beforeRow = (
-          await client.query(`SELECT * FROM project_invoices WHERE id=$1 AND company_id=$2 FOR UPDATE`, [
-            args.id,
-            auth.companyId,
-          ])
+          await client.query(
+            `SELECT * FROM project_invoices WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+            [args.id, auth.companyId],
+          )
         ).rows[0] as Record<string, unknown> | undefined
         const linesBefore = await client.query(
           `SELECT id, description, qty, unit_cost, uom FROM project_invoice_lines WHERE invoice_id=$1 ORDER BY line_number`,
@@ -38903,36 +38903,17 @@ const phase5MutationResolvers = {
       for (const lp of args.linePrices ?? []) {
         // No fx_rate_to_base — currency_code becomes this line's one real
         // currency here, full stop, never converted.
-        const updated = await client.query<{ product_id: string | null }>(
+        // The quote stays on the LINE (market_price). It is deliberately NOT written into the
+        // product's own Cost: nothing has been approved or bought yet, and every reader of
+        // products.standard_cost (the inventory check's store price, the Inventory cost column
+        // before approval) would take a quote for what the stock costs (playbook #201).
+        await client.query(
           `UPDATE po_lines SET unit_price=$1, market_price=$1, market_price_currency=$2, vendor_quote_ref=$3,
              currency_code=$2,
              total_price = ${toPurchaseTotalSql({ price: '$1' })}
-           WHERE id=$4 AND requisition_id=$5
-           RETURNING product_id`,
+           WHERE id=$4 AND requisition_id=$5`,
           [lp.marketPrice, lp.currencyCode, lp.vendorQuoteRef ?? null, lp.lineId, args.id],
         )
-        // Same product-level cost as submitPOMarketPricing — read back by
-        // confirmRequisitionInventoryCheck's own store-pricing auto-fill
-        // for the next requisition/PO needing this product.
-        const productId = updated.rows[0]?.product_id
-        if (productId && lp.marketPrice > 0) {
-          // This pricing round's product_cost_history source_label — a
-          // cheap PK lookup, fine to repeat per line rather than share a
-          // variable declared far above this loop.
-          const reqNumberRow = await client.query<{ requisition_number: string }>(
-            `SELECT requisition_number FROM requisitions WHERE id=$1`,
-            [args.id],
-          )
-          await recordProductCostChange(client, {
-            productId,
-            newCost: lp.marketPrice,
-            currencyCode: lp.currencyCode,
-            sourceType: 'requisition_market_pricing',
-            sourceId: args.id,
-            sourceLabel: reqNumberRow.rows[0]?.requisition_number ?? null,
-            userId: auth.userId,
-          })
-        }
       }
       if (empId && side === 'PROCUREMENT')
         await client.query(`UPDATE requisitions SET procurement_officer_id=$1 WHERE id=$2`, [
@@ -43412,9 +43393,8 @@ const phase5MutationResolvers = {
       // quote), so this is where currency_code — dead weight before this point,
       // frozen at its creation-time default — finally becomes live, alongside the
       // rate used to convert it into the PO's base currency for recalcPO.
-      // po_number doubles as this pricing round's product_cost_history source_label.
-      const poRes = await client.query<{ base_currency_code: string; po_number: string }>(
-        `SELECT base_currency_code, po_number FROM purchase_orders WHERE id=$1`,
+      const poRes = await client.query<{ base_currency_code: string }>(
+        `SELECT base_currency_code FROM purchase_orders WHERE id=$1`,
         [args.id],
       )
       const baseCurrencyCode = poRes.rows[0]?.base_currency_code ?? 'IQD'
@@ -43428,12 +43408,13 @@ const phase5MutationResolvers = {
         // Total is market price x the full qty_ordered, regardless of how much
         // of it is coming from stock — store_price is a record only and never
         // factors into the total (see submitPOStorePricing).
-        const updated = await client.query<{ product_id: string | null }>(
+        // The quote stays on the line. It is NOT written into the product's own Cost (playbook
+        // #201): a quote is not what the stock costs, and the store-price auto-fill reads that Cost.
+        await client.query(
           `UPDATE po_lines SET unit_price=$1, market_price=$1, market_price_currency=$2, vendor_quote_ref=$3,
              currency_code=$2, fx_rate_to_base=$6,
              total_price = qty_ordered * $1
-           WHERE id=$4 AND po_id=$5
-           RETURNING product_id`,
+           WHERE id=$4 AND po_id=$5`,
           [
             lp.marketPrice,
             lp.currencyCode,
@@ -43443,21 +43424,6 @@ const phase5MutationResolvers = {
             fxRateToBase,
           ],
         )
-        // Cache this real, vendor-quoted price+currency on the product itself —
-        // confirmPOInventoryCheck's auto-fill of Store Pricing reads it back for
-        // the next PO that needs this product, instead of guessing a currency.
-        const productId = updated.rows[0]?.product_id
-        if (productId && lp.marketPrice > 0) {
-          await recordProductCostChange(client, {
-            productId,
-            newCost: lp.marketPrice,
-            currencyCode: lp.currencyCode,
-            sourceType: 'po_market_pricing',
-            sourceId: args.id,
-            sourceLabel: poRes.rows[0]?.po_number ?? null,
-            userId: auth.userId,
-          })
-        }
       }
       if (args.vendorId)
         await client.query(`UPDATE purchase_orders SET vendor_id=$1 WHERE id=$2`, [
@@ -47591,16 +47557,17 @@ Object.assign(resolvers.Mutation, {
     if (['issued', 'paid', 'void', 'cancelled'].includes(status))
       throw new Error('Cannot change bank account on an issued invoice')
     const bankAuth = ctx.auth
-    const oldBankId = ((inv.rows[0] as Record<string, unknown>).bank_account_id as string | null) ?? null
+    const oldBankId =
+      ((inv.rows[0] as Record<string, unknown>).bank_account_id as string | null) ?? null
     const newBankId = args.bankAccountId ?? null
     // The change and its history row go together (playbook #199, #48). Choosing what is already chosen writes nothing.
     await withTransaction(
       { companyId: bankAuth.companyId, userId: bankAuth.userId, role: bankAuth.role },
       async (client) => {
-        await client.query(`UPDATE project_invoices SET bank_account_id=$2, updated_at=NOW() WHERE id=$1`, [
-          args.invoiceId,
-          newBankId,
-        ])
+        await client.query(
+          `UPDATE project_invoices SET bank_account_id=$2, updated_at=NOW() WHERE id=$1`,
+          [args.invoiceId, newBankId],
+        )
         if (oldBankId === newBankId) return
         // the label is kept in the row, so the history still reads right after the account is renamed or removed
         const labelOf = async (bankId: string | null): Promise<string | null> => {
@@ -47651,10 +47618,10 @@ Object.assign(resolvers.Mutation, {
     await withTransaction(
       { companyId: typeAuth.companyId, userId: typeAuth.userId, role: typeAuth.role },
       async (client) => {
-        await client.query(`UPDATE project_invoices SET payment_type=$2, updated_at=NOW() WHERE id=$1`, [
-          args.invoiceId,
-          args.paymentType,
-        ])
+        await client.query(
+          `UPDATE project_invoices SET payment_type=$2, updated_at=NOW() WHERE id=$1`,
+          [args.invoiceId, args.paymentType],
+        )
         if (oldType === args.paymentType) return
         await client.query(
           `INSERT INTO audit_log (user_id, company_id, action, table_name, record_id, old_values, new_values)
