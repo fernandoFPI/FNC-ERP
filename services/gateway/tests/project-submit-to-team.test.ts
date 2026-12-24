@@ -1,5 +1,5 @@
-// Start Scope Review (playbook #191): the tender schedule (site visit day and question deadline day) is REQUIRED and
-// travels with the move from Client Enquiry to Scope Review, in one call, under the move's own permission. Real
+// Start Scope Review (playbook #191, #202): the tender schedule (site visit day and question deadline day) is OPTIONAL again
+// (Skip) and, when given, travels with the move from Client Enquiry to Scope Review, in one call, under the move's own permission. Real
 // Postgres through the real ApolloServer schema, with the selection set the web sends.
 import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest'
 import { ApolloServer } from '@apollo/server'
@@ -185,13 +185,15 @@ describe('the schedule rule alone', () => {
     expect(planTenderSchedule({ siteVisitDate: '' }, { siteVisitDate: '2026-12-01', questionDate: '2026-12-05' })).toMatchObject({
       site_visit_date: '2026-12-01',
     })
-    expect(() => planTenderSchedule({ siteVisitDate: '', questionDate: '2026-12-05' }, none)).toThrow('site visit date')
+    // an empty day with nothing stored is simply not in the plan: nothing is written for it
+    expect(planTenderSchedule({ siteVisitDate: '', questionDate: '2026-12-05' }, none)).toEqual({ question_date: '2026-12-05' })
   })
 
-  it('refuses when either day is missing everywhere, naming it', () => {
-    expect(() => planTenderSchedule({}, none)).toThrow('Set the site visit date')
-    expect(() => planTenderSchedule({ siteVisitDate: '2026-12-20' }, none)).toThrow('Set the question deadline date')
-    expect(() => planTenderSchedule({ questionDate: '2026-12-20' }, none)).toThrow('Set the site visit date')
+  it('accepts a day that is missing everywhere: the plan holds only the days that exist', () => {
+    expect(planTenderSchedule({}, none)).toEqual({})
+    expect(planTenderSchedule({ siteVisitDate: '2026-12-20' }, none)).toEqual({ site_visit_date: '2026-12-20' })
+    expect(planTenderSchedule({ questionDate: '2026-12-20' }, none)).toEqual({ question_date: '2026-12-20' })
+    expect(planTenderSchedule({}, { siteVisitDate: '2026-12-01', questionDate: null })).toEqual({ site_visit_date: '2026-12-01' })
   })
 
   it('refuses an impossible or oddly formatted day, and a bad time', () => {
@@ -261,18 +263,19 @@ describe('submitToTeam', () => {
     expect((await dbRow()).visit_time).toBeNull()
   })
 
-  it('refuses with no days anywhere, naming what is missing, and changes nothing', async () => {
+  it('Skip: starts Scope Review with no days anywhere and saves no schedule', async () => {
     const r = await start('bidder')
-    expect(r.error).toContain('Set the site visit date')
-    expect(await dbRow()).toMatchObject({ status: 'pending', lifecycle_phase: 'enquiry', visit: null, question: null })
-    expect(await historyCount()).toBe(0)
+    expect(r.error).toBeUndefined()
+    expect(r.data!.submitToTeam).toMatchObject({ status: 'ongoing', lifecyclePhase: 'scope_review' })
+    expect(await dbRow()).toMatchObject({ status: 'ongoing', lifecycle_phase: 'scope_review', visit: null, question: null, visit_time: null, question_time: null })
+    expect(await historyCount()).toBe(1)
   })
 
-  it('refuses with only one day, and saves nothing of what was given', async () => {
+  it('with only one day, starts Scope Review and saves just that day', async () => {
     const r = await start('bidder', { siteVisitDate: '2026-12-20' })
-    expect(r.error).toContain('Set the question deadline date')
-    expect(await dbRow()).toMatchObject({ status: 'pending', lifecycle_phase: 'enquiry', visit: null, question: null })
-    expect(await historyCount()).toBe(0)
+    expect(r.error).toBeUndefined()
+    expect(await dbRow()).toMatchObject({ status: 'ongoing', lifecycle_phase: 'scope_review', visit: '2026-12-20', question: null })
+    expect(await historyCount()).toBe(1)
   })
 
   it('refuses an impossible day or a bad time, leaving the days and the status untouched', async () => {

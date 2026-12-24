@@ -9,7 +9,6 @@ import { Input } from '../ui/Input'
 import {
   readDismissedCount,
   shouldAskTeamReady,
-  tenderScheduleMissing,
   tenderScheduleVariables,
   timeBoxValue,
   writeDismissedCount,
@@ -35,9 +34,9 @@ interface Props {
 
 /**
  * On the Team tab, while the project is still in Client Enquiry and somebody is on the team: asks whether the
- * team assignment is done and ready. "Yes" asks for the tender schedule (both days required) and starts Scope
+ * team assignment is done and ready. "Yes" offers the tender schedule (every part optional, or Skip) and starts Scope
  * Review; "Not yet" waits quietly until another member is added. The manual Start Scope Review button stays as the
- * fallback. The server is the authority on every rule (permission, status, the two days).
+ * fallback. The server is the authority on every rule (permission, status, the dates).
  */
 export function TeamReadyPrompt({
   projectId,
@@ -65,7 +64,6 @@ export function TeamReadyPrompt({
   if (!shouldAskTeamReady({ status, phase, teamCount, canAct, dismissedAtCount: dismissedAt }))
     return null
 
-  const missing = tenderScheduleMissing(form)
   const set = (k: keyof TenderScheduleForm) => (e: React.ChangeEvent<HTMLInputElement>) => {
     setForm((f) => ({ ...f, [k]: e.target.value }))
   }
@@ -76,11 +74,14 @@ export function TeamReadyPrompt({
     setAsking(false)
   }
 
-  const start = async () => {
-    if (missing.length > 0 || saving) return
+  // Skip starts Scope Review without sending any of the schedule.
+  const start = async (skip: boolean) => {
+    if (saving) return
     setSaving(true)
     try {
-      await submitToTeam({ variables: { id: projectId, ...tenderScheduleVariables(form) } })
+      await submitToTeam({
+        variables: { id: projectId, ...(skip ? {} : tenderScheduleVariables(form)) },
+      })
       onStarted()
     } catch (err) {
       addToast({ type: 'error', message: err instanceof Error ? err.message : String(err) })
@@ -130,7 +131,7 @@ export function TeamReadyPrompt({
           >
             <Input
               field
-              label={`${t('proj.statusBar.siteVisitDate')} *`}
+              label={t('proj.statusBar.siteVisitDate')}
               type="date"
               value={form.siteVisitDate}
               onChange={set('siteVisitDate')}
@@ -144,7 +145,7 @@ export function TeamReadyPrompt({
             />
             <Input
               field
-              label={`${t('proj.statusBar.questionDeadlineDate')} *`}
+              label={t('proj.statusBar.questionDeadlineDate')}
               type="date"
               value={form.questionDate}
               onChange={set('questionDate')}
@@ -157,24 +158,19 @@ export function TeamReadyPrompt({
               onChange={set('questionTime')}
             />
           </div>
-          {missing.length > 0 && (
-            <div style={{ fontSize: 12, color: theme.warning }}>
-              {t('proj.statusBar.scheduleRequired')}
-            </div>
-          )}
         </div>
       )}
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         {asking ? (
-          <ActionButton
-            variant="solid"
-            loading={saving}
-            disabled={missing.length > 0}
-            onClick={() => void start()}
-          >
-            {t('proj.detail.teamReadyConfirm')}
-          </ActionButton>
+          <>
+            <ActionButton variant="solid" loading={saving} onClick={() => void start(false)}>
+              {t('proj.detail.teamReadyConfirm')}
+            </ActionButton>
+            <ActionButton variant="outline" disabled={saving} onClick={() => void start(true)}>
+              {t('proj.statusBar.skip')}
+            </ActionButton>
+          </>
         ) : (
           <ActionButton
             variant="solid"

@@ -6460,3 +6460,32 @@ Tests: `services/gateway/tests/project-change-log.test.ts` (28, real Postgres th
     Tests: `services/gateway/tests/requisition-pricing.test.ts` (the NF-REQ-2026-0292 sequence end to end: Cost 1.00 USD, quote 1.50,
     back to inventory check, covered from stock, store price stays 1.00 USD; and no history row), `price-verification-organizer.test.ts`
     (the PO path). Mutation-checked: the old write put back into each path fails exactly the tests above, files restored byte-identical.
+
+202. **Making a field required removed the way out, and the person who needed it had no dates to give: Skip is back.**
+    Playbook #191 (commit `99f0994f`, 21 Dec 2026) made the tender schedule (site visit date and question deadline date)
+    REQUIRED to start Scope Review, took the **Skip** button out of the Start Scope Review dialog and made the server refuse the
+    move naming a missing day. On 24 Dec a user opened NY-RFQ-2026-0100 (Client Enquiry), pressed Start Scope Review, found two
+    empty date boxes, read "The site visit date and the question deadline date are required" as an error and asked "we used to
+    have a skip option, did we remove it?". They did not have the dates yet and wanted the project to move. The user's decision
+    (2026-12-24): bring Skip back. Both days, and both times, are OPTIONAL again, on BOTH ways in.
+    What changed (no migration). Server: `planTenderSchedule` no longer throws for a missing day; its plan holds only the days
+    that are given or already stored, so a missing day is simply not written (the other date and the times behave as before: a time
+    left out stays, an empty one clears it, a given day or time is still validated and a bad one still refuses the move before
+    anything is written). Web: the Start Scope Review dialog (`ProjectStatusBar`) lost its `*` marks, the `required` attributes and
+    the red reminder, Confirm is always ready, and **Skip** sits between Confirm and Cancel (the same button the award dialog has);
+    the Team tab's "is the team ready?" prompt (`TeamReadyPrompt`) got the same: no required marks, Start always ready, a Skip.
+    Skip starts Scope Review with the project id alone and discards anything typed in the boxes; Confirm sends only what was typed
+    (`tenderScheduleVariables` leaves an empty box out). `tenderScheduleMissing`, its type and the `scheduleRequired` text (en, ar)
+    were removed with their last users.
+    How to spot the class: a gate that was made mandatory to get data, with no answer for "I do not have it yet"; a validation
+    message the person reads as a fault (a plain sentence under empty boxes looks like an error); two screens (here the button's
+    dialog and the Team tab prompt) and the server all carrying the same rule, so a reversal has to touch all of them. The user
+    did not know the dialog was a required step: when a step blocks, say what to do and what Skip would mean.
+    Not changed: the tender-bid dialog's own Skip and the award dialog's Skip never went away. Nothing downstream was found that
+    needs the two dates (the columns were nullable all along); a project started without them simply shows no site visit or
+    question deadline until someone edits the project.
+    Tests: `services/gateway/tests/project-submit-to-team.test.ts` (real Postgres through the real schema: the rule alone, Skip
+    with no days anywhere, one day only, every other case unchanged), web `ProjectStatusBarStartScope.test.tsx`,
+    `TeamReadyPrompt.test.tsx`, `lib/__tests__/tenderSchedule.test.ts`. Mutation-checked: 7 (each Skip still sending the typed
+    schedule, the Team-tab Skip, the empty day sent, the trim, each day required again on the server), all killed. Not verified in
+    a browser or in Arabic on the real page. Related to #191, #190, #139.

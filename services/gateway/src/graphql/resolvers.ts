@@ -20659,8 +20659,9 @@ export const resolvers = {
     },
 
     // Start Scope Review (the button, and the "is the team ready?" question on the Team tab). The tender schedule
-    // (site visit day and question deadline day) is required and travels WITH the move, under this mutation's own
-    // permission, so it is judged before anything is written and a refusal leaves the project where it was.
+    // (site visit day and question deadline day, and their times) is optional again (playbook #202) and, when given,
+    // travels WITH the move, under this mutation's own permission, so it is judged before anything is written and a
+    // refusal leaves the project where it was.
     submitToTeam: async (
       _: unknown,
       args: {

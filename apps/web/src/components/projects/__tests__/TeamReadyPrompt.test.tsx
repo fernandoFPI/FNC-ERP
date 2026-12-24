@@ -1,6 +1,6 @@
-// The "is the team assignment done and ready?" question on the Team tab (playbook #191). Asked while the project is
-// still in Client Enquiry and someone is on the team; Yes asks for the tender schedule (both days required) and starts
-// Scope Review; Not yet waits until another member is added.
+// The "is the team assignment done and ready?" question on the Team tab (playbook #191, #202). Asked while the project is
+// still in Client Enquiry and someone is on the team; Yes offers the tender schedule (every part optional, or Skip) and
+// starts Scope Review; Not yet waits until another member is added.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import type * as ApolloClientModule from '@apollo/client'
@@ -59,6 +59,7 @@ const type = (label: RegExp, value: string) => {
 const yes = () => screen.getByRole('button', { name: 'Yes, start Scope Review' })
 const startBtn = () => screen.getByRole('button', { name: 'Start Scope Review' })
 const notYet = () => screen.getByRole('button', { name: 'Not yet' })
+const skipBtn = () => screen.getByRole('button', { name: 'Skip' })
 const toasts = () => useToastStore.getState().toasts.map((t) => t.message)
 function lastCall(): { variables: Record<string, unknown> } {
   const arg = submit.mock.calls.at(-1) as unknown[] | undefined
@@ -100,21 +101,68 @@ describe('Yes', () => {
     renderPrompt()
     fireEvent.click(yes())
     expect(screen.getByTestId('team-ready-schedule')).toBeInTheDocument()
-    expect(screen.getByText('Site Visit Date *')).toBeInTheDocument()
-    expect(screen.getByText('Question Deadline Date *')).toBeInTheDocument()
+    expect(screen.getByText('Site Visit Date')).toBeInTheDocument()
+    expect(screen.getByText('Question Deadline Date')).toBeInTheDocument()
     expect(submit).not.toHaveBeenCalled()
   })
 
-  it('holds Start back, and says why, until both days are set', () => {
+  it('marks nothing as required: Start is ready with no days, and Skip is offered', () => {
     renderPrompt()
     fireEvent.click(yes())
-    expect(startBtn()).toBeDisabled()
-    expect(screen.getByText(/are required/)).toBeInTheDocument()
-    type(/^Site Visit Date/, '2026-12-20')
-    expect(startBtn()).toBeDisabled()
-    type(/^Question Deadline Date/, '2026-12-28')
-    expect(startBtn()).toBeEnabled()
+    expect(screen.queryByText(/\*/)).toBeNull()
     expect(screen.queryByText(/are required/)).toBeNull()
+    expect(startBtn()).toBeEnabled()
+    expect(skipBtn()).toBeEnabled()
+    type(/^Site Visit Date/, '2026-12-20')
+    expect(startBtn()).toBeEnabled()
+  })
+
+  it('Skip starts Scope Review with the id alone, even when days were typed, then tells the page', async () => {
+    const { props } = renderPrompt()
+    fireEvent.click(yes())
+    type(/^Site Visit Date/, '2026-12-20')
+    type(/^Question Deadline Date/, '2026-12-28')
+    fireEvent.click(skipBtn())
+    await waitFor(() => {
+      expect(submit).toHaveBeenCalledTimes(1)
+    })
+    expect(lastCall().variables).toEqual({ id: 'p-1' })
+    await waitFor(() => {
+      expect(props.onStarted).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  it('Start with nothing typed sends the id alone; with one day it sends just that day', async () => {
+    renderPrompt()
+    fireEvent.click(yes())
+    fireEvent.click(startBtn())
+    await waitFor(() => {
+      expect(submit).toHaveBeenCalledTimes(1)
+    })
+    expect(lastCall().variables).toEqual({ id: 'p-1' })
+  })
+
+  it('Start with one day typed sends just that day', async () => {
+    renderPrompt()
+    fireEvent.click(yes())
+    type(/^Site Visit Date/, '2026-12-20')
+    fireEvent.click(startBtn())
+    await waitFor(() => {
+      expect(submit).toHaveBeenCalledTimes(1)
+    })
+    expect(lastCall().variables).toEqual({ id: 'p-1', siteVisitDate: '2026-12-20' })
+  })
+
+  it("Skip shows the server's refusal, stays open and does not tell the page it started", async () => {
+    submit.mockRejectedValueOnce(new Error('Requires edit access to projects.bidding.edit'))
+    const { props } = renderPrompt()
+    fireEvent.click(yes())
+    fireEvent.click(skipBtn())
+    await waitFor(() => {
+      expect(toasts()).toContain('Requires edit access to projects.bidding.edit')
+    })
+    expect(props.onStarted).not.toHaveBeenCalled()
+    expect(prompt()).not.toBeNull()
   })
 
   it('is ready at once when the project already has both days, and shows them', () => {
