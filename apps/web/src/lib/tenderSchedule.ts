@@ -1,6 +1,6 @@
-// The tender schedule asked for when a project moves from Client Enquiry to Scope Review (playbook #191).
-// The site visit day and the question deadline day are required; the times are optional. The server judges the
-// same rule (services/gateway/src/lib/tenderSchedule.ts) and is the authority; this only keeps the button honest.
+// The tender schedule asked for when a project moves from Client Enquiry to Scope Review (playbook #191, #202).
+// Every part of it is optional: the person may fill it in or Skip it. The server judges the same rule
+// (services/gateway/src/lib/tenderSchedule.ts) and is the authority; this only builds what is sent.
 
 export interface TenderScheduleForm {
   siteVisitDate: string
@@ -9,22 +9,14 @@ export interface TenderScheduleForm {
   questionTime: string
 }
 
-export type TenderScheduleField = 'siteVisitDate' | 'questionDate'
-
-/** Which of the two required days are still empty (a day of spaces counts as empty). */
-export function tenderScheduleMissing(f: TenderScheduleForm): TenderScheduleField[] {
-  const missing: TenderScheduleField[] = []
-  if (!f.siteVisitDate.trim()) missing.push('siteVisitDate')
-  if (!f.questionDate.trim()) missing.push('questionDate')
-  return missing
-}
-
-/** The arguments of `submitToTeam`: both days always, a time only when one was typed (an empty box leaves it as it was). */
+/**
+ * The arguments of `submitToTeam` besides the project id: only what was typed. An empty day or time (a box of spaces
+ * counts as empty) is left out, so the server leaves that column as it was. Skip sends none of it.
+ */
 export function tenderScheduleVariables(f: TenderScheduleForm): Record<string, string> {
-  const v: Record<string, string> = {
-    siteVisitDate: f.siteVisitDate.trim(),
-    questionDate: f.questionDate.trim(),
-  }
+  const v: Record<string, string> = {}
+  if (f.siteVisitDate.trim()) v.siteVisitDate = f.siteVisitDate.trim()
+  if (f.questionDate.trim()) v.questionDate = f.questionDate.trim()
   if (f.siteVisitTime.trim()) v.siteVisitTime = f.siteVisitTime.trim()
   if (f.questionTime.trim()) v.questionTime = f.questionTime.trim()
   return v

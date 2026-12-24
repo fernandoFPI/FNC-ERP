@@ -6696,7 +6696,6 @@
     "statusBar": {
       "advanceToBidding": "Advance to Bidding",
       "beforeStartingConfirmTheTenderSchedule": "Before starting — confirm the tender schedule",
-      "scheduleRequired": "The site visit date and the question deadline date are required.",
       "cancel": "Cancel",
       "cancelProject": "Cancel Project",
       "cancelled": "Cancelled",

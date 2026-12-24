@@ -1,8 +1,8 @@
-// The tender schedule asked for when a project moves from Client Enquiry to Scope Review (playbook #191):
-// the site visit day and the day clients' questions are due are REQUIRED (the times are optional). They can be
-// typed in the same call that moves the project, or already be on the project (the New RFQ form has them), but at
-// least a stored or a given day must exist for each. One function, so the "Start Scope Review" button and the
-// team-ready question judge the same rule, and it runs BEFORE anything is written.
+// The tender schedule asked for when a project moves from Client Enquiry to Scope Review (playbook #191, #202):
+// the site visit day, the day clients' questions are due and the two times are all OPTIONAL again (the person may
+// Skip them). A day or time that is given is checked and saved in the same call that moves the project; one that is
+// left out stays as it was (the New RFQ form can already have set it). One function, so the "Start Scope Review"
+// button and the team-ready question judge the same rule, and it runs BEFORE anything is written.
 import { dayText, parseProjectDay } from './projectBidPricing.js'
 
 export interface TenderScheduleArgs {
@@ -17,10 +17,10 @@ export interface TenderScheduleStored {
   questionDate: unknown
 }
 
-/** `undefined` leaves a column alone, a string sets it (the plan only ever holds real, validated values). */
+/** A key that is absent leaves its column alone, a string sets it (the plan only ever holds real, validated values). */
 export interface TenderSchedulePlan {
-  site_visit_date: string
-  question_date: string
+  site_visit_date?: string
+  question_date?: string
   site_visit_time?: string | null
   question_time?: string | null
 }
@@ -42,10 +42,9 @@ export function planTenderSchedule(
   const question = given(args.questionDate)
     ? parseProjectDay(args.questionDate, 'The question deadline date')
     : dayText(stored.questionDate)
-  if (!visit) throw new Error('Set the site visit date before starting scope review')
-  if (!question) throw new Error('Set the question deadline date before starting scope review')
-
-  const plan: TenderSchedulePlan = { site_visit_date: visit, question_date: question }
+  const plan: TenderSchedulePlan = {}
+  if (visit) plan.site_visit_date = visit
+  if (question) plan.question_date = question
   if (args.siteVisitTime !== undefined)
     plan.site_visit_time = parseTime(args.siteVisitTime, 'The site visit time')
   if (args.questionTime !== undefined)

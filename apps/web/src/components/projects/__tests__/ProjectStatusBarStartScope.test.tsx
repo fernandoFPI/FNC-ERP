@@ -1,5 +1,5 @@
-// Start Scope Review (playbook #191): the site visit day and the question deadline day are REQUIRED, there is no Skip,
-// and they travel with the move in one submitToTeam call (no separate project update first).
+// Start Scope Review (playbook #191, #202): the site visit day and the question deadline day are OPTIONAL, with a Skip,
+// and what was typed travels with the move in one submitToTeam call (no separate project update first).
 import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import type * as ApolloClientModule from '@apollo/client'
@@ -62,6 +62,7 @@ const type = (label: RegExp, value: string) => {
   fireEvent.change(box(label), { target: { value } })
 }
 const confirm = () => screen.getByRole('button', { name: /Confirm & Start Scope Review/ })
+const skip = () => screen.getByRole('button', { name: 'Skip' })
 function firstArg(m: Mock): { variables: Record<string, unknown> } {
   const arg = (m.mock.calls as unknown[][]).at(0)?.at(0) as
     | { variables: Record<string, unknown> }
@@ -84,27 +85,61 @@ describe('Start Scope Review asks for the tender schedule', () => {
     expect(submit()).not.toHaveBeenCalled()
   })
 
-  it('marks both days as required and has no Skip', () => {
+  it('marks nothing as required and offers Skip beside Confirm and Cancel', () => {
     renderBar()
     open()
-    expect(screen.getByText('Site Visit Date *')).toBeInTheDocument()
-    expect(screen.getByText('Question Deadline Date *')).toBeInTheDocument()
-    expect(screen.queryByText('Site Visit Time *')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Skip' })).not.toBeInTheDocument()
+    expect(screen.getByText('Site Visit Date')).toBeInTheDocument()
+    expect(screen.getByText('Question Deadline Date')).toBeInTheDocument()
+    expect(screen.queryByText(/\*/)).not.toBeInTheDocument()
+    expect(box(/^Site Visit Date/)).not.toBeRequired()
+    expect(box(/^Question Deadline Date/)).not.toBeRequired()
+    expect(skip()).toBeEnabled()
+    expect(screen.queryByTestId('schedule-required')).not.toBeInTheDocument()
   })
 
-  it('holds Confirm back, and says why, until both days are typed', () => {
+  it('keeps Confirm ready with no days typed', () => {
     renderBar()
     open()
-    expect(confirm()).toBeDisabled()
-    expect(screen.getByTestId('schedule-required')).toHaveTextContent('are required')
-    type(/^Site Visit Date/, '2026-12-20')
-    expect(confirm()).toBeDisabled()
-    type(/^Question Deadline Date/, '2026-12-28')
     expect(confirm()).toBeEnabled()
-    expect(screen.queryByTestId('schedule-required')).not.toBeInTheDocument()
-    type(/^Site Visit Date/, '')
-    expect(confirm()).toBeDisabled()
+    type(/^Site Visit Date/, '2026-12-20')
+    expect(confirm()).toBeEnabled()
+  })
+
+  it('Skip starts Scope Review with the id alone, even when days were typed, and reports the move', async () => {
+    const { onTransitioned } = renderBar()
+    open()
+    type(/^Site Visit Date/, '2026-12-20')
+    type(/^Question Deadline Date/, '2026-12-28')
+    fireEvent.click(skip())
+    await waitFor(() => {
+      expect(submit()).toHaveBeenCalledTimes(1)
+    })
+    expect(firstArg(submit()).variables).toEqual({ id: 'p-1' })
+    expect(updateProject()).not.toHaveBeenCalled()
+    await waitFor(() => {
+      expect(onTransitioned).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  it('Confirm with nothing typed starts Scope Review with the id alone', async () => {
+    renderBar()
+    open()
+    fireEvent.click(confirm())
+    await waitFor(() => {
+      expect(submit()).toHaveBeenCalledTimes(1)
+    })
+    expect(firstArg(submit()).variables).toEqual({ id: 'p-1' })
+  })
+
+  it('Confirm with one day typed sends just that day', async () => {
+    renderBar()
+    open()
+    type(/^Question Deadline Date/, '2026-12-28')
+    fireEvent.click(confirm())
+    await waitFor(() => {
+      expect(submit()).toHaveBeenCalledTimes(1)
+    })
+    expect(firstArg(submit()).variables).toEqual({ id: 'p-1', questionDate: '2026-12-28' })
   })
 
   it('opens with the days the project already has, so Confirm is ready', () => {
@@ -158,6 +193,17 @@ describe('Start Scope Review asks for the tender schedule', () => {
       siteVisitTime: '09:30',
       questionTime: '17:00',
     })
+  })
+
+  it("Skip shows the server's refusal and does not report the project as moved", async () => {
+    submit().mockRejectedValueOnce(new Error('Requires edit access to projects.bidding.edit'))
+    const { onTransitioned } = renderBar()
+    open()
+    fireEvent.click(skip())
+    await waitFor(() => {
+      expect(toasts()).toContain('Requires edit access to projects.bidding.edit')
+    })
+    expect(onTransitioned).not.toHaveBeenCalled()
   })
 
   it("shows the server's refusal and does not report the project as moved", async () => {

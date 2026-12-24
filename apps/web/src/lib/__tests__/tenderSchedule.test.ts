@@ -3,7 +3,6 @@ import {
   readDismissedCount,
   shouldAskTeamReady,
   teamReadyStorageKey,
-  tenderScheduleMissing,
   tenderScheduleVariables,
   timeBoxValue,
   writeDismissedCount,
@@ -22,26 +21,26 @@ const form = (
   ...over,
 })
 
-describe('the required days', () => {
-  it('lists the empty ones, a day of spaces counting as empty', () => {
-    expect(tenderScheduleMissing(form())).toEqual(['siteVisitDate', 'questionDate'])
-    expect(tenderScheduleMissing(form({ siteVisitDate: '2026-12-20' }))).toEqual(['questionDate'])
-    expect(tenderScheduleMissing(form({ questionDate: '2026-12-28' }))).toEqual(['siteVisitDate'])
+describe('the optional schedule', () => {
+  it('sends nothing for an empty form, and nothing for a box of spaces', () => {
+    expect(tenderScheduleVariables(form())).toEqual({})
     expect(
-      tenderScheduleMissing(form({ siteVisitDate: '   ', questionDate: '2026-12-28' })),
-    ).toEqual(['siteVisitDate'])
-    expect(
-      tenderScheduleMissing(form({ siteVisitDate: '2026-12-20', questionDate: '2026-12-28' })),
-    ).toEqual([])
+      tenderScheduleVariables(
+        form({ siteVisitDate: '   ', questionDate: ' ', siteVisitTime: ' ', questionTime: ' ' }),
+      ),
+    ).toEqual({})
   })
 
-  it('the times are never required', () => {
-    expect(
-      tenderScheduleMissing(form({ siteVisitDate: '2026-12-20', questionDate: '2026-12-28' })),
-    ).toHaveLength(0)
+  it('sends only the one day that was typed', () => {
+    expect(tenderScheduleVariables(form({ siteVisitDate: '2026-12-20' }))).toEqual({
+      siteVisitDate: '2026-12-20',
+    })
+    expect(tenderScheduleVariables(form({ questionDate: '2026-12-28' }))).toEqual({
+      questionDate: '2026-12-28',
+    })
   })
 
-  it('sends both days always and a time only when one was typed', () => {
+  it('sends the days that were typed (trimmed) and a time only when one was typed', () => {
     expect(
       tenderScheduleVariables(form({ siteVisitDate: ' 2026-12-20 ', questionDate: '2026-12-28' })),
     ).toEqual({
