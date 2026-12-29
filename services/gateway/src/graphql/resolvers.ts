@@ -44265,14 +44265,17 @@ const phase5MutationResolvers = {
       reqNumber = r.requisition_number
       organizerId = r.organizer_id
       const alreadyHeld = (await heldPurchaseOrdersGW(run, reqId)).length > 0
+      let reopenFromApproval: 'review_approval' | 'pending_approval' | null = null
       if (r.status === 'sourcing') {
         // the first PO of this requisition to come back: the review reopens
       } else if (r.status === 'organizer_review' && alreadyHeld) {
         // another PO of the same requisition was sent back earlier: this one joins the same open review
       } else if ((r.status === 'review_approval' || r.status === 'pending_approval') && alreadyHeld) {
-        throw new Error(
-          `Requisition ${reqNumber} is waiting for a PO Admin's approval of an earlier send-back: wait for that decision, then send this one back`,
-        )
+        // Another PO of the same requisition was sent back and the organizer already submitted his fixes for approval. Sending
+        // this one back withdraws that approval (the organizer's changes are kept) and reopens the review for BOTH orders, so one
+        // resubmission and one approval cover them (playbook #208). The requisition row is locked above, so an approver deciding
+        // at the same moment either goes first (the status is then 'sourcing' and this is the first branch) or finds it reopened.
+        reopenFromApproval = r.status
       } else {
         throw new Error(
           `Requisition ${reqNumber} is in '${r.status}', so purchase order ${poNumber} cannot be sent back to its review now`,
@@ -44390,6 +44393,16 @@ const phase5MutationResolvers = {
           'reopen_review',
           auth,
           `${poNumber}: ${reason}`,
+        )
+      } else if (reopenFromApproval) {
+        await reqTransition(
+          client,
+          reqId,
+          reopenFromApproval,
+          'organizer_review',
+          'reopen_review',
+          auth,
+          `${poNumber}: ${reason}. The approval of the earlier send-back is withdrawn so both orders are corrected in one round`,
         )
       } else {
         await client.query(
