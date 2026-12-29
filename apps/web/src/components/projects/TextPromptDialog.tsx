@@ -79,6 +79,7 @@ export function TextPromptDialog({
               key={f.key}
               field
               label={f.label}
+              ariaLabel={f.label}
               required={f.required}
               placeholder={f.placeholder}
               autoFocus={i === 0}
@@ -93,6 +94,7 @@ export function TextPromptDialog({
               key={f.key}
               field
               label={f.label}
+              ariaLabel={f.label}
               required={f.required}
               placeholder={f.placeholder}
               value={values[f.key] ?? ''}

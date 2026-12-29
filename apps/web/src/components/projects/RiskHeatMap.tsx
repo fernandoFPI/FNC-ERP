@@ -1,5 +1,6 @@
 // The probability-by-impact map of the Risk Register tab: a 5 x 5 grid (rows probability 5 down to 1, columns impact 1 to 5), each cell coloured
-// by the level of its score (lib/riskRegister.ts: the same function the rows and the form banner use) and showing how many risks sit in it.
+// by the level of its position's score (lib/riskRegister.ts `riskLevel`, with the server's cut-offs; a cell is a POSITION, so it never reads a saved
+// risk's level) and showing how many risks sit in it.
 // A click on a cell filters the list to it; a click on the chosen cell lets go. It only draws; the tab keeps the chosen cell.
 
 import { useTranslation } from 'react-i18next'
@@ -43,7 +44,9 @@ export function RiskHeatMap({ counts, selected, onSelect }: Props) {
         padding: '12px 14px',
       }}
     >
-      <h3 style={{ margin: '0 0 8px', fontSize: '13px', fontWeight: 700, color: theme.textPrimary }}>
+      <h3
+        style={{ margin: '0 0 8px', fontSize: '13px', fontWeight: 700, color: theme.textPrimary }}
+      >
         {t('proj.detail.rkMapTitle')}
       </h3>
       <div

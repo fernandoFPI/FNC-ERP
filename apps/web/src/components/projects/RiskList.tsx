@@ -12,7 +12,7 @@ import { TonePill } from './TonePill'
 import { execStatusLabel } from '../../lib/executionSummary'
 import {
   RISK_STATUS_ORDER,
-  riskLevel,
+  effectiveRiskLevel,
   riskLevelTone,
   riskScore,
   riskStatusTone,
@@ -26,6 +26,8 @@ export interface RiskRow {
   owner: string | null
   probability: number
   impact: number
+  /** The server level of the risk; a missing or unknown one falls back to the computed level for this row. */
+  riskLevel?: string | null
   status: string
   reviewDate: string | null
 }
@@ -72,7 +74,7 @@ export function RiskList<R extends RiskRow>({
       {risks.map((r) => {
         const open = expandedId === r.id
         const score = riskScore(r.probability, r.impact)
-        const level = riskLevel(score)
+        const level = effectiveRiskLevel(r)
         const due = r.status === 'open' && !!r.reviewDate && r.reviewDate < today
         const meta = [
           execStatusLabel(r.category),
@@ -83,9 +85,21 @@ export function RiskList<R extends RiskRow>({
           .join(' · ')
         const items = [
           ...(canEdit
-            ? [{ label: t('proj.detail.edit'), onClick: () => { onEdit(r) } }]
+            ? [
+                {
+                  label: t('proj.detail.edit'),
+                  onClick: () => {
+                    onEdit(r)
+                  },
+                },
+              ]
             : []),
-          { label: t('proj.detail.review'), onClick: () => { onReview(r) } },
+          {
+            label: t('proj.detail.review'),
+            onClick: () => {
+              onReview(r)
+            },
+          },
           ...RISK_STATUS_ORDER.filter((s) => s !== r.status).map((s) => ({
             label: moveLabel[s] ?? s,
             onClick: () => {
@@ -150,7 +164,9 @@ export function RiskList<R extends RiskRow>({
               }}
             >
               {!isPhone && (
-                <span style={{ fontFamily: 'monospace', fontSize: '12px', color: theme.accentSolid }}>
+                <span
+                  style={{ fontFamily: 'monospace', fontSize: '12px', color: theme.accentSolid }}
+                >
                   {r.riskNo}
                 </span>
               )}
@@ -197,7 +213,10 @@ export function RiskList<R extends RiskRow>({
                   e.stopPropagation()
                 }}
               >
-                <RowMenu ariaLabel={t('proj.detail.rkRowActions', { name: r.riskNo })} items={items} />
+                <RowMenu
+                  ariaLabel={t('proj.detail.rkRowActions', { name: r.riskNo })}
+                  items={items}
+                />
               </span>
               {isPhone && (
                 <span

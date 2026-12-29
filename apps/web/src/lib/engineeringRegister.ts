@@ -142,10 +142,11 @@ export function splitWorkflowMoves<T extends WorkflowKey>(
   status: string,
   allowed: readonly T[],
 ): { main: T | null; rest: T[] } {
-  const want = MAIN_WORKFLOW_MOVE[status]
+  const want = MAIN_WORKFLOW_MOVE[status] as (typeof MAIN_WORKFLOW_MOVE)[string] | undefined
   const main = want
-    ? (allowed.find((b) => b.action === want.action && (b.issueType ?? '') === (want.issueType ?? '')) ??
-      null)
+    ? (allowed.find(
+        (b) => b.action === want.action && (b.issueType ?? '') === (want.issueType ?? ''),
+      ) ?? null)
     : null
   return { main, rest: allowed.filter((b) => b !== main) }
 }
