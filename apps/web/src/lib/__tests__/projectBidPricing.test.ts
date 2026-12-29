@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {
   MAX_BID_MONEY,
+  amountToReceive,
   draftFromProject,
   parseMoneyText,
   planBidPricingSave,
@@ -180,5 +181,79 @@ describe('planBidPricingSave: only what changed is sent', () => {
 
   it('a bad rate is not an error while the tax is off', () => {
     expect(plan({ whtRatePct: 'abc' }).errors).toEqual({})
+  })
+})
+
+describe('amountToReceive: what the client actually pays', () => {
+  const base = {
+    projectValue: 24440,
+    whtApplies: true,
+    whtScenario: 'client_withholds',
+    whtRate: 0.033,
+  }
+
+  it('is the Bid Price when no withholding tax applies', () => {
+    expect(amountToReceive({ projectValue: 24440, whtApplies: false, whtRate: 0.033 })).toEqual({
+      mode: 'no_wht',
+      bidPrice: 24440,
+      wht: null,
+      ratePct: null,
+      deducted: 0,
+      amount: 24440,
+    })
+  })
+
+  it('is Bid Price minus the tax when the client withholds it (the screenshot: 24,440 at 3.3%)', () => {
+    expect(amountToReceive(base)).toEqual({
+      mode: 'client_withholds',
+      bidPrice: 24440,
+      wht: 806.52,
+      ratePct: '3.3',
+      deducted: 806.52,
+      amount: 23633.48,
+    })
+  })
+
+  it('is the whole Bid Price when the client pays in full and FNC remits the tax later', () => {
+    const r = amountToReceive({ ...base, whtScenario: 'fnc_pays' })
+    expect(r).toMatchObject({ mode: 'fnc_pays', wht: 806.52, deducted: 0, amount: 24440 })
+  })
+
+  it('treats a project with no withholding setting at all as no tax', () => {
+    expect(amountToReceive({ projectValue: 1000, whtRate: 0.03 })).toMatchObject({
+      mode: 'no_wht',
+      amount: 1000,
+    })
+    expect(amountToReceive({ projectValue: 1000, whtApplies: null, whtRate: 0.03 })?.amount).toBe(
+      1000,
+    )
+  })
+
+  it('treats a missing scenario as the client withholding (the form default)', () => {
+    expect(amountToReceive({ ...base, whtScenario: null })?.mode).toBe('client_withholds')
+  })
+
+  it('takes nothing off when the rate is missing or zero', () => {
+    expect(amountToReceive({ ...base, whtRate: null })?.amount).toBe(24440)
+    expect(amountToReceive({ ...base, whtRate: 0 })?.amount).toBe(24440)
+  })
+
+  it('has no figure until a Bid Price above zero is saved', () => {
+    expect(amountToReceive({})).toBeNull()
+    expect(amountToReceive({ projectValue: null })).toBeNull()
+    expect(amountToReceive({ projectValue: 0 })).toBeNull()
+    expect(amountToReceive({ projectValue: Number.NaN })).toBeNull()
+  })
+
+  it('does not leave floating-point noise in the amount (1.1 less 1% is 1.089, not 1.0890000000000002)', () => {
+    expect(amountToReceive({ projectValue: 1.1, whtApplies: true, whtRate: 0.01 })?.amount).toBe(
+      1.089,
+    )
+  })
+
+  it('rounds like the invoice does: the tax of 1,234.57 at 3.3% is 40.7408', () => {
+    const r = amountToReceive({ ...base, projectValue: 1234.57 })
+    expect(r?.wht).toBe(40.7408)
+    expect(r?.amount).toBe(1193.8292)
   })
 })
