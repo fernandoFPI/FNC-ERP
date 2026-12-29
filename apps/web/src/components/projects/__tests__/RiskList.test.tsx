@@ -73,12 +73,40 @@ describe('RiskList: the row', () => {
     expect(row('1')).toHaveTextContent('Schedule · Ali R. · Review 2026-12-01')
   })
 
-  it('shows the level with its score, computed from probability times impact', () => {
-    show([mk('1', { probability: 4, impact: 4 }), mk('2', { probability: 3, impact: 3 }), mk('3', { probability: 2, impact: 2 }), mk('4', { probability: 1, impact: 2 })])
-    expect(row('1')).toHaveTextContent('Critical 16')
-    expect(row('2')).toHaveTextContent('High 9')
-    expect(row('3')).toHaveTextContent('Medium 4')
+  it('shows the score (probability times impact) with the level worked out from it when the risk has no server level', () => {
+    show([
+      mk('1', { probability: 4, impact: 4 }),
+      mk('2', { probability: 3, impact: 3 }),
+      mk('3', { probability: 2, impact: 2 }),
+      mk('4', { probability: 1, impact: 2 }),
+    ])
+    // the server's cut-offs: 17 critical, 10 high, 5 medium
+    expect(row('1')).toHaveTextContent('High 16')
+    expect(row('2')).toHaveTextContent('Medium 9')
+    expect(row('3')).toHaveTextContent('Low 4')
     expect(row('4')).toHaveTextContent('Low 2')
+  })
+
+  it("shows the server's level with the computed score when the risk has one", () => {
+    show([
+      mk('1', { probability: 4, impact: 4, riskLevel: 'critical' }),
+      mk('2', { probability: 5, impact: 5, riskLevel: 'low' }),
+    ])
+    expect(row('1')).toHaveTextContent('Critical 16')
+    expect(row('2')).toHaveTextContent('Low 25')
+    expect(screen.getAllByText(/^Critical 16$/)[0]).toHaveAttribute('data-tone', 'danger')
+    expect(screen.getAllByText(/^Low 25$/)[0]).toHaveAttribute('data-tone', 'success')
+  })
+
+  it('falls back to the computed level for a row whose server level is missing or unknown, and only for that row', () => {
+    show([
+      mk('1', { probability: 3, impact: 4, riskLevel: 'bogus' }),
+      mk('2', { probability: 3, impact: 4, riskLevel: null }),
+      mk('3', { probability: 3, impact: 4, riskLevel: 'low' }),
+    ])
+    expect(row('1')).toHaveTextContent('High 12')
+    expect(row('2')).toHaveTextContent('High 12')
+    expect(row('3')).toHaveTextContent('Low 12')
   })
 
   it('colours the status pill and tags an open risk whose review date has passed', () => {
@@ -100,7 +128,9 @@ describe('RiskList: the row', () => {
     expect(h.onToggle).toHaveBeenLastCalledWith('1')
     fireEvent.keyDown(row('1'), { key: 'Enter' })
     expect(h.onToggle).toHaveBeenCalledTimes(2)
-    fireEvent.keyDown(within(row('1')).getByRole('button', { name: 'Actions for R-01' }), { key: 'Enter' })
+    fireEvent.keyDown(within(row('1')).getByRole('button', { name: 'Actions for R-01' }), {
+      key: 'Enter',
+    })
     expect(h.onToggle).toHaveBeenCalledTimes(2)
   })
 
@@ -128,12 +158,26 @@ describe('RiskList: the menu', () => {
 
   it('leaves out Edit and Delete without the edit right but keeps Review and the status moves', () => {
     show([mk('1')], { canEdit: false })
-    expect(menu('R-01')).toEqual(['Review', 'Mark mitigated…', 'Mark accepted…', 'Close…', 'Mark transferred…'])
+    expect(menu('R-01')).toEqual([
+      'Review',
+      'Mark mitigated…',
+      'Mark accepted…',
+      'Close…',
+      'Mark transferred…',
+    ])
   })
 
   it('offers Reopen instead of Mark open for a risk that is not open, and no move to its own status', () => {
     show([mk('1', { status: 'mitigated' })])
-    expect(menu('R-01')).toEqual(['Edit', 'Review', 'Reopen', 'Mark accepted…', 'Close…', 'Mark transferred…', 'Delete'])
+    expect(menu('R-01')).toEqual([
+      'Edit',
+      'Review',
+      'Reopen',
+      'Mark accepted…',
+      'Close…',
+      'Mark transferred…',
+      'Delete',
+    ])
   })
 
   it('calls back with the risk for Edit, Review and Delete', () => {
@@ -165,7 +209,7 @@ describe('RiskList: on a phone', () => {
     view.phone = true
     show([mk('1')])
     expect(row('1').style.gridTemplateColumns).toBe('minmax(0, 1fr) auto')
-    expect(row('1')).toHaveTextContent('Critical 16')
+    expect(row('1')).toHaveTextContent('High 16')
     expect(row('1')).toHaveTextContent('Open')
   })
 })

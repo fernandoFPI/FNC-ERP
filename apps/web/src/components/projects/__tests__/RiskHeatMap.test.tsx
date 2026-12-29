@@ -24,12 +24,17 @@ describe('RiskHeatMap', () => {
     expect(screen.getAllByTestId(/^risk-cell-/)).toHaveLength(25)
   })
 
-  it('colours each cell by the level of probability times impact', () => {
+  it("colours each cell by the level of its position's score (the server's cut-offs 17, 10, 5)", () => {
     show()
     expect(cell(5, 5)).toHaveAttribute('data-level', 'critical')
-    expect(cell(3, 5)).toHaveAttribute('data-level', 'critical')
-    expect(cell(3, 3)).toHaveAttribute('data-level', 'high')
+    expect(cell(4, 5)).toHaveAttribute('data-level', 'critical')
+    expect(cell(4, 4)).toHaveAttribute('data-level', 'high')
+    expect(cell(3, 5)).toHaveAttribute('data-level', 'high')
+    expect(cell(2, 5)).toHaveAttribute('data-level', 'high')
+    expect(cell(3, 3)).toHaveAttribute('data-level', 'medium')
     expect(cell(2, 4)).toHaveAttribute('data-level', 'medium')
+    expect(cell(1, 5)).toHaveAttribute('data-level', 'medium')
+    expect(cell(2, 2)).toHaveAttribute('data-level', 'low')
     expect(cell(1, 3)).toHaveAttribute('data-level', 'low')
   })
 
@@ -78,19 +83,19 @@ describe('RiskScoreBanner', () => {
     expect(screen.getByTestId('risk-score-banner')).toHaveTextContent('Risk Score: 20')
     rerender(
       <ThemeProvider>
-        <RiskScoreBanner score={9}>x</RiskScoreBanner>
+        <RiskScoreBanner score={10}>x</RiskScoreBanner>
       </ThemeProvider>,
     )
     expect(screen.getByTestId('risk-score-banner')).toHaveAttribute('data-level', 'high')
     rerender(
       <ThemeProvider>
-        <RiskScoreBanner score={4}>x</RiskScoreBanner>
+        <RiskScoreBanner score={9}>x</RiskScoreBanner>
       </ThemeProvider>,
     )
     expect(screen.getByTestId('risk-score-banner')).toHaveAttribute('data-level', 'medium')
     rerender(
       <ThemeProvider>
-        <RiskScoreBanner score={3}>x</RiskScoreBanner>
+        <RiskScoreBanner score={4}>x</RiskScoreBanner>
       </ThemeProvider>,
     )
     expect(screen.getByTestId('risk-score-banner')).toHaveAttribute('data-level', 'low')
