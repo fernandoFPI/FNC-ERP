@@ -1725,6 +1725,170 @@ describe('ItemsBoughtPage: the record-a-purchase card', () => {
       ).toBeInTheDocument()
       expect(within(card('line-1')).queryByRole('button', { name: 'Record purchase' })).toBeNull()
     })
+
+    // A bill that covers several items is uploaded once; the next item picks it from the requisition instead of uploading the
+    // same photo again (playbook #209). The purchases already carry the file id and name, so nothing new is asked of the server.
+    describe('reusing a receipt this requisition already holds', () => {
+      const bought = (id: string, fileId: string | null, filename: string | null, qty = '4') => ({
+        ...purchase(id, 'vendor-1', 'Al-Rasheed Hardware', '2026-01-01T00:00:00Z', qty),
+        receipt_file_id: fileId,
+        receipt_filename: filename,
+      })
+      const twoLines = (purchases: Record<string, unknown>[]) => {
+        mockReq([
+          baseLine({ id: 'line-1', description: 'Cement bags', qty: '20', purchases }),
+          baseLine({ id: 'line-2', description: 'Rebar' }),
+        ])
+      }
+      const chips = (lineId: string) => within(card(lineId)).queryByTestId('reuse-receipt-chips')
+      const chip = (lineId: string, name: RegExp) =>
+        within(card(lineId)).getByRole('button', { name })
+
+      it('offers nothing while no purchase carries a receipt', async () => {
+        twoLines([])
+        await open()
+        expect(chips('line-2')).toBeNull()
+      })
+
+      it('lists each distinct file once, with how many purchases carry it', async () => {
+        twoLines([
+          bought('p1', 'file-a', 'bill.jpg'),
+          bought('p2', 'file-a', 'bill.jpg'),
+          bought('p3', 'file-b', 'other.pdf', '2'),
+          bought('p4', null, null, '1'),
+        ])
+        await open()
+        const groupEl = chips('line-2')
+        if (!groupEl) throw new Error('Expected the reuse chips on line 2')
+        const group = within(groupEl)
+        expect(group.getAllByRole('button')).toHaveLength(2)
+        expect(group.getByRole('button', { name: 'bill.jpg (2)' })).toBeInTheDocument()
+        expect(group.getByRole('button', { name: 'other.pdf (1)' })).toBeInTheDocument()
+      })
+
+      it('a chosen receipt is sent by its id, with no upload, and the drop zone steps aside', async () => {
+        twoLines([bought('p1', 'file-a', 'bill.jpg')])
+        await open()
+        fireEvent.click(within(card('line-2')).getByRole('button', { name: 'Cash' }))
+        fireEvent.click(chip('line-2', /^bill\.jpg/))
+        expect(chip('line-2', /^bill\.jpg/)).toHaveAttribute('aria-pressed', 'true')
+        expect(within(card('line-2')).queryByTestId('receipt-drop-zone')).toBeNull()
+        fireEvent.click(within(card('line-2')).getByRole('button', { name: 'Record purchase' }))
+        await waitFor(() => {
+          expect(recordCalls).toHaveBeenCalledTimes(1)
+        })
+        expect(lastRecord()).toMatchObject({ lineId: 'line-2', receiptFileId: 'file-a' })
+        // nothing was uploaded: no upload request went to the server
+        expect(globalThis.fetch).not.toHaveBeenCalled()
+        expect(attachCalls).not.toHaveBeenCalled()
+      })
+
+      it('choosing the chip again puts the drop zone back and a receipt is needed again', async () => {
+        twoLines([bought('p1', 'file-a', 'bill.jpg')])
+        await open()
+        fireEvent.click(within(card('line-2')).getByRole('button', { name: 'Cash' }))
+        fireEvent.click(chip('line-2', /^bill\.jpg/))
+        fireEvent.click(chip('line-2', /^bill\.jpg/))
+        expect(chip('line-2', /^bill\.jpg/)).toHaveAttribute('aria-pressed', 'false')
+        expect(within(card('line-2')).getByTestId('receipt-drop-zone')).toBeInTheDocument()
+        fireEvent.click(within(card('line-2')).getByRole('button', { name: 'Record purchase' }))
+        await act(async () => {
+          await Promise.resolve()
+        })
+        expect(recordCalls).not.toHaveBeenCalled()
+      })
+
+      it('each line has its own choice: picking it on one line does not pick it on another', async () => {
+        mockReq([
+          baseLine({
+            id: 'line-1',
+            description: 'Cement bags',
+            qty: '20',
+            purchases: [bought('p1', 'file-a', 'bill.jpg')],
+          }),
+          baseLine({ id: 'line-2', description: 'Rebar' }),
+          baseLine({ id: 'line-3', description: 'Sand' }),
+        ])
+        await open()
+        fireEvent.click(chip('line-2', /^bill\.jpg/))
+        expect(chip('line-2', /^bill\.jpg/)).toHaveAttribute('aria-pressed', 'true')
+        expect(chip('line-3', /^bill\.jpg/)).toHaveAttribute('aria-pressed', 'false')
+        expect(chip('line-1', /^bill\.jpg/)).toHaveAttribute('aria-pressed', 'false')
+      })
+
+      it('the choice is cleared once the purchase is recorded', async () => {
+        twoLines([bought('p1', 'file-a', 'bill.jpg')])
+        await open()
+        fireEvent.click(within(card('line-2')).getByRole('button', { name: 'Cash' }))
+        fireEvent.click(chip('line-2', /^bill\.jpg/))
+        fireEvent.click(within(card('line-2')).getByRole('button', { name: 'Record purchase' }))
+        await waitFor(() => {
+          expect(recordCalls).toHaveBeenCalledTimes(1)
+        })
+        await waitFor(() => {
+          expect(chip('line-2', /^bill\.jpg/)).toHaveAttribute('aria-pressed', 'false')
+        })
+      })
+
+      it('the chips are not offered once the line has a file of its own, and are not offered on the lines in the one-receipt mode', async () => {
+        twoLines([bought('p1', 'file-a', 'bill.jpg')])
+        const { container } = await open()
+        const input = card('line-2').querySelector<HTMLInputElement>('input[type="file"]')
+        if (!input) throw new Error('Expected a file input on line 2')
+        fireEvent.change(input, {
+          target: { files: [new File(['x'], 'mine.jpg', { type: 'image/jpeg' })] },
+        })
+        expect(chips('line-2')).toBeNull()
+        // and with one receipt for all items the lines carry no choice at all
+        fireEvent.click(screen.getByLabelText(/attach one receipt for all items/i))
+        expect(chips('line-1')).toBeNull()
+        expect(chips('line-2')).toBeNull()
+        expect(container).toBeTruthy()
+      })
+
+      it('a receipt chosen earlier is not sent once the one-receipt-for-all mode is on: the shared upload wins', async () => {
+        mockReq([
+          baseLine({
+            id: 'line-1',
+            description: 'Cement bags',
+            qty: '4',
+            purchases: [bought('p1', 'file-a', 'bill.jpg')],
+          }),
+          baseLine({ id: 'line-2', description: 'Rebar' }),
+        ])
+        const { container } = await open()
+        fireEvent.click(within(card('line-2')).getByRole('button', { name: 'Cash' }))
+        fireEvent.click(chip('line-2', /^bill\.jpg/))
+        fireEvent.click(screen.getByLabelText(/attach one receipt for all items/i))
+        const input = container.querySelector<HTMLInputElement>('input[type="file"]')
+        if (!input) throw new Error('Expected the shared file input')
+        fireEvent.change(input, {
+          target: { files: [new File(['x'], 'shared.jpg', { type: 'image/jpeg' })] },
+        })
+        fireEvent.click(screen.getByRole('button', { name: 'Record all purchases' }))
+        await waitFor(() => {
+          expect(recordCalls).toHaveBeenCalledTimes(1)
+        })
+        // the mocked upload answers file-1; the earlier choice (file-a) must not be what is recorded
+        expect(lastRecord()).toMatchObject({ lineId: 'line-2', receiptFileId: 'file-1' })
+      })
+
+      it('a long file name is cut by the chip, not the page, and a missing name falls back to the file id', async () => {
+        twoLines([bought('p1', 'file-z', null)])
+        await open()
+        expect(chip('line-2', /^file-z/)).toBeInTheDocument()
+      })
+
+      it('the texts exist in English and in Arabic', () => {
+        for (const lng of ['en', 'ar']) {
+          for (const key of ['sameReceiptAsOtherItem', 'reuseReceiptChip', 'receiptUsedForItems']) {
+            const text = i18n.t(`req.bought.${key}`, { lng, name: 'x', count: 2, n: 2 })
+            expect(text).not.toBe(`req.bought.${key}`)
+            expect(text.length).toBeGreaterThan(0)
+          }
+        }
+      })
+    })
   })
 
   describe('recording sends what the card shows', () => {

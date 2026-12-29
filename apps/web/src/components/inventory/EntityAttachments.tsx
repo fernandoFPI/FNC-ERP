@@ -15,6 +15,7 @@ import { Modal } from '../ui/Modal'
 import { Input } from '../ui/Input'
 import { useToastStore } from '../../store/toastStore'
 import { useAuthStore } from '../../store/authStore'
+import { distinctByFile } from '../../lib/receiptChoices'
 import type { AttachFileMutation, AttachFileMutationVariables, DetachFileMutation, DetachFileMutationVariables, EntityAttachmentsQuery, EntityAttachmentsQueryVariables, FileDownloadUrlQuery, FileDownloadUrlQueryVariables, RequestUploadUrlMutation, RequestUploadUrlMutationVariables } from '../../graphql/generated'
 
 type Attachment = EntityAttachmentsQuery['entityAttachments'][number]
@@ -103,7 +104,16 @@ export function EntityAttachments({
   const [detachFile, { loading: detaching }] = useMutation<DetachFileMutation, DetachFileMutationVariables>(DETACH_FILE)
   const [getDownloadUrl] = useLazyQuery<FileDownloadUrlQuery, FileDownloadUrlQueryVariables>(FILE_DOWNLOAD_URL_QUERY)
 
-  const attachments: Attachment[] = data?.entityAttachments ?? []
+  const allAttachments: Attachment[] = data?.entityAttachments ?? []
+  // A buyer's receipt is one link per PURCHASE, so one bill used for 20 items is 20 links to ONE file (playbook #209). In the grouped
+  // (purchase order) list those fold into one entry that says how many items it covers; every other kind of row is left as it is.
+  const folded = groupBy
+    ? distinctByFile(allAttachments, (a) =>
+        a.sourceEntityType === 'po_line_purchase' ? a.file.id : null,
+      )
+    : null
+  const attachments: Attachment[] = folded ? folded.map((f) => f.row) : allAttachments
+  const copiesOf = new Map<string, number>(folded?.map((f) => [f.row.id, f.copies]) ?? [])
 
   // Image thumbnails — fetched lazily per file since the signed download URL
   // (unlike the file list) isn't returned by ENTITY_ATTACHMENTS_QUERY.
@@ -299,6 +309,8 @@ export function EntityAttachments({
   }
 
   function renderRow(att: Attachment, isLast: boolean) {
+    // how many purchases this one entry stands for (1 for every ordinary row)
+    const sharedBy = copiesOf.get(att.id) ?? 1
     return (
       <div
         key={att.id}
@@ -369,6 +381,14 @@ export function EntityAttachments({
             <span>{att.file.originalFilename}</span>
             <span>·</span>
             <span>{formatBytes(att.file.sizeBytes)}</span>
+            {sharedBy > 1 && (
+              <>
+                <span>·</span>
+                <span style={{ fontWeight: 600 }}>
+                  {t('req.bought.receiptUsedForItems', { n: sharedBy })}
+                </span>
+              </>
+            )}
             {att.createdAt && (
               <>
                 <span>·</span>
@@ -390,7 +410,7 @@ export function EntityAttachments({
           >
             {t('attach.download')}
           </Button>
-          {!readOnly && (
+          {!readOnly && sharedBy === 1 && (
             <Button
               variant="ghost"
               size="sm"

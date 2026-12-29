@@ -432,13 +432,84 @@ describe('Finance sends a purchase order back', () => {
     expect(Number((await poLines(f.poB))[0]!.unit_price)).toBe(41)
   })
 
-  it('cannot be sent back while the requisition waits for approval of an earlier send-back', async () => {
+  it('a second PO sent back while the first one waits for approval withdraws that approval: one round, one resubmission, one approval (playbook #208)', async () => {
     const f = await reachFinanceReview()
     await send(f.poA)
     await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: f.purchases[0], actualUnitPrice: 41 }, ctxFor('organizer'))
     await M.submitReviewForApproval(null, { requisitionId: f.reqId }, ctxFor('organizer'))
-    await expect(send(f.poB)).rejects.toThrow(/waiting for a PO Admin's approval/)
+    expect(await reqStatus(f.reqId)).toBe('pending_approval')
+    // Finance now finds a problem on the second order while the first one's fix is still waiting for approval
+    await send(f.poB, 'Wrong quantity')
+    expect(await reqStatus(f.reqId)).toBe('organizer_review')
+    expect((await poRow(f.poA)).status).toBe('returned_to_organizer')
+    expect((await poRow(f.poB)).status).toBe('returned_to_organizer')
+    const review = await reviewOf(f.reqId)
+    expect(review.review?.reopened_pos?.map((p) => p.po_number).sort()).toEqual([f.numberA, f.numberB].sort())
+    // the organizer's first change is kept, and the withdrawal is written in the log
+    expect(review.review?.edited_count).toBe(1)
+    const log = await pool.query<{ from_status: string; to_status: string; action: string; notes: string }>(
+      `SELECT from_status, to_status, action, notes FROM requisition_approval_log
+        WHERE requisition_id=$1 AND action='reopen_review' ORDER BY created_at DESC, id DESC LIMIT 1`,
+      [f.reqId],
+    )
+    expect(log.rows[0]).toMatchObject({ from_status: 'pending_approval', to_status: 'organizer_review' })
+    expect(log.rows[0]!.notes).toMatch(/approval of the earlier send-back is withdrawn/)
+    expect(log.rows[0]!.notes).toContain(f.numberB)
+    // one correction for the second order, one resubmission, one approval: both orders go back to Finance review
+    await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: f.purchases[2], actualUnitPrice: 43 }, ctxFor('organizer'))
+    await passReview(f.reqId, ctxFor('organizer'))
+    expect(await reqStatus(f.reqId)).toBe('sourcing')
+    expect((await poRow(f.poA)).status).toBe('finance_review')
     expect((await poRow(f.poB)).status).toBe('finance_review')
+    expect(Number((await poLines(f.poA))[0]!.unit_price)).toBe(41)
+    expect(Number((await poLines(f.poB))[0]!.unit_price)).toBe(43)
+  })
+
+  it('the withdrawal clears a store keeper sign-off and a department review left on the waiting approval', async () => {
+    const f = await reachFinanceReview()
+    await send(f.poA)
+    await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: f.purchases[0], actualUnitPrice: 41 }, ctxFor('organizer'))
+    await M.submitReviewForApproval(null, { requisitionId: f.reqId }, ctxFor('organizer'))
+    await pool.query(
+      `UPDATE requisitions SET stock_review_status='approved', stock_review_by=$2, stock_review_at=NOW() WHERE id=$1`,
+      [f.reqId, userIds.admin],
+    )
+    await send(f.poB)
+    const r = await pool.query<{ stock_review_status: string | null; stock_review_by: string | null; dept_review_employee_id: string | null }>(
+      `SELECT stock_review_status, stock_review_by, dept_review_employee_id FROM requisitions WHERE id=$1`,
+      [f.reqId],
+    )
+    expect(r.rows[0]).toEqual({ stock_review_status: null, stock_review_by: null, dept_review_employee_id: null })
+  })
+
+  it('an approver who decides first leaves the ordinary second round, and an order that is not at Finance review is still refused', async () => {
+    const f = await reachFinanceReview()
+    await send(f.poA)
+    await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: f.purchases[0], actualUnitPrice: 41 }, ctxFor('organizer'))
+    await M.submitReviewForApproval(null, { requisitionId: f.reqId }, ctxFor('organizer'))
+    // the approver decides first: the requisition is in Sourcing and the second return is the ordinary first-return path
+    await M.approveReview(null, { requisitionId: f.reqId }, ctxFor('admin'))
+    expect(await reqStatus(f.reqId)).toBe('sourcing')
+    await send(f.poB)
+    expect(await reqStatus(f.reqId)).toBe('organizer_review')
+    expect((await poRow(f.poA)).status).toBe('finance_review')
+    expect((await poRow(f.poB)).status).toBe('returned_to_organizer')
+    // an order that is not at Finance review cannot be sent back at all, whatever the requisition is doing
+    await M.editReviewPurchase(null, { reason: 'Test reason', purchaseId: f.purchases[2], actualUnitPrice: 44 }, ctxFor('organizer'))
+    await M.submitReviewForApproval(null, { requisitionId: f.reqId }, ctxFor('organizer'))
+    expect(await reqStatus(f.reqId)).toBe('pending_approval')
+    await pool.query(`UPDATE purchase_orders SET status='payment_pending' WHERE id=$1`, [f.poA])
+    await expect(send(f.poA)).rejects.toThrow()
+    expect(await reqStatus(f.reqId)).toBe('pending_approval')
+    expect((await poRow(f.poB)).status).toBe('returned_to_organizer')
+  })
+
+  it('a requisition with no order held is still not reopened from the approval step (no held order, no round to join)', async () => {
+    const f = await reachFinanceReview()
+    await pool.query(`UPDATE requisitions SET status='pending_approval' WHERE id=$1`, [f.reqId])
+    await expect(send(f.poA)).rejects.toThrow(/cannot be sent back to its review now/)
+    expect((await poRow(f.poA)).status).toBe('finance_review')
+    expect(await reqStatus(f.reqId)).toBe('pending_approval')
   })
 
   it('the organizer fixes wait at the ONE approval (Pending approval); the ordinary approval and its send-backs are refused while an order is held', async () => {

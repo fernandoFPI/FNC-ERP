@@ -562,6 +562,10 @@ export const reqStateMachine = new StateMachine<RequisitionStatus, RequisitionAc
     { from: 'organizer_review', to: 'pending_approval', action: 'submit_review_to_approval' },
     { from: 'pending_approval', to: 'sourcing', action: 'approve_review' },
     { from: 'pending_approval', to: 'organizer_review', action: 'reject_review' },
+    // A SECOND purchase order of the same requisition is sent back while the first one's changes wait for approval (playbook #208):
+    // the approval is withdrawn and the requisition returns to the organizer, whose changes are kept, so one resubmission and one
+    // approval cover both orders.
+    { from: 'pending_approval', to: 'organizer_review', action: 'reopen_review' },
     // Buying is finished: the child purchase orders are made and it goes straight to Sourcing (the review is now before the
     // approval, so nothing reviews the purchases here; over-tolerance purchases were already signed off at Items Bought).
     { from: 'items_bought', to: 'sourcing', action: 'finish_buying' },
@@ -573,6 +577,7 @@ export const reqStateMachine = new StateMachine<RequisitionStatus, RequisitionAc
     { from: 'organizer_review', to: 'review_approval', action: 'submit_review' },
     { from: 'review_approval', to: 'sourcing', action: 'approve_review' },
     { from: 'review_approval', to: 'organizer_review', action: 'reject_review' },
+    { from: 'review_approval', to: 'organizer_review', action: 'reopen_review' },
     { from: 'organizer_review', to: 'items_bought', action: 'send_back_to_buying' },
     // Finance sent a child PO back (playbook #129): the review reopens for that PO's purchases only; nothing is un-forked.
     { from: 'sourcing', to: 'organizer_review', action: 'reopen_review' },
