@@ -1,6 +1,6 @@
 // The Bid pricing panel of the Bidding tab (playbook #188).
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import type * as ApolloClientModule from '@apollo/client'
 import { ThemeProvider } from '../../../theme/ThemeContext'
 import { useToastStore } from '../../../store/toastStore'
@@ -256,8 +256,10 @@ describe('someone who may look but not change', () => {
     expect(screen.queryByRole('button', { name: 'Save bid pricing' })).not.toBeInTheDocument()
     expect(document.querySelector('input')).toBeNull()
     expect(screen.getByText('You can view this but not change it.')).toBeInTheDocument()
-    expect(screen.getByText(/45,?100(\.00)? USD/)).toBeInTheDocument()
-    expect(screen.getByText(/31,?200(\.5|\.50)? USD/)).toBeInTheDocument()
+    // the panel's own rows (the amount-to-receive card below it repeats the Bid Price)
+    const panel = within(screen.getByTestId('bid-pricing-panel'))
+    expect(panel.getByText(/45,?100(\.00)? USD/)).toBeInTheDocument()
+    expect(panel.getByText(/31,?200(\.5|\.50)? USD/)).toBeInTheDocument()
   })
 
   it('says "Not set" for a figure that has none, and shows the tax terms when it applies', () => {
@@ -281,7 +283,93 @@ describe('someone who may look but not change', () => {
   })
 })
 
+describe('the amount to be received', () => {
+  const card = () => screen.queryByTestId('bid-amount-to-receive')
+  const figure = () => screen.getByTestId('bid-amount-to-receive-figure').textContent
+  const WHT_PROJECT = {
+    projectValue: 24440,
+    rfqEstimatedCost: null,
+    whtApplies: true,
+    whtScenario: 'client_withholds',
+    whtRate: 0.033,
+  }
+
+  it('is the whole Bid Price when no withholding tax applies', () => {
+    renderPanel()
+    expect(screen.getByRole('region', { name: 'Amount to be received' })).toBeInTheDocument()
+    expect(figure()).toMatch(/^45,?100(\.00)? USD$/)
+    expect(screen.getByText(/No withholding tax applies/)).toBeInTheDocument()
+    expect(screen.queryByText(/Less withholding tax/)).not.toBeInTheDocument()
+  })
+
+  it('takes the tax off when the client withholds it (24,440 at 3.3% leaves 23,633.48)', () => {
+    renderPanel({ project: WHT_PROJECT })
+    expect(figure()).toMatch(/^23,?633\.48 USD$/)
+    expect(screen.getByText('Less withholding tax (3.3%)')).toBeInTheDocument()
+    const inCard = within(screen.getByTestId('bid-amount-to-receive'))
+    expect(inCard.getByText(/^− 806\.52 USD$/)).toBeInTheDocument()
+    expect(inCard.getByText(/^24,?440(\.00)? USD$/)).toBeInTheDocument()
+    expect(inCard.getByText(/keeps the withholding tax/)).toBeInTheDocument()
+  })
+
+  it('does not take it off when the client pays in full and FNC remits it later', () => {
+    renderPanel({ project: { ...WHT_PROJECT, whtScenario: 'fnc_pays' } })
+    expect(figure()).toMatch(/^24,?440(\.00)? USD$/)
+    expect(screen.queryByText(/Less withholding tax/)).not.toBeInTheDocument()
+    expect(screen.getByText(/FNC remits the withholding tax \(806\.52 USD\)/)).toBeInTheDocument()
+  })
+
+  it('names the project currency', () => {
+    renderPanel({ project: WHT_PROJECT, currency: 'IQD' })
+    expect(figure()).toMatch(/IQD$/)
+  })
+
+  it('is not drawn until a Bid Price is saved', () => {
+    renderPanel({ project: {} })
+    expect(card()).not.toBeInTheDocument()
+    renderPanel({ project: { projectValue: 0 } })
+    expect(card()).not.toBeInTheDocument()
+  })
+
+  it('follows the SAVED figures, not what is typed, and says so while something is unsaved', () => {
+    const { again } = renderPanel({ project: WHT_PROJECT })
+    expect(screen.queryByText(/Save bid pricing to update it/)).not.toBeInTheDocument()
+    typeIn(bid(), '100000')
+    expect(figure()).toMatch(/^23,?633\.48 USD$/)
+    expect(screen.getByText(/Save bid pricing to update it/)).toBeInTheDocument()
+    // after the save the page hands the panel the new stored figures
+    again({ project: { ...WHT_PROJECT, projectValue: 100000 } })
+    expect(figure()).toMatch(/^96,?700(\.00)? USD$/)
+    expect(screen.queryByText(/Save bid pricing to update it/)).not.toBeInTheDocument()
+  })
+
+  it('is shown to someone who may only look, without the unsaved note', () => {
+    renderPanel({ project: WHT_PROJECT, canEdit: false })
+    expect(figure()).toMatch(/^23,?633\.48 USD$/)
+    expect(screen.queryByText(/Save bid pricing to update it/)).not.toBeInTheDocument()
+  })
+})
+
 describe('in Arabic', () => {
+  it('has the amount to be received in Arabic too', async () => {
+    await i18n.changeLanguage('ar')
+    try {
+      renderPanel({
+        project: {
+          projectValue: 24440,
+          whtApplies: true,
+          whtScenario: 'client_withholds',
+          whtRate: 0.033,
+        },
+      })
+      expect(screen.getByRole('region', { name: 'المبلغ المتوقع استلامه' })).toBeInTheDocument()
+      expect(screen.getByText('ناقصاً ضريبة الاستقطاع (3.3%)')).toBeInTheDocument()
+      expect(screen.queryByText(/proj\.bidPricing/)).not.toBeInTheDocument()
+    } finally {
+      await i18n.changeLanguage('en')
+    }
+  })
+
   it('has its title and button in Arabic', async () => {
     await i18n.changeLanguage('ar')
     try {

@@ -20,6 +20,7 @@ import {
   type ProjectWhtScenario,
 } from '../../lib/projectWht'
 import {
+  amountToReceive,
   draftFromProject,
   parseMoneyText,
   planBidPricingSave,
@@ -108,7 +109,72 @@ export function BidPricingPanel({ projectId, currency, project, canEdit }: Props
     </div>
   )
 
-  return (
+  // From the SAVED figures only: it appears, and changes, when Save bid pricing goes through.
+  const receive = amountToReceive(project)
+  const receiveCard = receive && (
+    <section
+      aria-label={t('proj.bidPricing.receiveTitle')}
+      data-testid="bid-amount-to-receive"
+      style={{
+        background: theme.bgSurface,
+        border: `1px solid ${theme.border}`,
+        borderRadius: '12px',
+        padding: '18px 20px',
+        marginBottom: '16px',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '12px',
+      }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'baseline',
+          gap: '12px',
+          flexWrap: 'wrap',
+        }}
+      >
+        <div style={{ fontSize: '15px', fontWeight: 700, color: theme.textPrimary }}>
+          {t('proj.bidPricing.receiveTitle')}
+        </div>
+        <div
+          data-testid="bid-amount-to-receive-figure"
+          style={{
+            fontSize: '20px',
+            fontWeight: 700,
+            color: theme.textPrimary,
+            fontVariantNumeric: 'tabular-nums',
+          }}
+        >
+          {formatCurrency(receive.amount, currency)}
+        </div>
+      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        {readRow(t('proj.bidPricing.receiveBid'), formatCurrency(receive.bidPrice, currency))}
+        {receive.mode === 'client_withholds' &&
+          readRow(
+            t('proj.bidPricing.receiveLessWht', { rate: receive.ratePct }),
+            `− ${formatCurrency(receive.deducted, currency)}`,
+          )}
+      </div>
+      <div style={{ fontSize: '12px', color: theme.textSecondary }}>
+        {receive.mode === 'no_wht' && t('proj.bidPricing.receiveNoWht')}
+        {receive.mode === 'client_withholds' && t('proj.bidPricing.receiveClientWithholds')}
+        {receive.mode === 'fnc_pays' &&
+          t('proj.bidPricing.receiveFncPays', {
+            amount: formatCurrency(receive.wht ?? 0, currency),
+          })}
+      </div>
+      {canEdit && plan.changed && (
+        <div style={{ fontSize: '12px', color: theme.warning }}>
+          {t('proj.bidPricing.receiveUnsaved')}
+        </div>
+      )}
+    </section>
+  )
+
+  const panel = (
     <section
       aria-label={t('proj.bidPricing.title')}
       data-testid="bid-pricing-panel"
@@ -312,5 +378,12 @@ export function BidPricingPanel({ projectId, currency, project, canEdit }: Props
         </div>
       )}
     </section>
+  )
+
+  return (
+    <>
+      {panel}
+      {receiveCard}
+    </>
   )
 }

@@ -4,7 +4,12 @@
 // two decimals, not negative, below 1e15. The server refuses anything else; this only lets the panel say so before
 // it sends, and works out what changed, because the mutation treats a field it is not given as "leave it alone"
 // and a null as "clear it". A test reads the server file and fails if the limit differs.
-import { whtPercentText, whtRateFromPercent, type ProjectWhtScenario } from './projectWht'
+import {
+  estimateProjectWht,
+  whtPercentText,
+  whtRateFromPercent,
+  type ProjectWhtScenario,
+} from './projectWht'
 
 export const MAX_BID_MONEY = 1e15
 
@@ -52,6 +57,53 @@ export function draftFromProject(p: BidPricingSource): BidPricingDraft {
     whtApplies: applies,
     whtScenario: p.whtScenario === 'fnc_pays' ? 'fnc_pays' : 'client_withholds',
     whtRatePct: applies && p.whtRate != null ? whtPercentText(p.whtRate) : '3',
+  }
+}
+
+/**
+ * "Amount to be received" under the Bid pricing panel: what the client actually pays FNC for the bid, worked out
+ * from the SAVED figures (never from what is typed and not yet saved).
+ *
+ *   no WHT on the project            -> Bid Price
+ *   WHT, client withholds and pays   -> Bid Price - WHT (the client keeps the tax and pays the authority itself)
+ *   the tax authority
+ *   WHT, client pays in full and     -> Bid Price (FNC remits the tax later, so it is not taken off what arrives)
+ *   FNC remits annually
+ *
+ * The same rule the invoice page uses for the cash it expects (`client_withholds` only). Nothing here is stored: it
+ * is read from the Bid Price and the WHT settings every time, and nothing is converted (one currency). `null`
+ * until a Bid Price above zero is saved, so a screen draws nothing instead of a made-up 0.
+ */
+export type AmountToReceiveMode = 'no_wht' | 'client_withholds' | 'fnc_pays'
+export interface AmountToReceive {
+  mode: AmountToReceiveMode
+  bidPrice: number
+  /** The tax worked out (Bid Price x rate), whether or not it is taken off. `null` when WHT does not apply. */
+  wht: number | null
+  /** The rate as a percent text ('3.3'), `null` when WHT does not apply. */
+  ratePct: string | null
+  /** What is taken off the Bid Price: the tax for `client_withholds`, otherwise 0. */
+  deducted: number
+  amount: number
+}
+
+export function amountToReceive(p: BidPricingSource): AmountToReceive | null {
+  const bid = p.projectValue
+  if (bid == null || !Number.isFinite(bid) || bid <= 0) return null
+  if (p.whtApplies !== true) {
+    return { mode: 'no_wht', bidPrice: bid, wht: null, ratePct: null, deducted: 0, amount: bid }
+  }
+  const rate = p.whtRate ?? 0
+  const wht = estimateProjectWht(bid, rate) ?? 0
+  const clientWithholds = p.whtScenario !== 'fnc_pays'
+  const deducted = clientWithholds ? wht : 0
+  return {
+    mode: clientWithholds ? 'client_withholds' : 'fnc_pays',
+    bidPrice: bid,
+    wht,
+    ratePct: whtPercentText(rate),
+    deducted,
+    amount: Math.round((bid - deducted) * 10000) / 10000,
   }
 }
 
