@@ -13,6 +13,7 @@ import { ENTITY_ATTACHMENTS_QUERY, FILE_DOWNLOAD_URL_QUERY } from '../../graphql
 import { PO_PHOTOS_QUERY } from '../../graphql/procurement'
 import { REQUISITION_PHOTOS_QUERY } from '../../graphql/requisitions'
 import { clampScale, saveViewerGeometry, stepScale, windowGeometry } from '../../lib/poPhotoViewer'
+import { distinctByFile } from '../../lib/receiptChoices'
 
 type GroupKey = 'buyer' | 'vendor' | 'materials' | 'delivery' | 'other'
 const GROUP_ORDER: GroupKey[] = ['buyer', 'vendor', 'materials', 'delivery', 'other']
@@ -217,11 +218,18 @@ export function PoPhotoViewer({
   const mainQuery = forRequisition ? requisitionQuery : photosQuery
   const photos = useMemo<ViewerPhoto[]>(() => {
     const list: ViewerPhoto[] = []
-    for (const a of attachments ?? []) {
+    // One bill used for 20 items is 20 attachment links to ONE file: show the picture once and say how many items it covers (#209)
+    for (const { row: a, copies } of distinctByFile(
+      attachments ?? [],
+      (x) => `${x.sourceEntityType ?? ''}:${x.file.id}`,
+    )) {
       list.push({
         key: `att-${a.id}`,
         group: attachmentGroup(a.sourceEntityType),
-        title: a.label ?? a.file.originalFilename,
+        title:
+          copies > 1
+            ? `${a.file.originalFilename} · ${t('req.bought.receiptUsedForItems', { n: copies })}`
+            : (a.label ?? a.file.originalFilename),
         filename: a.file.originalFilename,
         mimeType: a.file.mimeType,
         url: attachmentUrls[a.file.id] ?? null,
@@ -244,7 +252,7 @@ export function PoPhotoViewer({
       }
     }
     return GROUP_ORDER.flatMap((g) => list.filter((p) => p.group === g))
-  }, [attachments, attachmentUrls, po])
+  }, [attachments, attachmentUrls, po, t])
 
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const selectedIndex = Math.max(

@@ -56,6 +56,7 @@ import { Input } from '../../../components/ui/Input'
 import { SearchableSelect } from '../../../components/ui/SearchableSelect'
 import { ActionButton } from '../../../components/ui/ActionButton'
 import { ChipButton } from '../../../components/ui/ChipButton'
+import { receiptChoicesOf } from '../../../lib/receiptChoices'
 import { ChoiceTile } from '../../../components/ui/ChoiceTile'
 import { MoneyField } from '../../../components/ui/MoneyField'
 import { PercentField } from '../../../components/ui/PercentField'
@@ -369,6 +370,11 @@ export default function ItemsBoughtPage() {
   const [purchaseTotal, setPurchaseTotal] = useState<Record<string, string>>({})
   const [purchaseCurrency, setPurchaseCurrency] = useState<Record<string, string>>({})
   const [pendingFiles, setPendingFiles] = useState<Record<string, File[]>>({})
+  // A receipt this requisition already holds (on another purchase) that the buyer chose for a line instead of uploading the same
+  // photo again, per line (playbook #209). Only the stored file id is sent; nothing is uploaded.
+  const [reusedReceipt, setReusedReceipt] = useState<
+    Record<string, { fileId: string; filename: string } | null>
+  >({})
   const [sameReceiptForAll, setSameReceiptForAll] = useState(false)
   const [globalReceiptFiles, setGlobalReceiptFiles] = useState<File[]>([])
   // Cached fileIds from the first line these receipts were uploaded for —
@@ -475,6 +481,9 @@ export default function ItemsBoughtPage() {
   const unresolvedLines = req.lines.filter((l) => !lineIsResolved(l))
   const allPurchases = req.lines.flatMap((l) => l.purchases)
   const missingReceipt = allPurchases.filter((p) => !p.receipt_file_id)
+  // The distinct receipt files the requisition's purchases already carry, with how many purchases use each: what a line can reuse
+  // instead of uploading the same photo again.
+  const receiptChoices = receiptChoicesOf(allPurchases)
   const unapprovedTolerance = allPurchases.filter(
     (p) => p.over_tolerance && !p.tolerance_approved_by,
   )
@@ -545,6 +554,7 @@ export default function ItemsBoughtPage() {
     const price = totalMode
       ? parseFloat(derivedUnitPriceText(totalText, String(qty)))
       : parseFloat(purchasePrice[lineId] || defaultPrice)
+    const reused = sameReceiptForAll ? null : (reusedReceipt[lineId] ?? null)
     const files = sameReceiptForAll ? globalReceiptFiles : (pendingFiles[lineId] ?? [])
     if (!vendorSel) {
       addToast({ type: 'error', message: t('req.bought.selectAVendor') })
@@ -582,7 +592,7 @@ export default function ItemsBoughtPage() {
       return false
     }
     const discountedPrice = discountText.trim() === '' ? null : parseFloat(discountText)
-    if (files.length === 0) {
+    if (files.length === 0 && !reused) {
       addToast({ type: 'error', message: t('req.bought.attachAReceiptPhoto') })
       return false
     }
@@ -602,8 +612,10 @@ export default function ItemsBoughtPage() {
       // first line it's used for) and every later line reuses those same
       // fileIds instead of re-uploading identical bytes.
       const sharedFileIds = globalReceiptFileIdsRef.current ?? globalReceiptFileIds
-      const fileIds =
-        sameReceiptForAll && sharedFileIds
+      // A receipt the requisition already holds is reused by its stored id: nothing is uploaded again.
+      const fileIds = reused
+        ? [reused.fileId]
+        : sameReceiptForAll && sharedFileIds
           ? sharedFileIds
           : await (async () => {
               const ids: string[] = []
@@ -660,6 +672,7 @@ export default function ItemsBoughtPage() {
       // the next line can reuse them too — only clear the per-line ones
       // otherwise.
       if (!sameReceiptForAll) setPendingFiles((prev) => ({ ...prev, [lineId]: [] }))
+      setReusedReceipt((prev) => ({ ...prev, [lineId]: null }))
       return true
     } catch (err) {
       addToast({ type: 'error', message: (err as Error).message })
@@ -1091,6 +1104,49 @@ export default function ItemsBoughtPage() {
               : t('req.bought.attachTheSharedReceiptSAbove')}
           </div>
         ) : (
+          <>
+            {/* A photo this requisition already holds is chosen, not uploaded again: one tap, no upload (playbook #209). */}
+            {receiptChoices.length > 0 && files.length === 0 && (
+              <div
+                role="group"
+                aria-label={t('req.bought.sameReceiptAsOtherItem')}
+                data-testid="reuse-receipt-chips"
+                style={{ display: 'grid', gap: '6px' }}
+              >
+                <span style={{ fontSize: '12px', fontWeight: 600, color: theme.textSecondary }}>
+                  {t('req.bought.sameReceiptAsOtherItem')}
+                </span>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                  {receiptChoices.map((c) => (
+                    <ChipButton
+                      key={c.fileId}
+                      selected={reusedReceipt[line.id]?.fileId === c.fileId}
+                      onClick={() => {
+                        setReusedReceipt((prev) => ({
+                          ...prev,
+                          [line.id]:
+                            prev[line.id]?.fileId === c.fileId
+                              ? null
+                              : { fileId: c.fileId, filename: c.filename },
+                        }))
+                      }}
+                    >
+                      <span
+                        style={{
+                          maxWidth: isPhone ? '200px' : '280px',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {t('req.bought.reuseReceiptChip', { name: c.filename, count: c.count })}
+                      </span>
+                    </ChipButton>
+                  ))}
+                </div>
+              </div>
+            )}
+            {!reusedReceipt[line.id] && (
           <ReceiptDropZone
             files={files}
             onAdd={(added) => {
@@ -1114,6 +1170,8 @@ export default function ItemsBoughtPage() {
             clearLabel={t('req.bought.clear')}
             removeLabel={(name) => t('req.bought.removeFile', { name })}
           />
+            )}
+          </>
         )}
 
         <div

@@ -219,6 +219,64 @@ describe('the pictures, grouped', () => {
   })
 })
 
+describe('one bill used for several items is shown once (playbook #209)', () => {
+  // the same file as another attachment row: one link per purchase, one file
+  const sameFile = (id: string, fileId: string, over: Record<string, unknown> = {}) =>
+    attachment(id, 'po_line_purchase', {
+      file: { id: fileId, originalFilename: 'bill.jpg', mimeType: 'image/jpeg' },
+      ...over,
+    })
+
+  it('three purchases linked to one file are one picture that says how many items it covers', async () => {
+    setData(
+      [],
+      [sameFile('a1', 'file-bill'), sameFile('a2', 'file-bill'), sameFile('a3', 'file-bill')],
+    )
+    await openViewer()
+    await waitFor(() => {
+      expect(thumbs()).toHaveLength(1)
+    })
+    expect(screen.getByText('Buyer Receipts (1)')).toBeInTheDocument()
+    expect(screen.getByText(/Used for 3 items/)).toBeInTheDocument()
+    expect(counter()).toHaveTextContent('1 of 1')
+  })
+
+  it('different files stay separate, and a file with one link keeps its own label', async () => {
+    setData(
+      [],
+      [
+        sameFile('a1', 'file-bill'),
+        sameFile('a2', 'file-bill'),
+        attachment('a3', 'po_line_purchase', { label: '#3 Rebar · Al-Rasheed' }),
+      ],
+    )
+    await openViewer()
+    await waitFor(() => {
+      expect(thumbs()).toHaveLength(2)
+    })
+    expect(screen.getByText('Buyer Receipts (2)')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '#3 Rebar · Al-Rasheed' })).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: /Used for 2 items/ })).toHaveLength(1)
+  })
+
+  it('the same file in two different groups is not folded together', async () => {
+    setData(
+      [],
+      [
+        sameFile('a1', 'file-bill'),
+        attachment('a2', 'purchase_order', {
+          file: { id: 'file-bill', originalFilename: 'bill.jpg', mimeType: 'image/jpeg' },
+        }),
+      ],
+    )
+    await openViewer()
+    await waitFor(() => {
+      expect(thumbs()).toHaveLength(2)
+    })
+    expect(screen.queryByText(/Used for/)).toBeNull()
+  })
+})
+
 describe('choosing a picture', () => {
   beforeEach(() => {
     setData([receipt('r1', [photo('p1'), photo('p2'), photo('p3')])])

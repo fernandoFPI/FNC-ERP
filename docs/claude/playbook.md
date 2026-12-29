@@ -6534,3 +6534,37 @@ Tests: `services/gateway/tests/project-change-log.test.ts` (28, real Postgres th
     One-time production fix, same day, because the requisition was already in that state: after a `pg_dump` and a rehearsal that rolled back, one guarded transaction put NF-REQ-2026-0290 back to `organizer_review` (log row `reopen_review` and an `audit_log` row `reopen_review_for_second_return`, guards: status pending_approval, no stock or department review, exactly 0328 held, 0329 at finance_review), so Finance could return 0329 in the app. Nothing about the data model changed.
     Traps met. (1) The worktree's `node_modules` junctions lead to the main checkout, so `@fnc-erp/workflow` resolved to the main checkout's stale `dist` and the new edge did not exist for the gateway tests; the package was built in the worktree and the tests run with a temporary vitest config aliasing it (untracked, deleted afterwards). A test run that passes or fails for the wrong build says nothing about your source (#9). (2) The number: #203 was free when the work began and taken by the time it was finished (five entries landed on dev); take the next number from `origin/dev` just before writing, and fix the code comments that quote it.
     Not done: a notice to Finance when the approval of their first return is withdrawn; the approver is not notified that the approval they were about to give was withdrawn (they see it leave their queue). Needs `packages/workflow` rebuilt and the gateway restarted. Not verified in a browser. Tests: `services/gateway/tests/po-return-to-organizer-review.test.ts` ("a second PO sent back while the first one waits for approval...", the cleared sign-off, the approver-first path, a PO not at Finance review, no held order); 4 mutations (the refusal back, the status left alone, the edge dropped, the note) all killed. Related to #129, #144, #9.
+
+209. **One receipt for many items: one file, many links, and a screen that counted the links.**
+    A buyer reported that "Attach one receipt for all items" seemed to add the same receipt 20 times for a 20-item requisition.
+    Read-only production data showed two separate things, one of them a real waste and one a display problem.
+    (a) *The same photo uploaded once per item.* NF-REQ-2026-0290 (42 purchases) holds 26 separate stored files of one 3 MB photo, one
+    every 10 to 15 seconds, each followed by its own purchase: the buyer attached the photo on each item's own card by hand, so the
+    "one receipt for all items" toggle was not in use (the shared mode records 16 purchases in 2 seconds on AW-REQ-2026-0180).
+    Other requisitions show the same (AW-REQ-2026-0211: 12 files, 3 distinct photos). The per-item card offered only "upload a file",
+    although every purchase of the requisition already carries a stored receipt. Fix (web only): the card lists the requisition's
+    distinct receipt files, from the purchases the page already loads (`receipt_file_id`, `receipt_filename`, folded by
+    `lib/receiptChoices.ts`), as chips under "Or use a receipt already on this requisition" with how many items carry each; choosing
+    one sends the stored file id and uploads nothing (the server already accepts a confirmed file of the company, as the shared mode
+    always did). The drop zone steps aside while a choice is made, choosing the chip again undoes it, the choice is per line and
+    cleared when the purchase is recorded, it is not offered once the line has a file of its own, and in the one-receipt-for-all mode
+    a stale choice is ignored (the shared upload wins).
+    (b) *One link per purchase is by design, and the lists counted links.* Every purchase needs its own receipt link
+    (`po_line_purchases.receipt_attachment_id` points at its own `document_attachments` row, and the buying gate counts purchases
+    that have one), so one bill used for 20 items is ONE file and 20 links. The PO's Attachments panel and the receipts window
+    (`PoPhotoViewer`) listed one entry per link, so the same picture appeared 20 times. Both now fold links to the same file, within
+    the same group, into one entry that says "Used for N items" (`distinctByFile`). A folded entry has no Remove button in the
+    panel (it stands for several purchases; a receipt is managed on the purchase), an entry for a single item keeps it, and delivery
+    photos and every other kind of row are never folded. The stored links are untouched, so the gate and the organizer review still
+    count purchases.
+    How to spot it: a requisition whose `count(DISTINCT file_id)` equals its purchase count while `count(DISTINCT name+size)` is small;
+    the opposite shape (1 file, N links) is the correct shared case. Query: group `document_attachments` of type
+    `po_line_purchase` by requisition. A list built from a join table shows the link count, not the thing linked: ask which one a
+    person means.
+    Not done: the 26 duplicate files already stored on NF-REQ-2026-0290 and similar (wasted storage only, left as they are); the
+    server still accepts any confirmed file of the company as a purchase receipt (the same trust the shared mode always had); the
+    review's own receipts dialog and Finance's per-purchase views were not changed. Tests: `lib/__tests__/receiptChoices.test.ts`,
+    `ItemsBoughtPage.test.tsx` ("reusing a receipt this requisition already holds", 10), `EntityAttachmentsFold.test.tsx` (5) and
+    the "one bill used for several items" block of `PoPhotoViewerPage.test.tsx` (3); 18 mutations, all killed (one survived first,
+    a stale choice sent in the shared mode, and got its own test). Not verified in a browser or in Arabic on the real pages.
+    Related to #21 and #140 (receipt links), #80 (the shared-receipt card) and #23 (one thing, several readers).
