@@ -33,6 +33,8 @@ interface InputProps {
    * form's text, number and date boxes line up with its searchable pickers. Off, nothing changes.
    */
   field?: boolean
+  /** Opt-in: gives the box an accessible name (the label above is not tied to the box). Left out, nothing changes. */
+  ariaLabel?: string
 }
 
 export function Input({
@@ -61,6 +63,7 @@ export function Input({
   maxLength,
   inputRef,
   field = false,
+  ariaLabel,
 }: InputProps) {
   const { theme, themeKey } = useTheme()
   const { isPhone } = useBreakpoint()
@@ -94,6 +97,7 @@ export function Input({
         )}
         <input
           ref={inputRef}
+          aria-label={ariaLabel}
           type={type}
           value={value}
           onChange={onChange}

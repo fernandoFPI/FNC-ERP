@@ -19,6 +19,8 @@ interface TextareaProps {
   field?: boolean
   /** Put the cursor in the box as soon as it appears (a reason box opened by a button). */
   autoFocus?: boolean
+  /** Opt-in: gives the box an accessible name (the label above is not tied to the box). Left out, nothing changes. */
+  ariaLabel?: string
 }
 
 export function Textarea({
@@ -35,6 +37,7 @@ export function Textarea({
   style,
   field = false,
   autoFocus = false,
+  ariaLabel,
 }: TextareaProps) {
   const { theme, themeKey } = useTheme()
   const { isPhone } = useBreakpoint()
@@ -59,6 +62,7 @@ export function Textarea({
         </label>
       )}
       <textarea
+        aria-label={ariaLabel}
         value={value}
         onChange={onChange}
         placeholder={placeholder}
