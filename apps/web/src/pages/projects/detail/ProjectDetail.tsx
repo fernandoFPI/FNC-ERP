@@ -284,7 +284,15 @@ import { ContractHeader } from '../../../components/projects/ContractHeader'
 import { CostControlHeader } from '../../../components/projects/CostControlHeader'
 import { VariationHeader } from '../../../components/projects/VariationHeader'
 import { ActionButton } from '../../../components/ui/ActionButton'
-import { TabTotalsHeader } from '../../../components/projects/TabTotalsHeader'
+import { TabTotalsHeader, type TabTotal } from '../../../components/projects/TabTotalsHeader'
+import {
+  PlanningActivityList,
+  PlanningBaselineList,
+  PlanningResourceList,
+  PlanningWbsTree,
+} from '../../../components/projects/PlanningRows'
+import { PlanningEvmPanels } from '../../../components/projects/PlanningEvmPanels'
+import { summarisePlanning } from '../../../lib/planningSummary'
 import { ClientDocumentList } from '../../../components/projects/ClientDocumentList'
 import { ConfirmDialog } from '../../../components/ui/ConfirmDialog'
 import { EngineeringRow } from '../../../components/projects/EngineeringRow'
@@ -340,6 +348,7 @@ import { RiskScoreBanner } from '../../../components/projects/RiskScoreBanner'
 import {
   RISK_STATUS_ORDER,
   cellCounts,
+  effectiveResidualLevel,
   filterRisks,
   riskLevel,
   riskLevelTone,
@@ -347,6 +356,18 @@ import {
   riskStatusNeedsConfirm,
   summariseRisks,
 } from '../../../lib/riskRegister'
+import { MeetingList } from '../../../components/projects/MeetingList'
+import { MeetingActionRows } from '../../../components/projects/MeetingActionRows'
+import {
+  MEETING_STATUS_ORDER,
+  filterMeetings,
+  isActionOpen,
+  isActionOverdue,
+  isMeetingLocked,
+  summariseMeetings,
+  trackerActions,
+  weekdayLabels,
+} from '../../../lib/projectMeetings'
 import {
   PUNCH_CATEGORY_KEYS,
   PUNCH_STATUS_ORDER,
@@ -2562,6 +2583,7 @@ export default function ProjectDetail() {
                     onDeleteDependency={(did) => void deleteDependency({ variables: { id: did } })}
                     onRecalculateCPM={() => void recalculateCPM({ variables: { projectId: id } })}
                     onLevelResources={() => void levelResources({ variables: { projectId: id } })}
+                    projectCurrency={primaryCcy}
                     onCreateBaseline={(v) => void createBaseline({ variables: v as CreateBaselineMutationVariables })}
                     onSetActiveBaseline={(bid) => void setActiveBaseline({ variables: { id: bid } })}
                     onApplyBaseline={(bid) => void applyBaseline({ variables: { id: bid } })}
@@ -15569,10 +15591,14 @@ export function HandoverTab({
     }
     input.click()
   }
-  const addPendingFile = () =>
-    { pickFile((fileId, filename) => { setPendingFiles((p) => [...p, { fileId, filename }]); }); }
-  const removePendingFile = (fileId: string) =>
-    { setPendingFiles((p) => p.filter((f) => f.fileId !== fileId)); }
+  const addPendingFile = () => {
+    pickFile((fileId, filename) => {
+      setPendingFiles((p) => [...p, { fileId, filename }])
+    })
+  }
+  const removePendingFile = (fileId: string) => {
+    setPendingFiles((p) => p.filter((f) => f.fileId !== fileId))
+  }
 
   // ── Figures ───────────────────────────────────────────────────────────────
   const summary = summariseHandover(certs, today)
@@ -17009,23 +17035,29 @@ export function RiskRegisterTab({
                         fontWeight: 600,
                         color: th.textSecondary,
                         fontSize: '11px',
-                        textTransform: 'uppercase',
-                        marginBottom: '4px',
-                        marginTop: '12px',
-                      }}
-                    >
-                      {t('proj.detail.residualRisk')}
-                    </div>
-                    <div>
-                      <TonePill tone={riskLevelTone(riskLevel(r.residualScore))}>
-                        {enumLabel(riskLevel(r.residualScore))}
-                      </TonePill>{' '}
-                      <span
-                        style={{
-                          color: th.textMuted,
-                          fontSize: '12px',
-                          marginInlineStart: '6px',
-                        }}
+                            textTransform: 'uppercase',
+                            marginBottom: '4px',
+                            marginTop: '12px',
+                          }}
+                        >
+                          {t('proj.detail.residualRisk')}
+                        </div>
+                        <div>
+                          <TonePill
+                            tone={riskLevelTone(
+                              effectiveResidualLevel({ ...r, residualScore: r.residualScore }),
+                            )}
+                          >
+                            {execStatusLabel(
+                              effectiveResidualLevel({ ...r, residualScore: r.residualScore }),
+                            )}
+                          </TonePill>{' '}
+                          <span
+                            style={{
+                              color: th.textMuted,
+                              fontSize: '12px',
+                              marginInlineStart: '6px',
+                            }}
                       >
                         P={r.residualProbability} × I={r.residualImpact} = {r.residualScore}
                       </span>
@@ -17070,31 +17102,31 @@ export function RiskRegisterTab({
                       </div>
                       {rv.notes && (
                         <div
-                          style={{
-                            color: th.textSecondary,
-                            fontSize: '12px',
-                            marginTop: '2px',
-                          }}
-                        >
-                          {rv.notes}
+                              style={{
+                                color: th.textSecondary,
+                                fontSize: '12px',
+                                marginTop: '2px',
+                              }}
+                            >
+                              {rv.notes}
+                            </div>
+                          )}
+                          <div
+                            style={{
+                              color: th.textMuted,
+                              fontSize: '11px',
+                              marginTop: '2px',
+                            }}
+                          >
+                            {rv.reviewedBy ?? ''} · {rv.reviewedAt.slice(0, 10)}
+                          </div>
                         </div>
-                      )}
-                      <div
-                        style={{
-                          color: th.textMuted,
-                          fontSize: '11px',
-                          marginTop: '2px',
-                        }}
-                      >
-                        {rv.reviewedBy ?? ''} · {rv.reviewedAt.slice(0, 10)}
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-          ) : null
-        }
+                      ))
+                    )}
+                  </div>
+                </div>
+              ) : null
+            }
           />
         </div>
       </div>
@@ -23701,16 +23733,19 @@ export function ExecutionTab({
             </h3>
             {field(
               t('proj.detail.recordType'),
-              sel(hseForm.recordType, (v) => { setHseForm((f) => ({ ...f, recordType: v })); }, [
-                'toolbox_talk',
-                'incident',
-                'observation',
-                'ptw',
-              ]),
+              sel(
+                hseForm.recordType,
+                (v) => {
+                  setHseForm((f) => ({ ...f, recordType: v }))
+                },
+                ['toolbox_talk', 'incident', 'observation', 'ptw'],
+              ),
             )}
             {field(
               t('proj.detail.title2'),
-              inp(hseForm.title, (v) => { setHseForm((f) => ({ ...f, title: v })); }),
+              inp(hseForm.title, (v) => {
+                setHseForm((f) => ({ ...f, title: v }))
+              }),
             )}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
               {field(
@@ -24060,9 +24095,12 @@ interface PlanningProps {
   onAssignResource: (v: Record<string, unknown>) => void
   onUpdateAssignment: (v: Record<string, unknown>) => void
   onRemoveAssignment: (id: string) => void
+  /** The project's budget currency: labels the WBS budgets and the earned-value figures (nothing here is converted). */
+  projectCurrency?: string
 }
 
-function PlanningTab(props: PlanningProps) {
+// Exported only so the tab can be rendered in tests (__tests__/PlanningTab.test.tsx).
+export function PlanningTab(props: PlanningProps) {
   const { t } = useTranslation()
   const {
     projectId,
@@ -24092,15 +24130,28 @@ function PlanningTab(props: PlanningProps) {
     onDeleteBaseline,
     onCreateResource,
     onUpdateResource,
+    onDeleteResource,
     onAssignResource,
     onRemoveAssignment,
+    projectCurrency = 'USD',
   } = props
-  const addToast = useToastStore((s) => s.addToast)
+  const { isPhone } = useBreakpoint()
 
   type PlanSection = 'overview' | 'wbs' | 'schedule' | 'resources' | 'baselines' | 'import'
   const [section, setSection] = React.useState<PlanSection>('overview')
   const [viewMode, setViewMode] = React.useState<'list' | 'gantt'>('list')
-  const [expandedWBS, setExpandedWBS] = React.useState<Set<string>>(new Set())
+  // What is waiting for a yes in a confirmation dialog (nothing is deleted, applied or levelled until it is given).
+  const [pendingConfirm, setPendingConfirm] = React.useState<
+    | {
+        kind: 'wbs' | 'activity' | 'baseline' | 'resource'
+        id: string
+        name: string
+        action: 'delete'
+      }
+    | { kind: 'baseline'; id: string; name: string; action: 'apply' }
+    | { kind: 'level'; id: ''; name: ''; action: 'level' }
+    | null
+  >(null)
 
   const [actModal, setActModal] = React.useState<{
     open: boolean
@@ -24162,7 +24213,7 @@ function PlanningTab(props: PlanningProps) {
     unit: 'hrs',
     maxUnitsPerDay: '8',
     costPerUnit: '0',
-    currencyCode: 'USD',
+    currencyCode: projectCurrency,
   })
 
   const [assignModal, setAssignModal] = React.useState<{ open: boolean; activityId: string }>({
@@ -24184,13 +24235,17 @@ function PlanningTab(props: PlanningProps) {
   const [clearExisting, setClearExisting] = React.useState(false)
   const importFileRef = React.useRef<HTMLInputElement>(null)
 
-  const nav: { key: PlanSection; label: string }[] = [
-    { key: 'overview', label: t('proj.detail.overviewEvm') },
-    { key: 'wbs', label: t('proj.detail.wbs') },
-    { key: 'schedule', label: t('proj.detail.schedule') },
-    { key: 'resources', label: t('proj.detail.resources') },
-    { key: 'baselines', label: t('proj.detail.baselines') },
-    { key: 'import', label: t('proj.detail.import') },
+  const countWbs = (nodes: readonly WBSNodeType[]): number =>
+    nodes.reduce((n, x) => n + 1 + countWbs(x.children ?? []), 0)
+  const planSummary = summarisePlanning(evm, activities)
+
+  const nav: { key: PlanSection; label: string; count: number }[] = [
+    { key: 'overview', label: t('proj.detail.overviewEvm'), count: 0 },
+    { key: 'wbs', label: t('proj.detail.wbs'), count: countWbs(wbsNodes) },
+    { key: 'schedule', label: t('proj.detail.schedule'), count: activities.length },
+    { key: 'resources', label: t('proj.detail.resources'), count: resources.length },
+    { key: 'baselines', label: t('proj.detail.baselines'), count: baselines.length },
+    { key: 'import', label: t('proj.detail.import'), count: 0 },
   ]
 
   const s = { fontFamily: 'system-ui,sans-serif', color: th.textPrimary }
@@ -24291,23 +24346,6 @@ function PlanningTab(props: PlanningProps) {
           ((new Date(ff).getTime() - new Date(ss).getTime()) / 86400000 / ganttTotalDays) * 100,
         )
       : 0
-
-  const evmFmt = (n: number) =>
-    n >= 1000000
-      ? `$${(n / 1000000).toFixed(2)}M`
-      : n >= 1000
-        ? `$${(n / 1000).toFixed(1)}K`
-        : `$${n.toFixed(0)}`
-  const evmColor = (n: number, good: 'gt1' | 'lt1') =>
-    n === 0
-      ? th.textSecondary
-      : good === 'gt1'
-        ? n >= 1
-          ? '#22c55e'
-          : '#ef4444'
-        : n <= 1
-          ? '#22c55e'
-          : '#ef4444'
 
   function detectAndParse(file: File, text: string) {
     if (file.name.endsWith('.xer') || text.startsWith('%FMT')) {
@@ -24416,52 +24454,22 @@ function PlanningTab(props: PlanningProps) {
   }
 
   const renderOverview = () => {
-    const evmTiles = evm
-      ? [
-          { label: t('proj.detail.bac'), value: evmFmt(evm.bac), color: th.textPrimary },
-          { label: 'PV', value: evmFmt(evm.pv), color: th.textPrimary },
-          { label: 'EV', value: evmFmt(evm.ev), color: th.textPrimary },
-          { label: 'AC', value: evmFmt(evm.ac), color: th.textPrimary },
-          { label: 'SV', value: evmFmt(evm.sv), color: evm.sv >= 0 ? '#22c55e' : '#ef4444' },
-          { label: 'CV', value: evmFmt(evm.cv), color: evm.cv >= 0 ? '#22c55e' : '#ef4444' },
-          { label: t('proj.detail.spi'), value: evm.spi.toFixed(2), color: evmColor(evm.spi, 'gt1') },
-          { label: t('proj.detail.cpi'), value: evm.cpi.toFixed(2), color: evmColor(evm.cpi, 'gt1') },
-          { label: t('proj.detail.eac'), value: evmFmt(evm.eac), color: th.textPrimary },
-          { label: t('proj.detail.etc'), value: evmFmt(evm.etc), color: th.textPrimary },
-          { label: t('proj.detail.vac'), value: evmFmt(evm.vac), color: evm.vac >= 0 ? '#22c55e' : '#ef4444' },
-          { label: t('proj.detail.tcpi'), value: evm.tcpi.toFixed(2), color: evmColor(evm.tcpi, 'lt1') },
-        ]
-      : []
     return (
       <div>
         <div
           style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            marginBottom: '16px',
+            fontSize: '15px',
+            fontWeight: 600,
+            color: th.textPrimary,
+            marginBottom: '12px',
           }}
         >
-          <div style={{ fontSize: '15px', fontWeight: 600, color: th.textPrimary }}>
-            {t('proj.detail.evmDashboard')}{' '}
-            {evm && (
-              <span style={{ fontSize: '12px', fontWeight: 400, color: th.textSecondary }}>
-                — {evm.statusDate}
-              </span>
-            )}
-          </div>
-          <div style={{ display: 'flex', gap: '8px' }}>
-            {isEditable && (
-              <button style={btn()} onClick={onRecalculateCPM}>
-                {t('proj.detail.recalculateCpm')}
-              </button>
-            )}
-            {isEditable && (
-              <button style={btn({ background: '#f59e0b' })} onClick={onLevelResources}>
-                {t('proj.detail.levelResources')}
-              </button>
-            )}
-          </div>
+          {t('proj.detail.evmDashboard')}{' '}
+          {evm && (
+            <span style={{ fontSize: '12px', fontWeight: 400, color: th.textSecondary }}>
+              — {t('proj.detail.plStatusDate', { date: evm.statusDate })}
+            </span>
+          )}
         </div>
         {!evm && (
           <div style={{ color: th.textSecondary, fontSize: '13px' }}>
@@ -24470,30 +24478,7 @@ function PlanningTab(props: PlanningProps) {
         )}
         {evm && (
           <>
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill,minmax(130px,1fr))',
-                gap: '10px',
-                marginBottom: '16px',
-              }}
-            >
-              {evmTiles.map((tx) => (
-                <div key={tx.label} style={{ ...card, marginBottom: 0, textAlign: 'center' }}>
-                  <div
-                    style={{
-                      fontSize: '11px',
-                      color: th.textSecondary,
-                      textTransform: 'uppercase',
-                      marginBottom: '4px',
-                    }}
-                  >
-                    {tx.label}
-                  </div>
-                  <div style={{ fontSize: '20px', fontWeight: 700, color: tx.color }}>{tx.value}</div>
-                </div>
-              ))}
-            </div>
+            <PlanningEvmPanels evm={evm} currency={projectCurrency} isPhone={isPhone} />
             <div style={card}>
               <div
                 style={{
@@ -24517,7 +24502,7 @@ function PlanningTab(props: PlanningProps) {
                   style={{
                     width: `${evm.criticalPathComplete}%`,
                     height: '100%',
-                    background: '#ef4444',
+                    background: th.danger,
                   }}
                 />
               </div>
@@ -24542,192 +24527,145 @@ function PlanningTab(props: PlanningProps) {
     )
   }
 
-  const renderWBSNode = (node: WBSNodeType, depth = 0): React.ReactNode => {
-    const hasChildren = (node.children?.length ?? 0) > 0
-    const isExpanded = expandedWBS.has(node.id)
-    return (
-      <div key={node.id}>
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            padding: `8px 12px 8px ${12 + depth * 20}px`,
-            borderBottom: `1px solid ${th.border}`,
-            background: depth % 2 === 0 ? th.bgSurface : th.bgCanvas,
-          }}
-        >
-          {hasChildren ? (
-            <button
-              onClick={() =>
-                { setExpandedWBS((ss) => {
-                  const n = new Set(ss)
-                  isExpanded ? n.delete(node.id) : n.add(node.id)
-                  return n
-                }); }
-              }
-              style={{
-                background: 'none',
-                border: 'none',
-                cursor: 'pointer',
-                color: th.textSecondary,
-                width: '20px',
-                padding: 0,
-                marginInlineEnd: '4px',
-              }}
-            >
-              {isExpanded ? '▾' : '▸'}
-            </button>
-          ) : (
-            <span style={{ width: '24px', display: 'inline-block' }} />
-          )}
-          <span style={{ fontSize: '12px', color: th.textSecondary, width: '80px', flexShrink: 0 }}>
-            {node.wbsCode}
-          </span>
-          <span style={{ fontSize: '13px', color: th.textPrimary, flex: 1 }}>{node.name}</span>
-          <span
-            style={{
-              fontSize: '12px',
-              color: th.textSecondary,
-              width: '100px',
-              textAlign: 'end',
-            }}
-          >
-            ${node.budgetAmount.toLocaleString()}
-          </span>
-          {isEditable && (
-            <div style={{ display: 'flex', gap: '6px', marginInlineStart: '12px' }}>
-              <button
-                style={{
-                  ...btn({
-                    background: th.bgSurface,
-                    color: th.textSecondary,
-                    border: `1px solid ${th.border}`,
-                    padding: '3px 8px',
-                  }),
-                }}
-                onClick={() => {
-                  setWbsModal({ open: true, mode: 'create', node: {}, parentId: node.id })
-                  setWbsForm({
-                    wbsCode: '',
-                    name: '',
-                    description: '',
-                    level: String(node.level + 1),
-                    sequence: '0',
-                    budgetAmount: '0',
-                    responsible: '',
-                  })
-                }}
-              >
-                +
-              </button>
-              <button
-                style={{
-                  ...btn({
-                    background: th.bgSurface,
-                    color: th.textSecondary,
-                    border: `1px solid ${th.border}`,
-                    padding: '3px 8px',
-                  }),
-                }}
-                onClick={() => {
-                  setWbsModal({ open: true, mode: 'edit', node })
-                  setWbsForm({
-                    wbsCode: node.wbsCode,
-                    name: node.name,
-                    description: node.description ?? '',
-                    level: String(node.level),
-                    sequence: String(node.sequence),
-                    budgetAmount: String(node.budgetAmount),
-                    responsible: node.responsible ?? '',
-                  })
-                }}
-              >
-                {t('proj.detail.edit')}
-              </button>
-              <button
-                style={{ ...btn({ background: '#ef4444', padding: '3px 8px' }) }}
-                onClick={() => {
-                  if (confirm(t('proj.detail.delete2'))) onDeleteWBS(node.id)
-                }}
-              >
-                {t('proj.detail.del')}
-              </button>
-            </div>
-          )}
-        </div>
-        {isExpanded && (node.children ?? []).map((c) => renderWBSNode(c, depth + 1))}
-      </div>
-    )
-  }
-
-  const renderWBS = () => (
-    <div>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          marginBottom: '16px',
-        }}
-      >
-        <div style={{ fontSize: '15px', fontWeight: 600, color: th.textPrimary }}>
-          {t('proj.detail.workBreakdownStructure')}
-        </div>
-        {isEditable && (
-          <button
-            style={btn()}
-            onClick={() => {
-              setWbsModal({ open: true, mode: 'create', node: {}, parentId: undefined })
+  // The "⋮" menu of a WBS node: the same three things the row's buttons did (add a child, edit, delete), for whoever may edit.
+  // Delete asks first.
+  const wbsMenu = (node: WBSNodeType): MenuItem[] =>
+    isEditable
+      ? [
+          {
+            label: t('proj.detail.plAddChild'),
+            onClick: () => {
+              setWbsModal({ open: true, mode: 'create', node: {}, parentId: node.id })
               setWbsForm({
                 wbsCode: '',
                 name: '',
                 description: '',
-                level: '1',
+                level: String(node.level + 1),
                 sequence: '0',
                 budgetAmount: '0',
                 responsible: '',
               })
-            }}
-          >
-            {t('proj.detail.rootNode')}
-          </button>
-        )}
-      </div>
-      <div style={{ border: `1px solid ${th.border}`, borderRadius: '8px', overflow: 'hidden' }}>
-        <div
-          style={{
-            display: 'flex',
-            padding: '8px 12px',
-            background: th.bgSurface,
-            borderBottom: `1px solid ${th.border}`,
-            fontSize: '11px',
-            fontWeight: 600,
-            color: th.textSecondary,
-            textTransform: 'uppercase',
-          }}
-        >
-          <span style={{ width: '24px' }} />
-          <span style={{ width: '80px' }}>{t('proj.detail.code')}</span>
-          <span style={{ flex: 1 }}>{t('proj.detail.name')}</span>
-          <span style={{ width: '100px', textAlign: 'end' }}>{t('proj.detail.budget')}</span>
-          {isEditable && <span style={{ width: '140px' }} />}
-        </div>
-        {wbsNodes.length === 0 && (
-          <div
-            style={{
-              padding: '24px',
-              textAlign: 'center',
-              color: th.textSecondary,
-              fontSize: '13px',
-            }}
-          >
-            {t('proj.detail.noWbsNodesYet')}
-          </div>
-        )}
-        {wbsNodes.map((n) => renderWBSNode(n))}
-      </div>
-    </div>
+            },
+          },
+          {
+            label: t('proj.detail.edit'),
+            onClick: () => {
+              setWbsModal({ open: true, mode: 'edit', node })
+              setWbsForm({
+                wbsCode: node.wbsCode,
+                name: node.name,
+                description: node.description ?? '',
+                level: String(node.level),
+                sequence: String(node.sequence),
+                budgetAmount: String(node.budgetAmount),
+                responsible: node.responsible ?? '',
+              })
+            },
+          },
+          {
+            label: t('proj.detail.delete'),
+            tone: 'danger',
+            onClick: () => {
+              setPendingConfirm({ kind: 'wbs', id: node.id, name: node.name, action: 'delete' })
+            },
+          },
+        ]
+      : []
+
+  const renderWBS = () => (
+    <PlanningWbsTree
+      nodes={wbsNodes}
+      currency={projectCurrency}
+      isPhone={isPhone}
+      menuFor={wbsMenu}
+      emptyText={t('proj.detail.noWbsNodesYet')}
+    />
   )
+
+  const blankActForm = {
+    activityCode: '',
+    name: '',
+    activityType: 'task',
+    plannedStart: '',
+    plannedFinish: '',
+    durationDays: '0',
+    responsible: '',
+    location: '',
+    remarks: '',
+    budgetAmount: '0',
+    wbsId: '',
+    percentComplete: '0',
+    actualStart: '',
+    actualFinish: '',
+  }
+  const openNewActivity = () => {
+    setActModal({ open: true, mode: 'create', act: {} })
+    setActForm(blankActForm)
+  }
+  const actFormOf = (a: ActivityType) => ({
+    activityCode: a.activityCode,
+    name: a.name,
+    activityType: a.activityType,
+    plannedStart: a.plannedStart ?? '',
+    plannedFinish: a.plannedFinish ?? '',
+    durationDays: String(a.durationDays),
+    responsible: a.responsible ?? '',
+    location: a.location ?? '',
+    remarks: a.remarks ?? '',
+    budgetAmount: String(a.budgetAmount),
+    wbsId: a.wbsId ?? '',
+    percentComplete: String(a.percentComplete),
+    actualStart: a.actualStart ?? '',
+    actualFinish: a.actualFinish ?? '',
+  })
+  const openEditActivity = (a: ActivityType) => {
+    setActModal({ open: true, mode: 'edit', act: a })
+    setActForm(actFormOf(a))
+  }
+  // The "⋮" menu of an activity. Edit, update progress and add dependency are for whoever may edit the plan; Delete keeps the rule it
+  // always had (administrators only) and now asks first instead of using the browser's own confirm box.
+  const activityMenu = (a: ActivityType): MenuItem[] => [
+    ...(isEditable
+      ? [
+          {
+            label: t('proj.detail.edit'),
+            onClick: () => {
+              openEditActivity(a)
+            },
+          },
+          {
+            label: t('proj.detail.plUpdateProgress'),
+            onClick: () => {
+              setActModal({ open: true, mode: 'progress', act: a })
+              setActForm(actFormOf(a))
+            },
+          },
+          {
+            label: t('proj.detail.plAddDependency'),
+            onClick: () => {
+              setDepForm({
+                predecessorId: a.id,
+                successorId: '',
+                dependencyType: 'FS',
+                lagDays: '0',
+              })
+              setDepModal(true)
+            },
+          },
+        ]
+      : []),
+    ...(isAdmin
+      ? [
+          {
+            label: t('proj.detail.delete'),
+            tone: 'danger' as const,
+            onClick: () => {
+              setPendingConfirm({ kind: 'activity', id: a.id, name: a.name, action: 'delete' })
+            },
+          },
+        ]
+      : []),
+  ]
 
   const renderSchedule = () => (
     <div>
@@ -24736,230 +24674,78 @@ function PlanningTab(props: PlanningProps) {
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
-          marginBottom: '16px',
+          marginBottom: '12px',
           flexWrap: 'wrap',
           gap: '8px',
         }}
       >
-        <div style={{ fontSize: '15px', fontWeight: 600, color: th.textPrimary }}>
-          {t('proj.detail.activitySchedule')}
-        </div>
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          <div
-            style={{
-              border: `1px solid ${th.border}`,
-              borderRadius: '6px',
-              overflow: 'hidden',
-              display: 'flex',
-            }}
-          >
-            {(['list', 'gantt'] as const).map((v) => (
-              <button
-                key={v}
-                style={{
-                  padding: '5px 12px',
-                  border: 'none',
-                  cursor: 'pointer',
-                  fontSize: '12px',
-                  background: viewMode === v ? th.accent : th.bgSurface,
-                  color: viewMode === v ? '#fff' : th.textSecondary,
-                }}
-                onClick={() => { setViewMode(v); }}
-              >
-                {v === 'list' ? t('proj.detail.list') : t('proj.detail.gantt')}
-              </button>
-            ))}
-          </div>
-          {isEditable && (
+        <div
+          role="group"
+          aria-label={t('proj.detail.activitySchedule')}
+          style={{
+            border: `1px solid ${th.borderField}`,
+            borderRadius: '10px',
+            overflow: 'hidden',
+            display: 'flex',
+          }}
+        >
+          {(['list', 'gantt'] as const).map((v) => (
             <button
-              style={btn()}
-              onClick={() => {
-                setActModal({ open: true, mode: 'create', act: {} })
-                setActForm({
-                  activityCode: '',
-                  name: '',
-                  activityType: 'task',
-                  plannedStart: '',
-                  plannedFinish: '',
-                  durationDays: '0',
-                  responsible: '',
-                  location: '',
-                  remarks: '',
-                  budgetAmount: '0',
-                  wbsId: '',
-                  percentComplete: '0',
-                  actualStart: '',
-                  actualFinish: '',
-                })
-              }}
-            >
-              {t('proj.detail.activity2')}
-            </button>
-          )}
-          {isEditable && (
-            <button style={btn({ background: '#6366f1' })} onClick={() => { setDepModal(true); }}>
-              {t('proj.detail.dependency')}
-            </button>
-          )}
-          {isEditable && (
-            <button style={btn({ background: '#0ea5e9' })} onClick={onRecalculateCPM}>
-              {t('proj.detail.runCpm')}
-            </button>
-          )}
-        </div>
-      </div>
-      {viewMode === 'list' && (
-        <div style={{ border: `1px solid ${th.border}`, borderRadius: '8px', overflow: 'hidden' }}>
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '80px 1fr 100px 100px 60px 70px 70px',
-              padding: '8px 12px',
-              background: th.bgSurface,
-              borderBottom: `1px solid ${th.border}`,
-              fontSize: '11px',
-              fontWeight: 600,
-              color: th.textSecondary,
-              textTransform: 'uppercase',
-            }}
-          >
-            <span>{t('proj.detail.code')}</span>
-            <span>{t('proj.detail.name')}</span>
-            <span>{t('proj.detail.start2')}</span>
-            <span>{t('proj.detail.finish')}</span>
-            <span>{t('proj.detail.days')}</span>
-            <span>{t('proj.detail.float')}</span>
-            <span>%</span>
-          </div>
-          {activities.length === 0 && (
-            <div
+              key={v}
+              type="button"
+              aria-pressed={viewMode === v}
               style={{
-                padding: '24px',
-                textAlign: 'center',
-                color: th.textSecondary,
-                fontSize: '13px',
-              }}
-            >
-              {t('proj.detail.noActivitiesYet')}
-            </div>
-          )}
-          {activities.map((a) => (
-            <div
-              key={a.id}
-              onClick={() => {
-                setActModal({ open: true, mode: 'edit', act: a })
-                setActForm({
-                  activityCode: a.activityCode,
-                  name: a.name,
-                  activityType: a.activityType,
-                  plannedStart: a.plannedStart ?? '',
-                  plannedFinish: a.plannedFinish ?? '',
-                  durationDays: String(a.durationDays),
-                  responsible: a.responsible ?? '',
-                  location: a.location ?? '',
-                  remarks: a.remarks ?? '',
-                  budgetAmount: String(a.budgetAmount),
-                  wbsId: a.wbsId ?? '',
-                  percentComplete: String(a.percentComplete),
-                  actualStart: a.actualStart ?? '',
-                  actualFinish: a.actualFinish ?? '',
-                })
-              }}
-              style={{
-                display: 'grid',
-                gridTemplateColumns: '80px 1fr 100px 100px 60px 70px 70px',
-                padding: '8px 12px',
-                borderBottom: `1px solid ${th.border}`,
-                background: th.bgCanvas,
-                borderInlineStart: a.isCritical ? '3px solid #ef4444' : '3px solid transparent',
-                alignItems: 'center',
+                padding: '7px 14px',
+                border: 'none',
                 cursor: 'pointer',
+                fontSize: '12px',
+                fontWeight: 600,
+                background: viewMode === v ? th.accentSolid : th.bgSurface,
+                color: viewMode === v ? th.accentSolidText : th.textSecondary,
+              }}
+              onClick={() => {
+                setViewMode(v)
               }}
             >
-              <span style={{ fontSize: '12px', fontFamily: 'monospace', color: th.textSecondary }}>
-                {a.activityCode}
-              </span>
-              <div>
-                <div style={{ fontSize: '13px', color: th.textPrimary }}>{a.name}</div>
-                <div style={{ display: 'flex', gap: '4px', marginTop: '2px', flexWrap: 'wrap' }}>
-                  {a.isCritical && (
-                    <span
-                      style={{
-                        fontSize: '10px',
-                        background: '#fef2f2',
-                        color: '#ef4444',
-                        border: '1px solid #fecaca',
-                        borderRadius: '3px',
-                        padding: '1px 5px',
-                      }}
-                    >
-                      {t('proj.detail.critical')}
-                    </span>
-                  )}
-                  {a.activityType === 'milestone' && (
-                    <span
-                      style={{
-                        fontSize: '10px',
-                        background: '#fdf4ff',
-                        color: '#a855f7',
-                        border: '1px solid #e9d5ff',
-                        borderRadius: '3px',
-                        padding: '1px 5px',
-                      }}
-                    >
-                      {t('proj.detail.milestone')}
-                    </span>
-                  )}
-                  {a.predecessors.length > 0 && (
-                    <span style={{ fontSize: '10px', color: th.textSecondary }}>
-                      ←{' '}
-                      {a.predecessors
-                        .map((p) => p.predecessorCode ?? p.predecessorId.slice(0, 6))
-                        .join(', ')}
-                    </span>
-                  )}
-                </div>
-              </div>
-              <span style={{ fontSize: '12px', color: th.textSecondary }}>
-                {a.plannedStart ?? '—'}
-              </span>
-              <span style={{ fontSize: '12px', color: th.textSecondary }}>
-                {a.plannedFinish ?? '—'}
-              </span>
-              <span style={{ fontSize: '12px', color: th.textSecondary }}>{a.durationDays}</span>
-              <span
-                style={{
-                  fontSize: '12px',
-                  color: a.totalFloat === 0 ? '#ef4444' : th.textSecondary,
-                }}
-              >
-                {a.totalFloat ?? '—'}
-              </span>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                <div
-                  style={{
-                    background: th.border,
-                    borderRadius: '3px',
-                    height: '6px',
-                    width: '36px',
-                    overflow: 'hidden',
-                  }}
-                >
-                  <div
-                    style={{
-                      width: `${a.percentComplete}%`,
-                      height: '100%',
-                      background: '#22c55e',
-                    }}
-                  />
-                </div>
-                <span style={{ fontSize: '10px', color: th.textSecondary }}>
-                  {Number(a.percentComplete).toFixed(0)}%
-                </span>
-              </div>
-            </div>
+              {v === 'list' ? t('proj.detail.list') : t('proj.detail.gantt')}
+            </button>
           ))}
         </div>
+        {isEditable && (
+          <div
+            data-testid="pl-schedule-tools"
+            style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}
+          >
+            <ActionButton
+              size="sm"
+              onClick={() => {
+                setDepModal(true)
+              }}
+            >
+              {t('proj.detail.dependency')}
+            </ActionButton>
+            <ActionButton size="sm" onClick={onRecalculateCPM}>
+              {t('proj.detail.runCpm')}
+            </ActionButton>
+            <ActionButton
+              size="sm"
+              onClick={() => {
+                setPendingConfirm({ kind: 'level', id: '', name: '', action: 'level' })
+              }}
+            >
+              {t('proj.detail.levelResources')}
+            </ActionButton>
+          </div>
+        )}
+      </div>
+      {viewMode === 'list' && (
+        <PlanningActivityList
+          activities={activities}
+          isPhone={isPhone}
+          menuFor={activityMenu}
+          onOpen={isEditable ? openEditActivity : null}
+          emptyText={t('proj.detail.noActivitiesYet')}
+        />
       )}
       {viewMode === 'gantt' && (
         <div style={{ border: `1px solid ${th.border}`, borderRadius: '8px', overflow: 'hidden' }}>
@@ -25133,90 +24919,44 @@ function PlanningTab(props: PlanningProps) {
     </div>
   )
 
+  // The "⋮" menu of a resource. Editing is for whoever may edit the plan; Delete is for administrators (the resource list had no edit or
+  // delete control before) and asks first.
+  const resourceMenu = (r: ResourceType): MenuItem[] => [
+    ...(isEditable
+      ? [
+          {
+            label: t('proj.detail.edit'),
+            onClick: () => {
+              setResModal({ open: true, mode: 'edit', res: r })
+              setResForm({
+                name: r.name,
+                resourceType: r.resourceType,
+                unit: r.unit,
+                maxUnitsPerDay: String(r.maxUnitsPerDay),
+                costPerUnit: String(r.costPerUnit),
+                currencyCode: r.currencyCode,
+              })
+            },
+          },
+        ]
+      : []),
+    ...(isAdmin
+      ? [
+          {
+            label: t('proj.detail.delete'),
+            tone: 'danger' as const,
+            onClick: () => {
+              setPendingConfirm({ kind: 'resource', id: r.id, name: r.name, action: 'delete' })
+            },
+          },
+        ]
+      : []),
+  ]
+
   const renderResources = () => (
     <div>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          marginBottom: '16px',
-        }}
-      >
-        <div style={{ fontSize: '15px', fontWeight: 600, color: th.textPrimary }}>{t('proj.detail.resources')}</div>
-        {isEditable && (
-          <button
-            style={btn()}
-            onClick={() => {
-              setResModal({ open: true, mode: 'create', res: {} })
-              setResForm({
-                name: '',
-                resourceType: 'labor',
-                unit: 'hrs',
-                maxUnitsPerDay: '8',
-                costPerUnit: '0',
-                currencyCode: 'USD',
-              })
-            }}
-          >
-            {t('proj.detail.resource')}
-          </button>
-        )}
-      </div>
       {resources.length > 0 && (
-        <div
-          style={{
-            border: `1px solid ${th.border}`,
-            borderRadius: '8px',
-            overflow: 'hidden',
-            marginBottom: '20px',
-          }}
-        >
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '1fr 100px 70px 80px 90px',
-              padding: '8px 12px',
-              background: th.bgSurface,
-              borderBottom: `1px solid ${th.border}`,
-              fontSize: '11px',
-              fontWeight: 600,
-              color: th.textSecondary,
-              textTransform: 'uppercase',
-            }}
-          >
-            <span>{t('proj.detail.name')}</span>
-            <span>{t('proj.detail.type')}</span>
-            <span>{t('proj.detail.unit')}</span>
-            <span>{t('proj.detail.maxDay')}</span>
-            <span>{t('proj.detail.costUnit')}</span>
-          </div>
-          {resources.map((r) => (
-            <div
-              key={r.id}
-              style={{
-                display: 'grid',
-                gridTemplateColumns: '1fr 100px 70px 80px 90px',
-                padding: '8px 12px',
-                borderBottom: `1px solid ${th.border}`,
-                background: th.bgCanvas,
-                alignItems: 'center',
-              }}
-            >
-              <span style={{ fontSize: '13px', color: th.textPrimary }}>{r.name}</span>
-              <span
-                style={{ fontSize: '12px', color: th.textSecondary, textTransform: 'capitalize' }}
-              >
-                {r.resourceType}
-              </span>
-              <span style={{ fontSize: '12px', color: th.textSecondary }}>{r.unit}</span>
-              <span style={{ fontSize: '12px', color: th.textSecondary }}>{r.maxUnitsPerDay}</span>
-              <span style={{ fontSize: '12px', color: th.textSecondary }}>
-                {r.costPerUnit} {r.currencyCode}
-              </span>
-            </div>
-          ))}
-        </div>
+        <PlanningResourceList resources={resources} isPhone={isPhone} menuFor={resourceMenu} />
       )}
       {resources.length === 0 && (
         <div style={{ color: th.textSecondary, fontSize: '13px', marginBottom: '20px' }}>
@@ -25282,11 +25022,6 @@ function PlanningTab(props: PlanningProps) {
               </div>
             )
           })}
-          {isEditable && (
-            <button style={btn({ background: '#f59e0b' })} onClick={onLevelResources}>
-              {t('proj.detail.autoLevelResources')}
-            </button>
-          )}
         </div>
       )}
       {activities.length > 0 && resources.length > 0 && isEditable && (
@@ -25367,123 +25102,43 @@ function PlanningTab(props: PlanningProps) {
     </div>
   )
 
+  // The "⋮" menu of a baseline (the same three things its buttons did, for whoever may edit the plan). Apply and Delete ask first in a
+  // dialog; before, they asked in a toast with two buttons.
+  const baselineMenu = (b: BaselineType): MenuItem[] =>
+    isEditable
+      ? [
+          ...(b.isActive
+            ? []
+            : [
+                {
+                  label: t('proj.detail.setActive'),
+                  onClick: () => {
+                    onSetActiveBaseline(b.id)
+                  },
+                },
+              ]),
+          {
+            label: t('proj.detail.apply'),
+            onClick: () => {
+              setPendingConfirm({ kind: 'baseline', id: b.id, name: b.name, action: 'apply' })
+            },
+          },
+          {
+            label: t('proj.detail.delete'),
+            tone: 'danger',
+            onClick: () => {
+              setPendingConfirm({ kind: 'baseline', id: b.id, name: b.name, action: 'delete' })
+            },
+          },
+        ]
+      : []
+
   const renderBaselines = () => (
     <div>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          marginBottom: '16px',
-        }}
-      >
-        <div style={{ fontSize: '15px', fontWeight: 600, color: th.textPrimary }}>
-          {t('proj.detail.scheduleBaselines')}
-        </div>
-        {isEditable && (
-          <button
-            style={btn()}
-            onClick={() => {
-              setBlModal(true)
-              setBlForm({ name: '', description: '' })
-            }}
-          >
-            {t('proj.detail.saveCurrentAsBaseline')}
-          </button>
-        )}
-      </div>
       {baselines.length === 0 && (
         <div style={{ color: th.textSecondary, fontSize: '13px' }}>{t('proj.detail.noBaselinesSavedYet')}</div>
       )}
-      {baselines.map((b) => (
-        <div
-          key={b.id}
-          style={{
-            ...card,
-            borderInlineStart: b.isActive ? `4px solid ${th.accent}` : `1px solid ${th.border}`,
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <div>
-              <span style={{ fontSize: '14px', fontWeight: 600, color: th.textPrimary }}>
-                {b.name}
-              </span>
-              {b.isActive && (
-                <span
-                  style={{
-                    fontSize: '10px',
-                    background: th.accent,
-                    color: '#fff',
-                    borderRadius: '3px',
-                    padding: '2px 6px',
-                    marginInlineStart: '8px',
-                  }}
-                >
-                  {t('proj.detail.active')}
-                </span>
-              )}
-              {b.description && (
-                <div style={{ fontSize: '12px', color: th.textSecondary, marginTop: '2px' }}>
-                  {b.description}
-                </div>
-              )}
-              <div style={{ fontSize: '11px', color: th.textSecondary, marginTop: '4px' }}>
-                {b.baselineDate}
-              </div>
-            </div>
-            {isEditable && (
-              <div style={{ display: 'flex', gap: '6px' }}>
-                {!b.isActive && (
-                  <button
-                    style={btn({ background: '#22c55e', fontSize: '11px', padding: '4px 10px' })}
-                    onClick={() => { onSetActiveBaseline(b.id); }}
-                  >
-                    {t('proj.detail.setActive')}
-                  </button>
-                )}
-                <button
-                  style={btn({ background: '#f59e0b', fontSize: '11px', padding: '4px 10px' })}
-                  onClick={() =>
-                    { addToast({
-                      type: 'warning',
-                      message: t('proj.detail.applyToTheScheduleCurrentPlanned', { name: b.name }),
-                      actions: [
-                        {
-                          label: t('proj.detail.apply'),
-                          variant: 'primary',
-                          onClick: () => { onApplyBaseline(b.id); },
-                        },
-                        { label: t('proj.detail.cancel'), onClick: () => { /* toast dismissal is handled by Toast.tsx itself */ } },
-                      ],
-                    }); }
-                  }
-                >
-                  {t('proj.detail.apply')}
-                </button>
-                <button
-                  style={btn({ background: '#ef4444', fontSize: '11px', padding: '4px 10px' })}
-                  onClick={() =>
-                    { addToast({
-                      type: 'danger',
-                      message: t('proj.detail.deleteBaselineThisCannotBeUndone', { name: b.name }),
-                      actions: [
-                        {
-                          label: t('proj.detail.delete'),
-                          variant: 'danger',
-                          onClick: () => { onDeleteBaseline(b.id); },
-                        },
-                        { label: t('proj.detail.cancel'), onClick: () => { /* toast dismissal is handled by Toast.tsx itself */ } },
-                      ],
-                    }); }
-                  }
-                >
-                  {t('proj.detail.delete')}
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      ))}
+      <PlanningBaselineList baselines={baselines} menuFor={baselineMenu} />
     </div>
   )
 
@@ -26040,37 +25695,165 @@ function PlanningTab(props: PlanningProps) {
     setActModal({ open: false, mode: 'create', act: {} })
   }
 
+  // The ONE main action of the open section (for whoever may edit the plan): a root node, an activity, a resource or a baseline.
+  const headerAction =
+    !isEditable || section === 'overview' || section === 'import'
+      ? null
+      : section === 'wbs'
+        ? {
+            label: t('proj.detail.rootNode'),
+            onClick: () => {
+              setWbsModal({ open: true, mode: 'create', node: {}, parentId: undefined })
+              setWbsForm({
+                wbsCode: '',
+                name: '',
+                description: '',
+                level: '1',
+                sequence: '0',
+                budgetAmount: '0',
+                responsible: '',
+              })
+            },
+          }
+        : section === 'schedule'
+          ? { label: t('proj.detail.activity2'), onClick: openNewActivity }
+          : section === 'resources'
+            ? {
+                label: t('proj.detail.resource'),
+                onClick: () => {
+                  setResModal({ open: true, mode: 'create', res: {} })
+                  setResForm({
+                    name: '',
+                    resourceType: 'labor',
+                    unit: 'hrs',
+                    maxUnitsPerDay: '8',
+                    costPerUnit: '0',
+                    currencyCode: projectCurrency,
+                  })
+                },
+              }
+            : {
+                label: t('proj.detail.saveCurrentAsBaseline'),
+                onClick: () => {
+                  setBlModal(true)
+                  setBlForm({ name: '', description: '' })
+                },
+              }
+
+  // A ratio over nothing (no schedule data, nothing planned or spent yet) is a dash, never 0.
+  const needsData = t('proj.detail.plKpiNeedsData')
+  const planTotals: TabTotal[] = [
+    {
+      id: 'progress',
+      label: t('proj.detail.plKpiProgress'),
+      value: planSummary.progress == null ? '—' : `${planSummary.progress.toFixed(0)}%`,
+      sub: planSummary.progress == null ? needsData : t('proj.detail.plKpiProgressSub'),
+    },
+    {
+      id: 'spi',
+      label: t('proj.detail.plKpiSpi'),
+      value: planSummary.spi == null ? '—' : planSummary.spi.toFixed(2),
+      sub:
+        planSummary.spi == null
+          ? needsData
+          : planSummary.spi < 1
+            ? t('proj.detail.plKpiSpiBehind')
+            : t('proj.detail.plKpiSpiOk'),
+      alert: planSummary.spi != null && planSummary.spi < 1,
+    },
+    {
+      id: 'cpi',
+      label: t('proj.detail.plKpiCpi'),
+      value: planSummary.cpi == null ? '—' : planSummary.cpi.toFixed(2),
+      sub:
+        planSummary.cpi == null
+          ? needsData
+          : planSummary.cpi < 1
+            ? t('proj.detail.plKpiCpiOver')
+            : t('proj.detail.plKpiCpiOk'),
+      alert: planSummary.cpi != null && planSummary.cpi < 1,
+    },
+    {
+      id: 'critical',
+      label: t('proj.detail.plKpiCritical'),
+      value: t('proj.detail.plKpiCriticalValue', {
+        n: planSummary.criticalTotal,
+        total: planSummary.activityTotal,
+      }),
+      sub: t('proj.detail.plKpiCriticalSub', { started: planSummary.criticalStarted }),
+    },
+  ]
+
+  const closeConfirm = () => {
+    setPendingConfirm(null)
+  }
+  const runConfirm = () => {
+    const c = pendingConfirm
+    if (!c) return
+    setPendingConfirm(null)
+    if (c.action === 'level') onLevelResources()
+    else if (c.action === 'apply') onApplyBaseline(c.id)
+    else if (c.kind === 'wbs') onDeleteWBS(c.id)
+    else if (c.kind === 'activity') onDeleteActivity(c.id)
+    else if (c.kind === 'baseline') onDeleteBaseline(c.id)
+    else onDeleteResource(c.id)
+  }
+  const confirmText = !pendingConfirm
+    ? null
+    : pendingConfirm.action === 'level'
+      ? {
+          title: t('proj.detail.plLevelTitle'),
+          message: t('proj.detail.plLevelMsg'),
+          label: t('proj.detail.levelResources'),
+        }
+      : pendingConfirm.action === 'apply'
+        ? {
+            title: t('proj.detail.plApplyBaselineTitle'),
+            message: t('proj.detail.applyToTheScheduleCurrentPlanned', {
+              name: pendingConfirm.name,
+            }),
+            label: t('proj.detail.apply'),
+          }
+        : {
+            title:
+              pendingConfirm.kind === 'wbs'
+                ? t('proj.detail.plDeleteWbsTitle')
+                : pendingConfirm.kind === 'activity'
+                  ? t('proj.detail.plDeleteActivityTitle')
+                  : pendingConfirm.kind === 'baseline'
+                    ? t('proj.detail.plDeleteBaselineTitle')
+                    : t('proj.detail.plDeleteResourceTitle'),
+            message: t('proj.detail.plDeleteMsg', { name: pendingConfirm.name }),
+            label: t('proj.detail.delete'),
+          }
+
   return (
     <div style={s}>
-      <div
-        style={{
-          display: 'flex',
-          gap: '2px',
-          borderBottom: `1px solid ${th.border}`,
-          marginBottom: '20px',
-          overflowX: 'auto',
-        }}
-      >
-        {nav.map((n) => (
-          <button
-            key={n.key}
-            onClick={() => { setSection(n.key); }}
-            style={{
-              padding: '8px 16px',
-              border: 'none',
-              cursor: 'pointer',
-              fontSize: '13px',
-              fontWeight: section === n.key ? 600 : 400,
-              color: section === n.key ? th.accent : th.textSecondary,
-              background: 'transparent',
-              borderBottom: `2px solid ${section === n.key ? th.accent : 'transparent'}`,
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {n.label}
-          </button>
-        ))}
-      </div>
+      <TabTotalsHeader
+        title={t('proj.detail.plTitle')}
+        totalsLabel={t('proj.detail.plTotalsLabel')}
+        action={headerAction}
+        totals={planTotals}
+        isPhone={isPhone}
+        testIdPrefix="pl"
+      />
+      <ProjectSectionTabs<PlanSection>
+        items={nav}
+        primaryKeys={nav.map((n) => n.key)}
+        active={section}
+        onChange={setSection}
+        ariaLabel={t('proj.detail.plSectionsLabel')}
+      />
+
+      <ConfirmDialog
+        open={pendingConfirm !== null}
+        onClose={closeConfirm}
+        onConfirm={runConfirm}
+        title={confirmText?.title ?? ''}
+        message={confirmText?.message ?? ''}
+        confirmLabel={confirmText?.label}
+        confirmVariant={pendingConfirm?.action === 'delete' ? 'danger' : 'primary'}
+      />
 
       {section === 'overview' && renderOverview()}
       {section === 'wbs' && renderWBS()}
@@ -26169,22 +25952,26 @@ function PlanningTab(props: PlanningProps) {
                   t('proj.detail.durationDays'),
                   planInp(
                     actForm.durationDays,
-                    (v) => { setActForm((f) => ({ ...f, durationDays: v })); },
+                    (v) => {
+                      setActForm((f) => ({ ...f, durationDays: v }))
+                    },
                     '0',
                     'number',
                   ),
                 )}
                 {planField(
                   t('proj.detail.responsible'),
-                  planInp(actForm.responsible, (v) =>
-                    { setActForm((f) => ({ ...f, responsible: v })); },
-                  ),
+                  planInp(actForm.responsible, (v) => {
+                    setActForm((f) => ({ ...f, responsible: v }))
+                  }),
                 )}
                 {planField(
                   t('proj.detail.budgetAmount'),
                   planInp(
                     actForm.budgetAmount,
-                    (v) => { setActForm((f) => ({ ...f, budgetAmount: v })); },
+                    (v) => {
+                      setActForm((f) => ({ ...f, budgetAmount: v }))
+                    },
                     '0',
                     'number',
                   ),
@@ -26213,8 +26000,14 @@ function PlanningTab(props: PlanningProps) {
                   }),
                 }}
                 onClick={() => {
-                  if (confirm(t('proj.detail.deleteActivity')) && actModal.act.id) {
-                    onDeleteActivity(actModal.act.id)
+                  // closes this form and asks in the shared dialog (it used to use the browser's own confirm box)
+                  if (actModal.act.id) {
+                    setPendingConfirm({
+                      kind: 'activity',
+                      id: actModal.act.id,
+                      name: actModal.act.name ?? '',
+                      action: 'delete',
+                    })
                     setActModal({ open: false, mode: 'create', act: {} })
                   }
                 }}
@@ -26466,7 +26259,7 @@ function PlanningTab(props: PlanningProps) {
                     unit: resForm.unit,
                     maxUnitsPerDay: parseFloat(resForm.maxUnitsPerDay) || 8,
                     costPerUnit: parseFloat(resForm.costPerUnit) || 0,
-                    currencyCode: resForm.currencyCode || 'USD',
+                    currencyCode: resForm.currencyCode || projectCurrency,
                   })
                 else
                   onUpdateResource({
@@ -30237,8 +30030,10 @@ interface MeetingsProps {
   onDeleteAction: (id: string) => void
 }
 
-function MeetingsTab(props: MeetingsProps) {
+// Exported only so the tab can be rendered in tests (like HandoverTab and RiskRegisterTab).
+export function MeetingsTab(props: MeetingsProps) {
   const { t } = useTranslation()
+  const { isPhone } = useBreakpoint()
   const {
     projectId,
     th,
@@ -30261,7 +30056,17 @@ function MeetingsTab(props: MeetingsProps) {
     const d = new Date()
     return new Date(d.getFullYear(), d.getMonth(), 1)
   })
-  const [expandedM, setExpandedM] = React.useState<Set<string>>(new Set())
+  const [expandedM, setExpandedM] = React.useState<string | null>(null)
+  const [meetingQuery, setMeetingQuery] = React.useState('')
+  const [statusSel, setStatusSel] = useStatusFilter(`project-meetings:${projectId}`)
+  // Issue, Close meeting, Close action and both Deletes ask first in the shared dialog (they used to act at once or use the browser's confirm()).
+  const [confirm, setConfirm] = React.useState<{
+    title: string
+    message: string
+    label: string
+    danger: boolean
+    onConfirm: () => void
+  } | null>(null)
   const [editingMinutes, setEditingMinutes] = React.useState<string | null>(null)
   const [minutesDraft, setMinutesDraft] = React.useState('')
 
@@ -30404,23 +30209,6 @@ function MeetingsTab(props: MeetingsProps) {
     </div>
   )
 
-  const STATUS_COLOR: Record<string, string> = {
-    draft: '#94a3b8',
-    issued: '#3b82f6',
-    closed: '#22c55e',
-  }
-  const PRIORITY_COLOR: Record<string, string> = {
-    low: '#94a3b8',
-    medium: '#f59e0b',
-    high: '#f97316',
-    critical: '#ef4444',
-  }
-  const ACTION_STATUS_COLOR: Record<string, string> = {
-    open: '#f59e0b',
-    in_progress: '#3b82f6',
-    closed: '#22c55e',
-  }
-
   const MEETING_TYPE_OPTS = [
     { value: 'site', label: t('proj.detail.siteMeeting') },
     { value: 'technical', label: t('proj.detail.technical') },
@@ -30446,8 +30234,95 @@ function MeetingsTab(props: MeetingsProps) {
 
   const today = new Date().toISOString().slice(0, 10)
 
-  const isOverdue = (a: MeetingActionType) =>
-    a.status !== 'closed' && !!a.dueDate && a.dueDate < today
+  const isOverdue = (a: MeetingActionType) => isActionOverdue(a, today)
+  const typeLabelOf = (type: string) =>
+    MEETING_TYPE_OPTS.find((o) => o.value === type)?.label ?? type
+  const summary = summariseMeetings(meetings, today)
+  const meetingOptions = statusOptions(
+    meetings,
+    (m) => m.status,
+    MEETING_STATUS_ORDER,
+    execStatusLabel,
+  )
+  const meetingSelected = effectiveSelection(statusSel, meetingOptions)
+  const shownMeetings = filterMeetings(meetings, { statuses: meetingSelected, query: meetingQuery })
+  const lockedNote = (
+    <div
+      data-testid="mt-locked-note"
+      style={{
+        fontSize: '12px',
+        color: th.textSecondary,
+        background: th.bgCanvas,
+        border: `1px solid ${th.border}`,
+        borderRadius: '8px',
+        padding: '8px 12px',
+        marginBottom: '12px',
+      }}
+    >
+      {t('proj.detail.mtLockedNote')}
+    </div>
+  )
+
+  const askIssue = (m: MeetingType) => {
+    setConfirm({
+      title: t('proj.detail.mtIssueTitle'),
+      message: t('proj.detail.mtIssueMessage', { number: m.meetingNumber }),
+      label: t('proj.detail.issue'),
+      danger: false,
+      onConfirm: () => {
+        onIssueMeeting(m.id)
+      },
+    })
+  }
+  const askCloseMeeting = (m: MeetingType) => {
+    const openCnt = m.actions.filter(isActionOpen).length
+    setConfirm({
+      title: t('proj.detail.mtCloseMeetingTitle'),
+      message:
+        t('proj.detail.mtCloseMeetingMessage', { number: m.meetingNumber }) +
+        (openCnt > 0 ? ` ${t('proj.detail.mtCloseMeetingOpenNote', { n: openCnt })}` : ''),
+      label: t('proj.detail.mtCloseMeetingButton'),
+      danger: false,
+      onConfirm: () => {
+        onCloseMeeting(m.id)
+      },
+    })
+  }
+  const askDeleteMeeting = (m: MeetingType) => {
+    setConfirm({
+      title: t('proj.detail.mtDeleteMeetingTitle'),
+      message: t('proj.detail.delete8', { meetingNumber: m.meetingNumber }),
+      label: t('proj.detail.delete'),
+      danger: true,
+      onConfirm: () => {
+        onDeleteMeeting(m.id)
+      },
+    })
+  }
+  const askCloseAction = (a: MeetingActionType, meetingNumber: string) => {
+    setConfirm({
+      title: t('proj.detail.mtCloseActionTitle'),
+      message: t('proj.detail.mtCloseActionMessage', {
+        name: `${meetingNumber} #${a.actionNumber}`,
+      }),
+      label: t('proj.detail.close'),
+      danger: false,
+      onConfirm: () => {
+        onUpdateAction({ id: a.id, status: 'closed' })
+      },
+    })
+  }
+  const askDeleteAction = (a: MeetingActionType) => {
+    setConfirm({
+      title: t('proj.detail.mtDeleteActionTitle'),
+      message: t('proj.detail.deleteAction'),
+      label: t('proj.detail.delete'),
+      danger: true,
+      onConfirm: () => {
+        onDeleteAction(a.id)
+      },
+    })
+  }
 
   const openCreateMeeting = () => {
     setMModal({ open: true, mode: 'create', item: {} })
@@ -30498,12 +30373,9 @@ function MeetingsTab(props: MeetingsProps) {
     })
   }
 
-  const toggleM = (id: string) =>
-    { setExpandedM((s) => {
-      const n = new Set(s)
-      n.has(id) ? n.delete(id) : n.add(id)
-      return n
-    }); }
+  const toggleM = (id: string) => {
+    setExpandedM((cur) => (cur === id ? null : id))
+  }
 
   // ── Analysis ──────────────────────────────────────────────────────────────
   const renderAnalysis = () => {
@@ -30541,14 +30413,22 @@ function MeetingsTab(props: MeetingsProps) {
           }}
         >
           {[
-            { label: t('proj.detail.totalMeetings'), value: String(meetings.length), color: th.textPrimary },
-            { label: t('proj.detail.openActions'), value: String(open.length), color: '#f59e0b' },
-            { label: t('proj.detail.inProgress'), value: String(inProg.length), color: '#3b82f6' },
-            { label: t('proj.detail.closed'), value: String(closed.length), color: '#22c55e' },
+            {
+              label: t('proj.detail.totalMeetings'),
+              value: String(meetings.length),
+              color: th.textPrimary,
+            },
+            { label: t('proj.detail.openActions'), value: String(open.length), color: th.warning },
+            {
+              label: t('proj.detail.inProgress'),
+              value: String(inProg.length),
+              color: th.accentSolid,
+            },
+            { label: t('proj.detail.closed'), value: String(closed.length), color: th.success },
             {
               label: t('proj.detail.overdue'),
               value: String(overdue.length),
-              color: overdue.length > 0 ? '#ef4444' : th.textPrimary,
+              color: overdue.length > 0 ? th.danger : th.textPrimary,
             },
           ].map((tx) => (
             <div key={tx.label} style={{ ...card, marginBottom: 0, textAlign: 'center' }}>
@@ -30567,7 +30447,13 @@ function MeetingsTab(props: MeetingsProps) {
             </div>
           ))}
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: isPhone ? 'minmax(0, 1fr)' : '1fr 1fr',
+            gap: '12px',
+          }}
+        >
           <div style={card}>
             <div
               style={{
@@ -30635,35 +30521,19 @@ function MeetingsTab(props: MeetingsProps) {
 
   // ── Action Tracker (cross-meeting flat list) ───────────────────────────────
   const renderActionTracker = () => {
-    const allActions = meetings.flatMap((m) =>
-      m.actions.map((a) => ({ ...a, _meetingNumber: m.meetingNumber, _meetingTitle: m.title })),
-    )
-    const openActions = allActions
-      .filter((a) => a.status !== 'closed')
-      .sort((a, b) => {
-        if (isOverdue(a) && !isOverdue(b)) return -1
-        if (!isOverdue(a) && isOverdue(b)) return 1
-        const PORD: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 }
-        return (PORD[a.priority] ?? 2) - (PORD[b.priority] ?? 2)
-      })
+    const openActions = trackerActions(meetings, today)
     return (
       <div>
         <div
           style={{ fontSize: '13px', fontWeight: 600, color: th.textPrimary, marginBottom: '12px' }}
         >
-          {t('proj.detail.openActionItems')} {openActions.length} {t('proj.detail.hdr_pending')}
+          {t('proj.detail.mtTrackerCount', { n: openActions.length })}
           {openActions.filter(isOverdue).length > 0 && (
-            <span
-              style={{
-                marginInlineStart: '8px',
-                fontSize: '11px',
-                background: '#ef444415',
-                color: '#ef4444',
-                border: '1px solid #ef444433',
-                borderRadius: '4px',
-                padding: '2px 7px',
-              }}
-            >{t('proj.detail.overdue4', { length: openActions.filter(isOverdue).length })}</span>
+            <span style={{ marginInlineStart: '8px' }}>
+              <TonePill tone="danger">
+                {t('proj.detail.overdue4', { length: openActions.filter(isOverdue).length })}
+              </TonePill>
+            </span>
           )}
         </div>
         {openActions.length === 0 && (
@@ -30679,169 +30549,211 @@ function MeetingsTab(props: MeetingsProps) {
             {t('proj.detail.allActionItemsAreClosed')}
           </div>
         )}
-        {openActions.map((a) => {
-          const od = isOverdue(a)
-          const pc = PRIORITY_COLOR[a.priority] ?? '#94a3b8'
-          const sc = ACTION_STATUS_COLOR[a.status] ?? '#94a3b8'
-          return (
-            <div
-              key={a.id}
-              style={{
-                ...card,
-                borderInlineStart: `4px solid ${od ? '#ef4444' : pc}`,
-                marginBottom: '8px',
-                padding: '10px 14px',
-              }}
-            >
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  gap: '8px',
-                  flexWrap: 'wrap',
-                }}
-              >
-                <div style={{ flex: 1 }}>
-                  <div
-                    style={{
-                      display: 'flex',
-                      gap: '6px',
-                      alignItems: 'center',
-                      marginBottom: '4px',
-                      flexWrap: 'wrap',
-                    }}
-                  >
-                    <span style={{ fontSize: '11px', color: th.textSecondary }}>
-                      {(a as { _meetingNumber: string })._meetingNumber}
-                    </span>
-                    <span
-                      style={{
-                        fontSize: '10px',
-                        background: `${sc}22`,
-                        color: sc,
-                        border: `1px solid ${sc}44`,
-                        borderRadius: '3px',
-                        padding: '1px 5px',
-                        textTransform: 'capitalize',
-                      }}
-                    >
-                      {a.status.replace('_', ' ')}
-                    </span>
-                    <span
-                      style={{
-                        fontSize: '10px',
-                        background: `${pc}22`,
-                        color: pc,
-                        border: `1px solid ${pc}44`,
-                        borderRadius: '3px',
-                        padding: '1px 5px',
-                        textTransform: 'capitalize',
-                      }}
-                    >
-                      {a.priority}
-                    </span>
-                    {od && (
-                      <span
-                        style={{
-                          fontSize: '10px',
-                          background: '#ef444415',
-                          color: '#ef4444',
-                          border: '1px solid #ef444433',
-                          borderRadius: '3px',
-                          padding: '1px 5px',
-                        }}
-                      >
-                        {t('proj.detail.overdue2')}
-                      </span>
-                    )}
-                  </div>
-                  <div style={{ fontSize: '13px', color: th.textPrimary, marginBottom: '4px' }}>
-                    {a.description}
-                  </div>
-                  <div
-                    style={{
-                      display: 'flex',
-                      gap: '12px',
-                      fontSize: '11px',
-                      color: th.textSecondary,
-                      flexWrap: 'wrap',
-                    }}
-                  >
-                    {a.responsiblePerson && (
-                      <span><Trans i18nKey="proj.detail.resp" values={{ responsiblePerson: a.responsiblePerson }} components={[<strong style={{ color: th.textPrimary }} />]} /></span>
-                    )}
-                    {a.dueDate && (
-                      <span style={{ color: od ? '#ef4444' : th.textSecondary }}>{t('proj.detail.due3', { dueDate: a.dueDate })}</span>
-                    )}
-                  </div>
-                </div>
-                <div style={{ display: 'flex', gap: '4px', alignItems: 'flex-start' }}>
-                  {a.status !== 'closed' && (
-                    <button
-                      style={mbtn({ padding: '3px 10px', fontSize: '11px', background: '#22c55e' })}
-                      onClick={() => { onUpdateAction({ id: a.id, status: 'closed' }); }}
-                    >
-                      {t('proj.detail.close')}
-                    </button>
-                  )}
-                  {a.status === 'open' && (
-                    <button
-                      style={mbtn({ padding: '3px 10px', fontSize: '11px', background: '#3b82f6' })}
-                      onClick={() => { onUpdateAction({ id: a.id, status: 'in_progress' }); }}
-                    >
-                      {t('proj.detail.start2')}
-                    </button>
-                  )}
-                  <button
-                    style={mbtn({
-                      padding: '3px 10px',
-                      fontSize: '11px',
-                      background: th.bgSurface,
-                      color: th.textSecondary,
-                      border: `1px solid ${th.border}`,
-                    })}
-                    onClick={() => { openEditAction(a); }}
-                  >
-                    {t('proj.detail.edit')}
-                  </button>
-                  {isAdmin && (
-                    <button
-                      style={mbtn({ padding: '3px 10px', fontSize: '11px', background: '#ef4444' })}
-                      onClick={() => {
-                        if (confirm(t('proj.detail.deleteAction'))) onDeleteAction(a.id)
-                      }}
-                    >
-                      {t('proj.detail.del')}
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-          )
-        })}
+        <MeetingActionRows
+          actions={openActions}
+          today={today}
+          isAdmin={isAdmin}
+          showMeeting
+          onClose={(a) => {
+            askCloseAction(a, a.meetingNumber)
+          }}
+          onStart={(a) => {
+            onUpdateAction({ id: a.id, status: 'in_progress' })
+          }}
+          onEdit={openEditAction}
+          onDelete={askDeleteAction}
+        />
       </div>
     )
   }
 
   // ── Register ──────────────────────────────────────────────────────────────
+  const renderMeetingDetails = (m: MeetingType) => {
+    const locked = isMeetingLocked(m)
+    const infoBlocks = [
+      { key: 'attendees', label: t('proj.detail.attendees'), value: m.attendees },
+      { key: 'agenda', label: t('proj.detail.agenda'), value: m.agenda },
+      { key: 'distribution', label: t('proj.detail.distribution'), value: m.distributionList },
+    ].filter((b) => !!b.value)
+    const sectionLabel: React.CSSProperties = {
+      fontSize: '11px',
+      color: th.textSecondary,
+      textTransform: 'uppercase',
+      fontWeight: 600,
+    }
+    return (
+      <div>
+        {locked && lockedNote}
+        {m.issuedAt && (
+          <div style={{ fontSize: '12px', color: th.textSecondary, marginBottom: '10px' }}>
+            {t('proj.detail.issued2', { value: String(m.issuedAt).slice(0, 10) })}
+          </div>
+        )}
+        {infoBlocks.length > 0 && (
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: isPhone
+                ? 'minmax(0, 1fr)'
+                : 'repeat(auto-fill,minmax(220px,1fr))',
+              gap: '8px',
+              marginBottom: '12px',
+            }}
+          >
+            {infoBlocks.map((b) => (
+              <div
+                key={b.key}
+                data-testid={`mt-info-${b.key}-${m.id}`}
+                style={{
+                  background: th.bgSurface,
+                  border: `1px solid ${th.border}`,
+                  borderRadius: '8px',
+                  padding: '8px 10px',
+                }}
+              >
+                <div style={{ ...sectionLabel, fontSize: '10px', marginBottom: '4px' }}>
+                  {b.label}
+                </div>
+                <div style={{ fontSize: '12px', color: th.textPrimary, whiteSpace: 'pre-wrap' }}>
+                  {b.value}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Minutes inline editor (read-only once the meeting is closed) */}
+        <div style={{ marginBottom: '12px' }}>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginBottom: '6px',
+            }}
+          >
+            <div style={sectionLabel}>{t('proj.detail.minutesNotes')}</div>
+            {!locked &&
+              (editingMinutes !== m.id ? (
+                <ActionButton
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setEditingMinutes(m.id)
+                    setMinutesDraft(m.minutes ?? '')
+                  }}
+                >
+                  {t('proj.detail.edit')}
+                </ActionButton>
+              ) : (
+                <div style={{ display: 'flex', gap: '6px' }}>
+                  <ActionButton
+                    size="sm"
+                    variant="solid"
+                    onClick={() => {
+                      onUpdateMeeting({ id: m.id, minutes: minutesDraft || null })
+                      setEditingMinutes(null)
+                    }}
+                  >
+                    {t('proj.detail.save')}
+                  </ActionButton>
+                  <ActionButton
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setEditingMinutes(null)
+                    }}
+                  >
+                    {t('proj.detail.cancel')}
+                  </ActionButton>
+                </div>
+              ))}
+          </div>
+          {editingMinutes === m.id && !locked ? (
+            <textarea
+              style={{ ...inputSt, minHeight: '100px', fontFamily: 'system-ui,sans-serif' }}
+              value={minutesDraft}
+              onChange={(e) => { setMinutesDraft(e.target.value); }}
+              placeholder={t('proj.detail.recordMeetingMinutesDecisionsAndKey')}
+            />
+          ) : m.minutes ? (
+            <div
+              style={{
+                background: th.bgSurface,
+                border: `1px solid ${th.border}`,
+                borderRadius: '8px',
+                padding: '10px',
+                fontSize: '13px',
+                color: th.textPrimary,
+                whiteSpace: 'pre-wrap',
+                lineHeight: 1.6,
+              }}
+            >
+              {m.minutes}
+            </div>
+          ) : (
+            <div style={{ color: th.textSecondary, fontSize: '12px', fontStyle: 'italic' }}>
+              {locked
+                ? t('proj.detail.mtNoMinutes')
+                : t('proj.detail.noMinutesRecordedClickEditTo')}
+            </div>
+          )}
+        </div>
+
+        {/* Actions */}
+        <div>
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginBottom: '8px',
+            }}
+          >
+            <div style={sectionLabel}>
+              {t('proj.detail.actionItems', { length: m.actions.length })}
+            </div>
+            {!locked && (
+              <ActionButton
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  openCreateAction(m.id)
+                }}
+              >
+                {t('proj.detail.action2')}
+              </ActionButton>
+            )}
+          </div>
+          {m.actions.length > 0 ? (
+            <MeetingActionRows
+              actions={m.actions.map((a) => ({ ...a, readOnly: locked }))}
+              today={today}
+              isAdmin={isAdmin}
+              onClose={(a) => {
+                askCloseAction(a, m.meetingNumber)
+              }}
+              onStart={(a) => {
+                onUpdateAction({ id: a.id, status: 'in_progress' })
+              }}
+              onEdit={openEditAction}
+              onDelete={askDeleteAction}
+            />
+          ) : (
+            <div style={{ color: th.textSecondary, fontSize: '12px' }}>
+              {locked
+                ? t('proj.detail.noActionItemsYet')
+                : t('proj.detail.noActionItemsClickActionTo')}
+            </div>
+          )}
+        </div>
+      </div>
+    )
+  }
+
   const renderRegister = () => (
     <div>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          marginBottom: '16px',
-        }}
-      >
-        <div style={{ fontSize: '15px', fontWeight: 600, color: th.textPrimary }}>
-          {t('proj.detail.meetingRegister')}
-        </div>
-        <button style={mbtn()} onClick={openCreateMeeting}>
-          {t('proj.detail.newMeeting')}
-        </button>
-      </div>
-      {meetings.length === 0 && (
+      {meetings.length === 0 ? (
         <div
           style={{
             ...card,
@@ -30853,514 +30765,42 @@ function MeetingsTab(props: MeetingsProps) {
         >
           {t('proj.detail.noMeetingsRecordedYetClickNew')}
         </div>
+      ) : (
+        <>
+          <ExecutionListBar
+            options={meetingOptions}
+            selected={meetingSelected}
+            total={meetings.length}
+            shown={shownMeetings.length}
+            onToggle={(value) => {
+              setStatusSel(toggleStatus(meetingSelected, value))
+            }}
+            onClear={() => {
+              setStatusSel([])
+            }}
+            query={meetingQuery}
+            onQuery={setMeetingQuery}
+          />
+          <MeetingList
+            meetings={shownMeetings}
+            expandedId={expandedM}
+            onToggle={toggleM}
+            renderExpanded={renderMeetingDetails}
+            isAdmin={isAdmin}
+            today={today}
+            typeLabel={typeLabelOf}
+            onIssue={askIssue}
+            onCloseMeeting={askCloseMeeting}
+            onEdit={openEditMeeting}
+            onDelete={askDeleteMeeting}
+          />
+        </>
       )}
-      {meetings.map((m) => {
-        const expanded = expandedM.has(m.id)
-        const sc = STATUS_COLOR[m.status] ?? '#94a3b8'
-        const openCnt = m.actions.filter((a) => a.status !== 'closed').length
-        const overdueCnt = m.actions.filter(isOverdue).length
-        const typeLabel =
-          MEETING_TYPE_OPTS.find((o) => o.value === m.meetingType)?.label ?? m.meetingType
-        return (
-          <div key={m.id} style={{ ...card, borderInlineStart: `4px solid ${sc}`, marginBottom: '10px' }}>
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'flex-start',
-                gap: '8px',
-                flexWrap: 'wrap',
-              }}
-            >
-              <div
-                style={{ flex: 1, cursor: 'pointer' }}
-                onClick={() => {
-                  toggleM(m.id)
-                }}
-              >
-                <div
-                  style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}
-                >
-                  <span style={{ fontSize: '13px', fontWeight: 700, color: th.textPrimary }}>
-                    {m.meetingNumber}
-                  </span>
-                  <span style={{ fontSize: '13px', color: th.textPrimary }}>{m.title}</span>
-                  <span
-                    style={{
-                      fontSize: '10px',
-                      background: `${sc}22`,
-                      color: sc,
-                      border: `1px solid ${sc}44`,
-                      borderRadius: '4px',
-                      padding: '2px 7px',
-                      textTransform: 'capitalize',
-                    }}
-                  >
-                    {m.status}
-                  </span>
-                  <span style={{ fontSize: '11px', color: th.textSecondary }}>{typeLabel}</span>
-                  <span style={{ color: th.textSecondary, fontSize: '12px' }}>
-                    {expanded ? '▾' : '▸'}
-                  </span>
-                </div>
-                <div
-                  style={{
-                    display: 'flex',
-                    gap: '14px',
-                    marginTop: '6px',
-                    fontSize: '12px',
-                    color: th.textSecondary,
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <span>{m.meetingDate}</span>
-                  {m.location && <span>📍 {m.location}</span>}
-                  {m.chairperson && <span>{t('proj.detail.chair', { chairperson: m.chairperson })}</span>}
-                  <span>
-                    {t('proj.detail.actions2')}{' '}
-                    <strong style={{ color: openCnt > 0 ? '#f59e0b' : '#22c55e' }}>{t('proj.detail.open4', { openCnt })}</strong>
-                    {overdueCnt > 0 && (
-                      <span style={{ color: '#ef4444', marginInlineStart: '4px' }}>{t('proj.detail.overdue5', { overdueCnt })}</span>
-                    )}
-                  </span>
-                  {m.issuedAt && <span>{t('proj.detail.issued2', { value: String(m.issuedAt).slice(0, 10) })}</span>}
-                </div>
-              </div>
-              <div
-                style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', alignItems: 'flex-start' }}
-              >
-                {m.status === 'draft' && (
-                  <button
-                    style={mbtn({ padding: '4px 10px', fontSize: '11px', background: '#3b82f6' })}
-                    onClick={() => { onIssueMeeting(m.id); }}
-                  >
-                    {t('proj.detail.issue')}
-                  </button>
-                )}
-                {m.status === 'issued' && isAdmin && (
-                  <button
-                    style={mbtn({ padding: '4px 10px', fontSize: '11px', background: '#22c55e' })}
-                    onClick={() => { onCloseMeeting(m.id); }}
-                  >
-                    {t('proj.detail.close')}
-                  </button>
-                )}
-                <button
-                  style={mbtn({
-                    padding: '4px 10px',
-                    fontSize: '11px',
-                    background: th.bgSurface,
-                    color: th.textSecondary,
-                    border: `1px solid ${th.border}`,
-                  })}
-                  onClick={() => { openEditMeeting(m); }}
-                >
-                  {t('proj.detail.edit')}
-                </button>
-                {isAdmin && m.status === 'draft' && (
-                  <button
-                    style={mbtn({ padding: '4px 10px', fontSize: '11px', background: '#ef4444' })}
-                    onClick={() => {
-                      if (confirm(t('proj.detail.delete8', { meetingNumber: m.meetingNumber }))) onDeleteMeeting(m.id)
-                    }}
-                  >
-                    {t('proj.detail.del')}
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {expanded && (
-              <div
-                style={{
-                  marginTop: '12px',
-                  borderTop: `1px solid ${th.border}`,
-                  paddingTop: '12px',
-                }}
-              >
-                {/* Agenda + Minutes side by side */}
-                {(m.agenda ?? m.attendees ?? m.distributionList) && (
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fill,minmax(220px,1fr))',
-                      gap: '8px',
-                      marginBottom: '12px',
-                    }}
-                  >
-                    {m.attendees && (
-                      <div
-                        style={{
-                          background: th.bgSurface,
-                          border: `1px solid ${th.border}`,
-                          borderRadius: '6px',
-                          padding: '8px',
-                        }}
-                      >
-                        <div
-                          style={{
-                            fontSize: '10px',
-                            color: th.textSecondary,
-                            textTransform: 'uppercase',
-                            fontWeight: 600,
-                            marginBottom: '4px',
-                          }}
-                        >
-                          {t('proj.detail.attendees')}
-                        </div>
-                        <div
-                          style={{
-                            fontSize: '12px',
-                            color: th.textPrimary,
-                            whiteSpace: 'pre-wrap',
-                          }}
-                        >
-                          {m.attendees}
-                        </div>
-                      </div>
-                    )}
-                    {m.agenda && (
-                      <div
-                        style={{
-                          background: th.bgSurface,
-                          border: `1px solid ${th.border}`,
-                          borderRadius: '6px',
-                          padding: '8px',
-                        }}
-                      >
-                        <div
-                          style={{
-                            fontSize: '10px',
-                            color: th.textSecondary,
-                            textTransform: 'uppercase',
-                            fontWeight: 600,
-                            marginBottom: '4px',
-                          }}
-                        >
-                          {t('proj.detail.agenda')}
-                        </div>
-                        <div
-                          style={{
-                            fontSize: '12px',
-                            color: th.textPrimary,
-                            whiteSpace: 'pre-wrap',
-                          }}
-                        >
-                          {m.agenda}
-                        </div>
-                      </div>
-                    )}
-                    {m.distributionList && (
-                      <div
-                        style={{
-                          background: th.bgSurface,
-                          border: `1px solid ${th.border}`,
-                          borderRadius: '6px',
-                          padding: '8px',
-                        }}
-                      >
-                        <div
-                          style={{
-                            fontSize: '10px',
-                            color: th.textSecondary,
-                            textTransform: 'uppercase',
-                            fontWeight: 600,
-                            marginBottom: '4px',
-                          }}
-                        >
-                          {t('proj.detail.distribution')}
-                        </div>
-                        <div
-                          style={{
-                            fontSize: '12px',
-                            color: th.textPrimary,
-                            whiteSpace: 'pre-wrap',
-                          }}
-                        >
-                          {m.distributionList}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Minutes inline editor */}
-                <div style={{ marginBottom: '12px' }}>
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      marginBottom: '6px',
-                    }}
-                  >
-                    <div
-                      style={{
-                        fontSize: '11px',
-                        color: th.textSecondary,
-                        textTransform: 'uppercase',
-                        fontWeight: 600,
-                      }}
-                    >
-                      {t('proj.detail.minutesNotes')}
-                    </div>
-                    {editingMinutes !== m.id ? (
-                      <button
-                        style={mbtn({
-                          padding: '3px 10px',
-                          fontSize: '11px',
-                          background: th.bgSurface,
-                          color: th.textSecondary,
-                          border: `1px solid ${th.border}`,
-                        })}
-                        onClick={() => {
-                          setEditingMinutes(m.id)
-                          setMinutesDraft(m.minutes ?? '')
-                        }}
-                      >
-                        {t('proj.detail.edit')}
-                      </button>
-                    ) : (
-                      <div style={{ display: 'flex', gap: '4px' }}>
-                        <button
-                          style={mbtn({ padding: '3px 10px', fontSize: '11px' })}
-                          onClick={() => {
-                            onUpdateMeeting({ id: m.id, minutes: minutesDraft || null })
-                            setEditingMinutes(null)
-                          }}
-                        >
-                          {t('proj.detail.save')}
-                        </button>
-                        <button
-                          style={mbtn({
-                            padding: '3px 10px',
-                            fontSize: '11px',
-                            background: th.bgSurface,
-                            color: th.textSecondary,
-                            border: `1px solid ${th.border}`,
-                          })}
-                          onClick={() => { setEditingMinutes(null); }}
-                        >
-                          {t('proj.detail.cancel')}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                  {editingMinutes === m.id ? (
-                    <textarea
-                      style={{ ...inputSt, minHeight: '100px', fontFamily: 'system-ui,sans-serif' }}
-                      value={minutesDraft}
-                      onChange={(e) => { setMinutesDraft(e.target.value); }}
-                      placeholder={t('proj.detail.recordMeetingMinutesDecisionsAndKey')}
-                    />
-                  ) : m.minutes ? (
-                    <div
-                      style={{
-                        background: th.bgSurface,
-                        border: `1px solid ${th.border}`,
-                        borderRadius: '6px',
-                        padding: '10px',
-                        fontSize: '13px',
-                        color: th.textPrimary,
-                        whiteSpace: 'pre-wrap',
-                        lineHeight: 1.6,
-                      }}
-                    >
-                      {m.minutes}
-                    </div>
-                  ) : (
-                    <div style={{ color: th.textSecondary, fontSize: '12px', fontStyle: 'italic' }}>
-                      {t('proj.detail.noMinutesRecordedClickEditTo')}
-                    </div>
-                  )}
-                </div>
-
-                {/* Actions */}
-                <div>
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      marginBottom: '8px',
-                    }}
-                  >
-                    <div
-                      style={{
-                        fontSize: '11px',
-                        color: th.textSecondary,
-                        textTransform: 'uppercase',
-                        fontWeight: 600,
-                      }}
-                    >{t('proj.detail.actionItems', { length: m.actions.length })}</div>
-                    <button
-                      style={mbtn({ padding: '3px 10px', fontSize: '11px' })}
-                      onClick={() => { openCreateAction(m.id); }}
-                    >
-                      {t('proj.detail.action2')}
-                    </button>
-                  </div>
-                  {m.actions.length > 0 ? (
-                    <div
-                      style={{
-                        border: `1px solid ${th.border}`,
-                        borderRadius: '6px',
-                        overflow: 'hidden',
-                      }}
-                    >
-                      <div
-                        style={{
-                          display: 'grid',
-                          gridTemplateColumns: '30px 1fr 120px 90px 70px 80px 80px',
-                          padding: '6px 10px',
-                          background: th.bgSurface,
-                          fontSize: '10px',
-                          fontWeight: 600,
-                          color: th.textSecondary,
-                          textTransform: 'uppercase',
-                        }}
-                      >
-                        <span>#</span>
-                        <span>{t('proj.detail.action')}</span>
-                        <span>{t('proj.detail.responsible')}</span>
-                        <span>{t('proj.detail.due')}</span>
-                        <span>{t('proj.detail.priority')}</span>
-                        <span>{t('proj.detail.status')}</span>
-                        <span />
-                      </div>
-                      {m.actions.map((a) => {
-                        const od = isOverdue(a)
-                        const pc = PRIORITY_COLOR[a.priority] ?? '#94a3b8'
-                        const sc2 = ACTION_STATUS_COLOR[a.status] ?? '#94a3b8'
-                        return (
-                          <div
-                            key={a.id}
-                            style={{
-                              display: 'grid',
-                              gridTemplateColumns: '30px 1fr 120px 90px 70px 80px 80px',
-                              padding: '6px 10px',
-                              borderTop: `1px solid ${th.border}`,
-                              background: th.bgCanvas,
-                              fontSize: '12px',
-                              alignItems: 'center',
-                            }}
-                          >
-                            <span style={{ color: th.textSecondary, fontSize: '10px' }}>
-                              {a.actionNumber}
-                            </span>
-                            <div>
-                              <div style={{ color: th.textPrimary }}>{a.description}</div>
-                              {a.carryOverFrom && (
-                                <div style={{ fontSize: '10px', color: '#8b5cf6' }}>
-                                  {t('proj.detail.carriedOver')}
-                                </div>
-                              )}
-                              {a.remarks && (
-                                <div style={{ fontSize: '10px', color: th.textSecondary }}>
-                                  {a.remarks}
-                                </div>
-                              )}
-                            </div>
-                            <span style={{ color: th.textSecondary }}>
-                              {a.responsiblePerson ?? '—'}
-                            </span>
-                            <span
-                              style={{
-                                color: od ? '#ef4444' : th.textSecondary,
-                                fontWeight: od ? 600 : 400,
-                              }}
-                            >
-                              {a.dueDate ?? '—'}
-                              {od && ' ⚠'}
-                            </span>
-                            <span
-                              style={{
-                                fontSize: '10px',
-                                background: `${pc}22`,
-                                color: pc,
-                                border: `1px solid ${pc}44`,
-                                borderRadius: '3px',
-                                padding: '1px 5px',
-                                textTransform: 'capitalize',
-                                whiteSpace: 'nowrap',
-                              }}
-                            >
-                              {a.priority}
-                            </span>
-                            <span
-                              style={{
-                                fontSize: '10px',
-                                background: `${sc2}22`,
-                                color: sc2,
-                                border: `1px solid ${sc2}44`,
-                                borderRadius: '3px',
-                                padding: '1px 5px',
-                                textTransform: 'capitalize',
-                                whiteSpace: 'nowrap',
-                              }}
-                            >
-                              {a.status.replace('_', ' ')}
-                            </span>
-                            <div style={{ display: 'flex', gap: '3px' }}>
-                              {a.status !== 'closed' && (
-                                <button
-                                  style={mbtn({
-                                    padding: '2px 5px',
-                                    fontSize: '10px',
-                                    background: '#22c55e',
-                                  })}
-                                  onClick={() => { onUpdateAction({ id: a.id, status: 'closed' }); }}
-                                >
-                                  ✓
-                                </button>
-                              )}
-                              <button
-                                style={mbtn({
-                                  padding: '2px 5px',
-                                  fontSize: '10px',
-                                  background: th.bgSurface,
-                                  color: th.textSecondary,
-                                  border: `1px solid ${th.border}`,
-                                })}
-                                onClick={() => { openEditAction(a); }}
-                              >
-                                E
-                              </button>
-                              {isAdmin && (
-                                <button
-                                  style={mbtn({
-                                    padding: '2px 5px',
-                                    fontSize: '10px',
-                                    background: '#ef4444',
-                                  })}
-                                  onClick={() => {
-                                    if (confirm(t('proj.detail.deleteAction'))) onDeleteAction(a.id)
-                                  }}
-                                >
-                                  D
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  ) : (
-                    <div style={{ color: th.textSecondary, fontSize: '12px' }}>
-                      {t('proj.detail.noActionItemsClickActionTo')}
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-        )
-      })}
     </div>
   )
 
   const renderCalendar = () => {
-    const DAYS_OF_WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+    const DAYS_OF_WEEK = weekdayLabels(i18n.language)
     const MONTH_NAMES = [
       t('proj.detail.january'),
       t('proj.detail.february'),
@@ -31419,6 +30859,7 @@ function MeetingsTab(props: MeetingsProps) {
           }}
         >
           <button
+            aria-label={t('proj.detail.mtPrevMonth')}
             onClick={() => { setCalMonth((d) => new Date(d.getFullYear(), d.getMonth() - 1, 1)); }}
             style={{
               padding: '6px 12px',
@@ -31437,6 +30878,7 @@ function MeetingsTab(props: MeetingsProps) {
             {MONTH_NAMES[month]} {year}
           </div>
           <button
+            aria-label={t('proj.detail.mtNextMonth')}
             onClick={() => { setCalMonth((d) => new Date(d.getFullYear(), d.getMonth() + 1, 1)); }}
             style={{
               padding: '6px 12px',
@@ -31547,6 +30989,7 @@ function MeetingsTab(props: MeetingsProps) {
                               }}
                               onClick={() => {
                                 setSection('register')
+                                setExpandedM(m.id)
                               }}
                             >
                               {m.meetingNumber} {m.title}
@@ -31601,46 +31044,85 @@ function MeetingsTab(props: MeetingsProps) {
   }
 
   return (
-    <div style={{ fontFamily: 'system-ui,sans-serif', color: th.textPrimary }}>
-      <div
-        style={{
-          display: 'flex',
-          gap: '2px',
-          borderBottom: `1px solid ${th.border}`,
-          marginBottom: '20px',
-        }}
-      >
-        {(
-          [
-            ['register', t('proj.detail.register2', { length: meetings.length })],
-            ['actions', t('proj.detail.actionTracker')],
-            ['analysis', t('proj.detail.analysis')],
-            ['calendar', t('proj.detail.calendar')],
-          ] as [MSection, string][]
-        ).map(([key, label]) => (
-          <button
-            key={key}
-            onClick={() => { setSection(key); }}
-            style={{
-              padding: '8px 16px',
-              border: 'none',
-              cursor: 'pointer',
-              fontSize: '12px',
-              fontWeight: section === key ? 600 : 400,
-              color: section === key ? th.accent : th.textSecondary,
-              background: 'transparent',
-              borderBottom: `2px solid ${section === key ? th.accent : 'transparent'}`,
-            }}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+    <div
+      style={{ fontFamily: 'system-ui,sans-serif', color: th.textPrimary, padding: '4px 0 24px' }}
+    >
+      <FrameHeader
+        title={t('proj.detail.meetingRegister')}
+        figuresLabel={t('proj.detail.mtFigures')}
+        testIdPrefix="mt"
+        isPhone={isPhone}
+        action={
+          section === 'actions'
+            ? null
+            : { label: t('proj.detail.newMeeting'), onClick: openCreateMeeting }
+        }
+        figures={[
+          {
+            id: 'meetings',
+            label: t('proj.detail.totalMeetings'),
+            value: summary.total,
+            sub: t('proj.detail.mtMeetingsSub', { n: summary.drafts }),
+          },
+          {
+            id: 'open',
+            label: t('proj.detail.openActions'),
+            value: summary.openActions,
+            sub: t('proj.detail.mtOpenActionsSub'),
+          },
+          {
+            id: 'overdue',
+            label: t('proj.detail.overdue'),
+            value: summary.overdueActions,
+            sub: t('proj.detail.mtOverdueSub'),
+            tone: summary.overdueActions > 0 ? 'danger' : undefined,
+          },
+          {
+            id: 'next',
+            label: t('proj.detail.mtNextLabel'),
+            value: summary.next ? summary.next.date : t('proj.detail.mtNextNone'),
+            sub: summary.next ? `${summary.next.meetingNumber} · ${summary.next.title}` : undefined,
+          },
+        ]}
+      />
+
+      <ProjectSectionTabs<MSection>
+        ariaLabel={t('proj.detail.mtSections')}
+        items={[
+          {
+            key: 'register',
+            label: t('proj.detail.register2', { length: meetings.length }),
+            count: 0,
+          },
+          { key: 'actions', label: t('proj.detail.actionTracker'), count: summary.openActions },
+          { key: 'calendar', label: t('proj.detail.calendar'), count: 0 },
+          { key: 'analysis', label: t('proj.detail.analysis'), count: 0 },
+        ]}
+        primaryKeys={['register', 'actions', 'calendar', 'analysis']}
+        active={section}
+        onChange={setSection}
+      />
 
       {section === 'register' && renderRegister()}
       {section === 'actions' && renderActionTracker()}
       {section === 'analysis' && renderAnalysis()}
       {section === 'calendar' && renderCalendar()}
+
+      <ConfirmDialog
+        open={confirm !== null}
+        title={confirm?.title ?? ''}
+        message={confirm?.message ?? ''}
+        confirmLabel={confirm?.label}
+        confirmVariant={confirm?.danger ? 'danger' : 'primary'}
+        onClose={() => {
+          setConfirm(null)
+        }}
+        onConfirm={() => {
+          const pending = confirm
+          setConfirm(null)
+          pending?.onConfirm()
+        }}
+      />
 
       {/* Meeting Create/Edit Modal */}
       {mModal.open && (
