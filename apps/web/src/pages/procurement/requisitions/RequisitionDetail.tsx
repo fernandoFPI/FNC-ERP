@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { useState, useRef, useEffect, useMemo, type ReactNode } from 'react'
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation } from '@apollo/client'
 import {
   REQUISITION_QUERY,
@@ -68,6 +68,7 @@ import {
 } from '../../../components/approval/ApprovalNotesCard'
 import { ApproveWithNoteDialog } from '../../../components/approval/ApproveWithNoteDialog'
 import { noteToSend } from '../../../lib/approvalNote'
+import { PO_LINE_DESCRIPTION_MAX_LENGTH } from '../../../lib/poLineDescription'
 import {
   OrganizerReviewPanel,
   ReviewActionsCell,
@@ -358,6 +359,8 @@ interface Requisition {
   } | null
   /** Notes approvers left when they approved (migration 348), oldest first. */
   approval_notes?: ApprovalNote[] | null
+  // the factory job this requisition was raised for (playbook #212)
+  factory_job?: { id: string; job_number: string; status: string } | null
   /** When each side last submitted its part of Market pricing; cleared whenever the stage is entered. */
   owner_pricing_submitted_at?: string | null
   procurement_pricing_submitted_at?: string | null
@@ -977,6 +980,9 @@ export default function RequisitionDetail() {
   // approver, who sees the Est. Unit Price typed at creation; the pricing columns below would only ever be empty.
   const isDirectSupply = req.purpose === DIRECT_SUPPLY_PURPOSE
   const isFactoryJob = req.purpose === FACTORY_JOB_PURPOSE
+  // A factory job carries no lines: its purpose says what is to be made (playbook #213), so there is no Lines tab to open
+  const hidesLinesTab = isFactoryJob && req.lines.length === 0
+  const shownTab: Tab = hidesLinesTab && activeTab === 'lines' ? 'log' : activeTab
   const canSubmitDraft = isSystemLevel || isOrganizer
   // Deliberately NOT isOrganizer — only a Store Keeper (or admin) can
   // confirm inventory check, even for your own requisition.
@@ -2471,6 +2477,18 @@ export default function RequisitionDetail() {
         )}
       </Card>
 
+      {req.factory_job && (
+        <Card style={{ padding: '12px 16px', marginTop: '16px' }}>
+          <Link
+            to={`/procurement/factory-jobs/${req.factory_job.id}`}
+            data-testid="for-factory-job-badge"
+            style={{ color: theme.accentSolid, fontSize: '14px', fontWeight: 600 }}
+          >
+            {t('req.detail.forFactoryJobBadge', { job: req.factory_job.job_number })}
+          </Link>
+        </Card>
+      )}
+
       <FactoryJobCard requisitionId={req.id} isFactoryJob={req.purpose === 'factory_job'} />
 
       {req.status === 'completed' && req.purpose !== 'factory_job' && (
@@ -2543,12 +2561,12 @@ export default function RequisitionDetail() {
             <TabBar
               readable
               tabs={[
-                { key: 'lines', label: t('req.detail.lines') },
+                ...(hidesLinesTab ? [] : [{ key: 'lines', label: t('req.detail.lines') }]),
                 {
                   key: 'log',
                   label: t('convo.tab'),
                   // reading the conversation clears it, so the badge only shows while another tab is open
-                  badge: activeTab === 'log' ? undefined : conversationAttention || undefined,
+                  badge: shownTab === 'log' ? undefined : conversationAttention || undefined,
                 },
                 {
                   key: 'changes',
@@ -2558,14 +2576,14 @@ export default function RequisitionDetail() {
                     undefined,
                 },
               ]}
-              active={activeTab}
+              active={shownTab}
               onChange={(key) => {
                 setActiveTab(key as Tab)
               }}
             />
           </div>
 
-          {activeTab === 'lines' && (
+          {shownTab === 'lines' && (
             <Card
               style={
                 isPhone
@@ -2832,7 +2850,7 @@ export default function RequisitionDetail() {
             </Card>
           )}
 
-          {activeTab === 'log' && (
+          {shownTab === 'log' && (
             <ConversationTab
               docType="requisition"
               docId={req.id}
@@ -2851,7 +2869,7 @@ export default function RequisitionDetail() {
             />
           )}
 
-          {activeTab === 'changes' &&
+          {shownTab === 'changes' &&
             (() => {
               const hasPendingEdit = (req.edit_requests ?? []).some((r) => r.status === 'pending')
 
@@ -2863,6 +2881,7 @@ export default function RequisitionDetail() {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
                       <input
                         value={line.description}
+                        maxLength={PO_LINE_DESCRIPTION_MAX_LENGTH}
                         style={inputStyle}
                         disabled={line._removed}
                         onChange={(e) => {
@@ -3108,6 +3127,7 @@ export default function RequisitionDetail() {
                                   />
                                   <input
                                     value={al.description}
+                                    maxLength={PO_LINE_DESCRIPTION_MAX_LENGTH}
                                     placeholder={t('req.detail.description')}
                                     style={inputStyle}
                                     onChange={(e) => {

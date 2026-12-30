@@ -37,8 +37,9 @@ export function factoryJobCreateProblem(input: {
 }
 
 /**
- * What is wrong with a factory job that is about to be submitted for approval, or null. It must be a factory job with a project and at
- * least one line, and every line needs a quantity above zero: the requester says WHAT is to be made and how much, the factory prices it.
+ * What is wrong with a factory job that is about to be submitted for approval, or null. It must be a factory job with a project. It
+ * carries no lines of its own (the purpose says what is to be made and the factory raises its own requisitions, playbook #213); a job
+ * made before that may still have some, and each of those needs a quantity above zero.
  */
 export function factoryJobSubmitProblem(
   req: { purpose: string | null; project_id: string | null },
@@ -46,12 +47,43 @@ export function factoryJobSubmitProblem(
 ): string | null {
   if (!isFactoryJob(req.purpose)) return 'Only a factory job is submitted for approval this way'
   if (!req.project_id) return 'A factory job must be tied to a project'
-  if (lines.length === 0) return 'A requisition needs at least one line'
   for (let i = 0; i < lines.length; i++) {
     if (!((Number(lines[i].qty_ordered) || 0) > 0)) {
       const name = lines[i].description ? ` (${lines[i].description})` : ''
       return `Line ${i + 1}${name} needs a quantity above zero`
     }
   }
+  return null
+}
+
+/**
+ * What is wrong with raising a requisition FOR a factory job (playbook #212), or null. The factory does its work on the job through
+ * requisitions of its own, each tied to the job; the job's own lines are only the description of what is to be made. The job must be
+ * the caller's (the factory's) and accepted, and a requisition for it is General Stock (what the factory buys or takes from its shelves).
+ */
+export function factoryJobLinkProblem(input: {
+  purpose: string | null | undefined
+  job: { status: string; factory_company_id: string } | null
+  callerCompanyId: string
+}): string | null {
+  // another company's job and one that does not exist read the same: nothing about it is revealed
+  if (!input.job || input.job.factory_company_id !== input.callerCompanyId) return 'Factory job not found'
+  if ((input.purpose ?? 'stock') !== 'stock') return 'A requisition for a factory job must be General Stock'
+  if (input.job.status !== 'approved')
+    return `This job is ${input.job.status === 'pending_approval' ? 'waiting for approval' : input.job.status}: requisitions can be raised only for an accepted job`
+  return null
+}
+
+/**
+ * What stops a job from being marked done, or null: it needs at least one requisition of the factory tied to it (otherwise there is
+ * nothing to bill), and every one that is still alive must have reached Sourcing (its purchase orders exist) or Completed. A cancelled
+ * or deleted requisition is not part of the job any more.
+ */
+export function factoryJobDoneProblem(linked: { requisition_number: string; status: string }[]): string | null {
+  const alive = linked.filter((r) => !['cancelled', 'deleted'].includes(r.status))
+  if (alive.length === 0) return 'Raise at least one requisition for this job before marking it done'
+  const waiting = alive.find((r) => !['sourcing', 'completed'].includes(r.status))
+  if (waiting)
+    return `The factory's requisition ${waiting.requisition_number} is still ${waiting.status}: finish the purchases before marking the job done`
   return null
 }

@@ -134,6 +134,11 @@ import { normalizeInvoiceUnit } from '../lib/invoiceUnit.js'
 import { INVOICE_AUDIT_ACTIONS, loadInvoiceActivity } from '../lib/invoiceActivity.js'
 import { summariseInvoiceEdit } from '../lib/invoiceChangeSummary.js'
 import { assertInvoiceLineDescription } from '../lib/invoiceLineDescription.js'
+import {
+  assertEditChangesDescriptions,
+  assertPOLineDescription,
+  assertPOLineDescriptions,
+} from '../lib/poLineDescription.js'
 import { assertVendorNameFree } from '../lib/vendorName.js'
 import { addApprovalNote, listApprovalNotes, requireApprovalNote } from '../lib/approvalNotes.js'
 import {
@@ -145,6 +150,8 @@ import {
 } from '../lib/directSupply.js'
 import {
   factoryJobCreateProblem,
+  factoryJobDoneProblem,
+  factoryJobLinkProblem,
   isFactoryJob,
   factoryJobSubmitProblem,
 } from '../lib/factoryJob.js'
@@ -904,6 +911,7 @@ async function applyPOEditChanges(
   poId: string,
   changes: EditChanges,
 ): Promise<DetachedMove[]> {
+  assertEditChangesDescriptions(changes)
   const allowed = [
     'notes',
     'expected_delivery_date',
@@ -1205,6 +1213,7 @@ async function applyRequisitionEditChanges(
   reqId: string,
   changes: EditChanges,
 ): Promise<DetachedMove[]> {
+  assertEditChangesDescriptions(changes)
   const allowed = [
     'notes',
     'priority',
@@ -6392,6 +6401,8 @@ async function loadPOReturnsGW(
             r.notes, r.damage_description, r.total_returned_value, r.currency_code,
             cb.email AS created_by_email, ab.email AS approved_by_email,
             r.created_at, r.submitted_at, r.approved_at, r.credited_at, r.credit_note_reference,
+            cxb.email AS cancelled_by_email, r.cancelled_at, r.cancellation_reason,
+            rjb.email AS rejected_by_email, r.rejected_at, r.rejection_reason,
             r.responsible_employee_id,
             emp.first_name || ' ' || emp.last_name AS responsible_employee_name,
             emp.employee_number AS responsible_employee_number,
@@ -6403,6 +6414,8 @@ async function loadPOReturnsGW(
      LEFT JOIN vendors v ON v.id = po.vendor_id
      LEFT JOIN users cb ON cb.id = r.created_by
      LEFT JOIN users ab ON ab.id = r.approved_by
+     LEFT JOIN users cxb ON cxb.id = r.cancelled_by
+     LEFT JOIN users rjb ON rjb.id = r.rejected_by
      LEFT JOIN employees emp ON emp.id = r.responsible_employee_id
      LEFT JOIN LATERAL (
        SELECT id, status, applied_at FROM salary_deduction_requests
@@ -6431,6 +6444,79 @@ async function loadPOReturnsGW(
   return headers.rows.map((h) => ({ ...h, items: byReturn.get(h.id as string) ?? [] }))
 }
 
+// Cancel (the person who raised it withdraws it) and reject (the approver refuses it) a SUBMITTED vendor return. One function so
+// the two cannot drift: same lock order, same status guard, same audit, differing only in who may and whether a reason is needed.
+async function closePOReturnGW(
+  ctx: GQLContext,
+  args: { id: string; reason?: string | null },
+  to: 'cancelled' | 'rejected',
+): Promise<Record<string, unknown> | undefined> {
+  if (!ctx.auth) throw new Error('Unauthorized')
+  const auth = ctx.auth as GWAuth
+  // cancelling needs the right to edit returns (the same as raising one), rejecting the right to approve them
+  await requirePermGW(
+    auth,
+    to === 'cancelled' ? 'procurement.po.edit' : 'procurement.po.approve',
+    to === 'cancelled' ? 'edit' : 'approve',
+  )
+  const reason = trimToNullGW(args.reason)
+  if (to === 'rejected' && !reason) throw new Error('Write the reason the return is rejected')
+  if (reason && reason.length > 500) throw new Error('The reason can be at most 500 characters')
+  await withTransaction(
+    { companyId: auth.companyId, userId: auth.userId, role: auth.role },
+    async (client) => {
+      const head = await client.query<{ po_id: string }>(
+        `SELECT po_id FROM po_returns WHERE id=$1 AND company_id=$2`,
+        [args.id, auth.companyId],
+      )
+      if (!head.rows[0]) throw new Error('Return not found')
+      await client.query(`SELECT id FROM purchase_orders WHERE id=$1 FOR UPDATE`, [head.rows[0].po_id])
+      const cur = await client.query<{ status: string; return_number: string }>(
+        `SELECT status::text AS status, return_number FROM po_returns
+         WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+        [args.id, auth.companyId],
+      )
+      const ret = cur.rows[0]
+      if (!ret) throw new Error('Return not found')
+      if (ret.status !== 'submitted') {
+        throw new Error(
+          ret.status === 'draft'
+            ? 'A draft return is deleted, not cancelled'
+            : ret.status === 'approved' || ret.status === 'credited'
+              ? `Return ${ret.return_number} is already ${ret.status}: its value was taken off the project and the order, so it cannot be ${to === 'cancelled' ? 'cancelled' : 'rejected'} here`
+              : `Return ${ret.return_number} is already ${ret.status}`,
+        )
+      }
+      if (to === 'cancelled') {
+        await client.query(
+          `UPDATE po_returns
+           SET status='cancelled', cancelled_by=$1, cancelled_at=now(), cancellation_reason=$2, updated_at=now()
+           WHERE id=$3 AND status='submitted'`,
+          [auth.userId, reason, args.id],
+        )
+      } else {
+        await client.query(
+          `UPDATE po_returns
+           SET status='rejected', rejected_by=$1, rejected_at=now(), rejection_reason=$2, updated_at=now()
+           WHERE id=$3 AND status='submitted'`,
+          [auth.userId, reason, args.id],
+        )
+      }
+      await logAudit({
+        action: to === 'cancelled' ? 'po_return.cancelled' : 'po_return.rejected',
+        tableName: 'po_returns',
+        recordId: args.id,
+        userId: auth.userId,
+        companyId: auth.companyId,
+        oldValues: { status: 'submitted' },
+        newValues: { status: to, reason },
+        client,
+      })
+    },
+  )
+  return (await loadPOReturnsGW(auth.companyId, { id: args.id }))[0]
+}
+
 // A return can only send back what was received, net of every other return
 // that is no longer a draft (submitted, approved or credited all count, so
 // two returns waiting for approval can't both claim the same units). Run
@@ -6455,7 +6541,7 @@ async function assertPOReturnQtyWithinReceivedGW(
               FROM po_return_items ri
               JOIN po_returns r ON r.id = ri.return_id
               WHERE ri.po_line_id = pl.id
-                AND r.status <> 'draft'
+                AND r.status::text IN ('submitted', 'approved', 'credited')
                 AND ($3::uuid IS NULL OR r.id <> $3::uuid)
             ), 0) AS available
      FROM po_lines pl
@@ -17361,6 +17447,7 @@ export const resolvers = {
       if (!ctx.auth) throw new Error('Unauthorized')
       await requirePermGW(ctx.auth, 'procurement.po.edit', 'edit')
       const i = args.input
+      assertPOLineDescriptions(i.lines)
       // Funding source (vendor AP vs employee advance) isn't decided here —
       // the requester creating the PO usually has no idea how it'll end up
       // being paid, and Finance is better placed to make that call once the
@@ -18101,7 +18188,7 @@ export const resolvers = {
           const returnConflict = await client.query<{ return_number: string }>(
             `SELECT pr.return_number FROM po_return_items pri
              JOIN po_returns pr ON pr.id = pri.return_id
-             WHERE pri.po_line_id = ANY($1) LIMIT 1`,
+             WHERE pri.po_line_id = ANY($1) AND pr.status::text NOT IN ('cancelled', 'rejected') LIMIT 1`,
             [poLineIds],
           )
           if (returnConflict.rows[0])
@@ -18836,6 +18923,22 @@ export const resolvers = {
       return true
     },
 
+    // A submitted return that should not go ahead (playbook #210). Both end states are kept as history, never deleted, and
+    // neither counts as returned: only approved and credited returns take value off a project or off what a PO pays, and an
+    // approved return already did, so it cannot be cancelled or rejected here (that needs the cost offset reversed).
+    // Lock order is the PO then the return, as in submitPOReturn.
+    cancelPOReturn: async (
+      _: unknown,
+      args: { id: string; reason?: string | null },
+      ctx: GQLContext,
+    ) => closePOReturnGW(ctx, args, 'cancelled'),
+
+    rejectPOReturn: async (
+      _: unknown,
+      args: { id: string; reason: string },
+      ctx: GQLContext,
+    ) => closePOReturnGW(ctx, args, 'rejected'),
+
     // For PO lines delivered straight to a project's jobsite instead of
     // company inventory — no Store In record, no stock_moves, no draft/photos.
     // Just marks the lines received and posts their cost straight to the
@@ -19068,7 +19171,7 @@ export const resolvers = {
             await assertNoVendorInvoiceLineConflict(client, [line.id])
             const returned = await client.query<{ return_number: string }>(
               `SELECT pr.return_number FROM po_return_items pri JOIN po_returns pr ON pr.id = pri.return_id
-               WHERE pri.po_line_id=$1 LIMIT 1`,
+               WHERE pri.po_line_id=$1 AND pr.status::text NOT IN ('cancelled', 'rejected') LIMIT 1`,
               [line.id],
             )
             if (returned.rows[0])
@@ -37565,6 +37668,7 @@ const phase5MutationResolvers = {
     } catch {
       throw new Error('changes must be valid JSON')
     }
+    assertEditChangesDescriptions(changesObj)
 
     if (args.requisitionId) {
       const reqId = args.requisitionId
@@ -38044,6 +38148,8 @@ const phase5MutationResolvers = {
       input: {
         project_id?: string
         purpose?: string
+        // the factory job this requisition is raised for (playbook #212), by the factory only
+        factory_job_id?: string | null
         delivery_destination?: string
         priority?: string
         branch_id?: string
@@ -38069,9 +38175,24 @@ const phase5MutationResolvers = {
     if (!ctx.auth) throw new Error('Unauthorized')
     await requirePermGW(ctx.auth, 'procurement.po.edit', 'edit')
     const i = args.input
-    if (!i.lines || i.lines.length === 0) throw new Error('A requisition needs at least one line')
+    // A factory job says what is to be made in its purpose and carries no lines (playbook #213); every other requisition needs one.
+    if ((!i.lines || i.lines.length === 0) && !isFactoryJob(i.purpose))
+      throw new Error('A requisition needs at least one line')
+    i.lines = i.lines ?? []
+    // a long pasted description is refused with a plain message, not the database's (playbook #211)
+    assertPOLineDescriptions(i.lines)
     const reasonCheck = requisitionReason(i.purpose, i.reason)
     if (reasonCheck.problem) throw new Error(reasonCheck.problem)
+    // A requisition the factory raises FOR a factory job (playbook #212): the job must be this company's and accepted, and it is
+    // General Stock. Checked again under a lock inside the transaction, so marking the job done at the same moment cannot miss it.
+    let linkedFactoryJobId: string | null = null
+    if (i.factory_job_id) {
+      // (loadFactoryJobRowGW answers null for anything that is not a uuid)
+      const linkJob = await loadFactoryJobRowGW(i.factory_job_id)
+      const linkProblem = factoryJobLinkProblem({ purpose: i.purpose, job: linkJob, callerCompanyId: ctx.auth.companyId })
+      if (linkProblem) throw new Error(linkProblem)
+      linkedFactoryJobId = linkJob?.id ?? null
+    }
     // Direct supply: tied to a project, a currency on every line, delivered to the jobsite (lib/directSupply.ts).
     const directSupply = isDirectSupply(i.purpose)
     if (directSupply) {
@@ -38155,13 +38276,23 @@ const phase5MutationResolvers = {
     const createdReq = await withTransaction(
       { companyId: ctx.auth.companyId, userId: ctx.auth.userId, role: ctx.auth.role },
       async (client) => {
+        if (linkedFactoryJobId) {
+          // FOR SHARE: marking the job done takes FOR UPDATE, so either this requisition is in before it counts the job's requisitions,
+          // or the job is already done and this is refused
+          const lockedJob = await client.query<{ status: string }>(
+            `SELECT status FROM factory_jobs WHERE id=$1 FOR SHARE`,
+            [linkedFactoryJobId],
+          )
+          if (lockedJob.rows[0]?.status !== 'approved')
+            throw new Error(`This job is ${lockedJob.rows[0]?.status ?? 'gone'}: requisitions can be raised only for an accepted job`)
+        }
         const reqNum = await nextDocumentNumber(requireAuth(ctx).companyId, 'requisition', 'REQ')
         const priority = ['low', 'high', 'emergency'].includes(i.priority ?? '')
           ? i.priority
           : 'low'
         const req = await client.query(
-          `INSERT INTO requisitions (company_id, branch_id, requisition_number, project_id, purpose, delivery_destination, priority, organizer_id, assigned_receiver_id, notes, expected_delivery_date, reason, fulfilling_company_id, status)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'draft') RETURNING *`,
+          `INSERT INTO requisitions (company_id, branch_id, requisition_number, project_id, purpose, delivery_destination, priority, organizer_id, assigned_receiver_id, notes, expected_delivery_date, reason, fulfilling_company_id, factory_job_id, status)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'draft') RETURNING *`,
           [
             requireAuth(ctx).companyId,
             i.branch_id ?? null,
@@ -38176,6 +38307,7 @@ const phase5MutationResolvers = {
             i.expected_delivery_date ?? null,
             reasonCheck.value,
             factoryCompanyId,
+            linkedFactoryJobId,
           ],
         )
         const reqRow = req.rows[0] as Record<string, unknown>
@@ -40913,6 +41045,7 @@ const phase5MutationResolvers = {
     if (!/^[A-Z]{3}$/.test(currency)) throw new Error('Choose the currency of the purchase')
     const typed = (i.description ?? '').trim()
     if (!typed && !i.productId) throw new Error('Name the item: pick a product or type a description')
+    assertPOLineDescription(typed, 'The new item')
 
     const req = await loadRequisitionInReviewGW(i.requisitionId, auth, 'organizer_review')
     const isAdmin = await hasProcurementAuthorityGW(auth)
@@ -46655,6 +46788,16 @@ Object.assign(resolvers, {
     // Approval notes (migration 348): every builder that returns a requisition shows them, oldest first (playbook #34).
     approval_notes: async (parent: { id: string }, _args: unknown, ctx: GQLContext) =>
       ctx.auth ? listApprovalNotes(ctx.auth.companyId, 'requisition', parent.id) : [],
+    // The job this requisition was raised for (playbook #212). It is the factory's own requisition, so only the factory's people
+    // reach it; the lookup repeats the company so a job id on another company's row would show nothing.
+    factory_job: async (parent: { factory_job_id?: string | null; company_id?: string }) => {
+      if (!parent.factory_job_id || !parent.company_id) return null
+      const r = await query<{ id: string; job_number: string; status: string }>(
+        `SELECT id, job_number, status FROM factory_jobs WHERE id=$1 AND factory_company_id=$2`,
+        [parent.factory_job_id, parent.company_id],
+      )
+      return r.rows.at(0) ?? null
+    },
     // The factory a factory job was asked of (lib/factoryJob.ts); null for every other requisition.
     fulfilling_company_name: async (parent: { fulfilling_company_id?: string | null }) => {
       if (!parent.fulfilling_company_id) return null
@@ -48639,6 +48782,22 @@ Object.assign(resolvers, {
       )
       return r.rows
     },
+    // The factory's own requisitions raised for this job (playbook #212). Only the factory sees them: the requester has no business in
+    // the factory's buying, and the numbers of another company's documents are not shown to it.
+    requisitions: async (
+      parent: { id: string; factory_company_id: string },
+      _args: unknown,
+      ctx: GQLContext,
+    ) => {
+      if (!ctx.auth || ctx.auth.companyId !== parent.factory_company_id) return []
+      const r = await query(
+        `SELECT r.id, r.requisition_number, r.status::text AS status, r.created_at,
+                (SELECT COUNT(*) FROM po_lines pl WHERE pl.requisition_id = r.id AND pl.closed_at IS NULL)::int AS line_count
+           FROM requisitions r WHERE r.factory_job_id = $1 AND r.company_id = $2 ORDER BY r.created_at, r.id`,
+        [parent.id, parent.factory_company_id],
+      )
+      return r.rows
+    },
     stock_use: async (parent: { id: string }) => {
       const r = await query(
         `SELECT u.id, u.description, u.uom, u.qty, u.unit_cost, u.currency_code, sl.name AS source_location_name
@@ -48652,14 +48811,12 @@ Object.assign(resolvers, {
 })
 
 Object.assign(resolvers.Mutation, {
-  // The factory accepts the job. What must be bought (ordered minus what stock covers) becomes the factory's OWN General Stock
-  // requisition, organized by the person approving and delivered to the factory's inventory, which then runs the standard
-  // pipeline in the factory's books. A requester's product that is not in the factory's catalog is bought as a described item.
+  // The factory accepts the job. Nothing is made: what the requester wrote is a DESCRIPTION of what is to be made, not a list to buy. The factory
+  // then raises requisitions of its own for the job (createRequisition with factory_job_id, playbook #212), as many as it needs.
   approveFactoryJob: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
     const { auth, job } = await loadManagedFactoryJobGW(ctx, args.id)
     const jobBefore = job
     const client = await pool.connect()
-    let mirrorId: string | null = null
     let requisitionNumber = ''
     try {
       await client.query('BEGIN')
@@ -48672,54 +48829,14 @@ Object.assign(resolvers.Mutation, {
       )
       if (req.rows[0]?.status !== 'approved') throw new Error('The requisition is no longer approved: the job cannot be approved')
       requisitionNumber = req.rows[0].requisition_number
-      // The factory's OWN requisition for the job gets every line: the factory checks its stock, prices and buys there, on its own
-      // pipeline (the requester priced nothing). A product of the requester's own catalog is not the factory's: it is bought as described.
-      const lineCount = await client.query<{ c: string }>(
-        `SELECT COUNT(*) AS c FROM po_lines WHERE requisition_id=$1 AND closed_at IS NULL AND qty_ordered > 0`,
-        [jobBefore.requisition_id],
-      )
-      if (parseInt(lineCount.rows[0]?.c ?? '0', 10) > 0) {
-        const reqNum = await nextDocumentNumber(jobBefore.factory_company_id, 'requisition', 'REQ')
-        const account = await client.query<{ a: string | null }>(
-          `SELECT default_unallocated_purchase_account_id AS a FROM system_configuration WHERE company_id=$1`,
-          [jobBefore.factory_company_id],
-        )
-        const priority = ['low', 'high', 'emergency'].includes(req.rows[0].priority ?? '') ? req.rows[0].priority : 'low'
-        const ins = await client.query<{ id: string }>(
-          `INSERT INTO requisitions (company_id, requisition_number, purpose, priority, organizer_id, notes, reason, status)
-           VALUES ($1,$2,'stock',$3,$4,$5,$6,'draft') RETURNING id`,
-          [
-            jobBefore.factory_company_id,
-            reqNum,
-            priority,
-            auth.userId,
-            `Materials for factory job ${jobBefore.job_number}`,
-            `For factory job ${jobBefore.job_number} (${requisitionNumber})`,
-          ],
-        )
-        mirrorId = ins.rows[0]!.id
-        await client.query(
-          `INSERT INTO po_lines (requisition_id, description, line_number, qty_ordered, unit_price, initial_unit_price, total_price,
-                                 uom, product_id, account_id)
-           SELECT $1, COALESCE(NULLIF(x.description, ''), x.product_name, ''), ROW_NUMBER() OVER (ORDER BY x.line_number),
-                  x.qty, 0, 0, 0, x.uom, x.product_id, $3
-             FROM (
-               SELECT pl.line_number, pl.description, p.name AS product_name, pl.qty_ordered AS qty,
-                      COALESCE(pl.uom, 'unit') AS uom, CASE WHEN p.company_id = $2 THEN pl.product_id END AS product_id
-                 FROM po_lines pl LEFT JOIN products p ON p.id = pl.product_id
-                WHERE pl.requisition_id = $4 AND pl.closed_at IS NULL AND pl.qty_ordered > 0
-             ) x`,
-          [mirrorId, jobBefore.factory_company_id, account.rows[0]?.a ?? null, jobBefore.requisition_id],
-        )
-      }
       await client.query(
-        `UPDATE factory_jobs SET status='approved', decided_by=$2, decided_at=NOW(), mirror_requisition_id=$3, updated_at=NOW() WHERE id=$1`,
-        [args.id, auth.userId, mirrorId],
+        `UPDATE factory_jobs SET status='approved', decided_by=$2, decided_at=NOW(), updated_at=NOW() WHERE id=$1`,
+        [args.id, auth.userId],
       )
       await client.query(
         `INSERT INTO requisition_approval_log (requisition_id, from_status, to_status, action, actor_id, notes)
          VALUES ($1,'approved','approved','factory_approve',$2,$3)`,
-        [jobBefore.requisition_id, auth.userId, mirrorId ? 'The factory accepted the job and made its own requisition for it' : 'The factory accepted the job'],
+        [jobBefore.requisition_id, auth.userId, 'The factory accepted the job'],
       )
       await client.query('COMMIT')
     } catch (e) {
@@ -48771,9 +48888,10 @@ Object.assign(resolvers.Mutation, {
     return factoryJobForReturnGW(auth, args.id)
   },
 
-  // The factory finishes the work. The stock it used is what its own requisition took through CONFIRMED Store Outs (the factory's store
-  // keeper confirms them, as for any requisition), at the cost each Store Out charged; the purchases are those recorded on that
-  // requisition. The requisition must have reached Sourcing first (its purchase orders exist) and every stock line must be issued.
+  // The factory finishes the work. The stock it used is what the requisitions raised for the job took through CONFIRMED Store Outs (the
+  // factory's store keeper confirms them, as for any requisition), at the cost each Store Out charged; the purchases are those recorded on
+  // them. There must be at least one, each one still alive must have reached Sourcing (its purchase orders exist) and every stock line
+  // must be issued (playbook #212).
   completeFactoryJob: async (_: unknown, args: { id: string }, ctx: GQLContext) => {
     const { auth, job, scoped } = await loadManagedFactoryJobGW(ctx, args.id)
     // the invoice's number is taken before the transaction (a sequence); a refusal after it leaves a gap, as everywhere
@@ -48782,30 +48900,28 @@ Object.assign(resolvers.Mutation, {
     let requisitionNumber = ''
     try {
       await client.query('BEGIN')
-      const locked = await client.query<{ status: string; mirror_requisition_id: string | null }>(
-        `SELECT status, mirror_requisition_id FROM factory_jobs WHERE id=$1 FOR UPDATE`,
+      const locked = await client.query<{ status: string }>(
+        `SELECT status FROM factory_jobs WHERE id=$1 FOR UPDATE`,
         [args.id],
       )
       if (locked.rows[0]?.status !== 'approved')
         throw new Error(`This job is ${locked.rows[0]?.status ?? 'gone'}: only an accepted job can be marked done`)
-      const mirror = locked.rows[0].mirror_requisition_id
-      if (mirror) {
-        const m = await client.query<{ requisition_number: string; status: string }>(
-          `SELECT requisition_number, status FROM requisitions WHERE id=$1`,
-          [mirror],
-        )
-        if (!m.rows[0] || !['sourcing', 'completed'].includes(m.rows[0].status))
-          throw new Error(
-            `The factory's buying requisition ${m.rows[0]?.requisition_number ?? ''} is still ${m.rows[0]?.status ?? 'missing'}: finish the purchases before marking the job done`,
-          )
-      }
+      // Every requisition the factory raised for this job (playbook #212): at least one, and each one that is still alive has to have
+      // reached Sourcing. The job row is locked above, so a requisition being raised at the same moment is either counted or refused.
+      const linked = await client.query<{ id: string; requisition_number: string; status: string }>(
+        `SELECT id, requisition_number, status::text AS status FROM requisitions WHERE factory_job_id=$1 ORDER BY created_at, id`,
+        [args.id],
+      )
+      const doneProblem = factoryJobDoneProblem(linked.rows)
+      if (doneProblem) throw new Error(doneProblem)
+      const linkedIds = linked.rows.filter((r) => !['cancelled', 'deleted'].includes(r.status)).map((r) => r.id)
       const reqRow = await client.query<{ requisition_number: string; status: string }>(
         `SELECT requisition_number, status FROM requisitions WHERE id=$1 AND company_id=$2`,
         [job.requisition_id, job.requester_company_id],
       )
       if (reqRow.rows[0]?.status !== 'approved') throw new Error('The requisition is no longer approved: the job cannot be completed')
       requisitionNumber = reqRow.rows[0].requisition_number
-      if (mirror) {
+      if (linkedIds.length > 0) {
         const waiting = await client.query<{ label: string; need: string; got: string }>(
           `SELECT COALESCE(NULLIF(pl.description, ''), p.name, '') AS label, pl.qty_from_stock AS need,
                   COALESCE(SUM(il.qty_issued) FILTER (WHERE h.status = 'issued'), 0) AS got
@@ -48813,13 +48929,13 @@ Object.assign(resolvers.Mutation, {
              LEFT JOIN products p ON p.id = pl.product_id
              LEFT JOIN project_material_issue_lines il ON il.po_line_id = pl.id
              LEFT JOIN project_material_issues h ON h.id = il.issue_id
-            WHERE pl.requisition_id = $1 AND pl.closed_at IS NULL AND pl.qty_from_stock > 0
+            WHERE pl.requisition_id = ANY($1::uuid[]) AND pl.closed_at IS NULL AND pl.qty_from_stock > 0
             GROUP BY pl.id, p.name
            HAVING COALESCE(SUM(il.qty_issued) FILTER (WHERE h.status = 'issued'), 0) < pl.qty_from_stock
             ORDER BY pl.line_number
             -- currency-safe: a sum of units issued, not money
           `,
-          [mirror],
+          [linkedIds],
         )
         if (waiting.rows.length > 0)
           throw new Error(
@@ -48833,9 +48949,9 @@ Object.assign(resolvers.Mutation, {
              JOIN project_material_issues h ON h.id = il.issue_id AND h.status = 'issued'
              JOIN po_lines pl ON pl.id = il.po_line_id
              LEFT JOIN products p ON p.id = il.product_id
-            WHERE pl.requisition_id = $2 AND il.qty_issued > 0 AND NOT il.is_returnable
-            ORDER BY pl.line_number, il.created_at`,
-          [args.id, mirror],
+            WHERE pl.requisition_id = ANY($2::uuid[]) AND il.qty_issued > 0 AND NOT il.is_returnable
+            ORDER BY pl.requisition_id, pl.line_number, il.created_at`,
+          [args.id, linkedIds],
         )
       }
       // The draft invoice to the requester (migration 354): the stock just taken, at the shelf's cost, and every purchase the
@@ -48852,15 +48968,14 @@ Object.assign(resolvers.Mutation, {
            FROM factory_job_stock_use WHERE job_id = $2`,
         [inv.rows[0]!.id, args.id],
       )
-      if (mirror)
-        await client.query(
+      await client.query(
           `INSERT INTO factory_job_invoice_lines (invoice_id, kind, description, uom, qty, unit_cost, cost_amount, currency_code, purchase_id)
            SELECT $1, 'purchase', COALESCE(NULLIF(pl.description, ''), '—'), pl.uom, plp.qty,
                   ${effectivePriceSql('plp')}, ROUND(${purchaseMoneySql('plp')}, 4), plp.currency_code, plp.id
              FROM po_line_purchases plp JOIN po_lines pl ON pl.id = plp.po_line_id
-            WHERE pl.requisition_id = $2
-            ORDER BY pl.line_number, plp.bought_at`,
-          [inv.rows[0]!.id, mirror],
+            WHERE pl.requisition_id = ANY($2::uuid[])
+            ORDER BY pl.requisition_id, pl.line_number, plp.bought_at`,
+          [inv.rows[0]!.id, linkedIds],
         )
       await reqTransition(client, job.requisition_id, 'approved', 'completed', 'complete_factory_job', scoped, 'The factory finished the job')
       await client.query(

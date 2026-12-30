@@ -6568,3 +6568,186 @@ Tests: `services/gateway/tests/project-change-log.test.ts` (28, real Postgres th
     the "one bill used for several items" block of `PoPhotoViewerPage.test.tsx` (3); 18 mutations, all killed (one survived first,
     a stale choice sent in the shared mode, and got its own test). Not verified in a browser or in Arabic on the real pages.
     Related to #21 and #140 (receipt links), #80 (the shared-receipt card) and #23 (one thing, several readers).
+
+212. **A description was turned into a shopping list: the factory job's lines became a factory requisition on Accept.** The requester of a
+    factory job writes WHAT is to be made ("Portacabin 12 x 3 m ... steel omega sections ...", quantity 1 pc); that line is a description of
+    the deliverable, not something to buy. `approveFactoryJob` copied every line into one General Stock requisition of the factory
+    (`factory_jobs.mirror_requisition_id`), so the factory was handed a requisition to buy "1 pc Portacabin" and its done check and invoice read
+    that one requisition. Ask of any "copy these rows into the next document" step: are they instructions to carry out, or just a statement
+    of the request? Production had one job (FJ-2026-0001, still waiting for approval), nothing mirrored and no invoice, so no data was converted.
+    Fix (migration 365): accepting makes nothing. A requisition can carry `requisitions.factory_job_id` (CHECK: General Stock only), raised
+    through `createRequisition({ factory_job_id })`: the job must be the caller's own (the factory's) and accepted, another company's, a bad id
+    and an unknown id all read "Factory job not found", and the job row is taken `FOR SHARE` inside the transaction so a job marked done at
+    the same moment (which takes `FOR UPDATE`) either counts the new requisition or refuses it, never leaves it unbilled (a test holds the lock
+    from a second connection to prove it). The job page lists them (`FactoryJob.requisitions`, empty for the requester) and opens the New
+    Requisition form with the job fixed and General Stock the only purpose; a requisition shows a link back (`Requisition.factory_job`, a field
+    resolver so every reader has it). `completeFactoryJob` and the invoice read every requisition tied to the job: at least one, each one not
+    cancelled or deleted at Sourcing or Completed, every stock line of any of them issued; stock comes from each one's confirmed Store Outs and
+    purchases from all of them. The rules are two small pure functions in `lib/factoryJob.ts` (`factoryJobLinkProblem`,
+    `factoryJobDoneProblem`). `mirror_requisition_id` stays on the table, always null from now on (migrations are forward-only).
+    Decisions (the user's, 2026-12-30): General Stock only; a job cannot be marked done with no requisition (the invoice would be empty).
+    Not done: linking an existing requisition to a job afterwards (only at creation; to move one, cancel it and raise a new one); no
+    notice is sent to the requester when the factory raises a requisition; the requester cannot see the factory's requisitions or what the job
+    costs until the invoice is issued. Needs migration 365 on dev AND test (#11) and the gateway restarted. Not verified in a browser.
+    Tests: `factory-job-lifecycle.test.ts` (real Postgres through the real mutations and schema; the accept tests were rewritten, the others raise
+    their requisition through `raise()`; new block "raising requisitions for a job": refusals by status, purpose and company, the lock race,
+    billing several requisitions and ignoring a cancelled one, done refused with none, with an unfinished one, with an unconfirmed Store Out on
+    the second one), web `FactoryJobs.test.tsx`, `RequisitionFormForFactoryJob.test.tsx` and `RequisitionDetailFactoryJob.test.tsx`; 14 backend
+    mutations, all killed after one survived (the stock of a SECOND requisition was never billed in the first test). Related to #176, #177, #180, #38.
+
+210. **A state with no way out: a submitted vendor return could only go forward.** RTN-NF-PO-2026-0323 (Nishtimani Factory, 2 units at
+    3 USD) was raised and submitted on 24 Dec by mistake and could not be taken back: `deletePOReturn` accepts drafts only
+    (`status='draft'`), and the page offered one button on a submitted return, Approve Return. The status is a Postgres ENUM
+    (`po_return_status`: draft, submitted, approved, credited), so there was also nowhere to record "withdrawn" or "refused". How to spot
+    the class: for every workflow status, list the ways OUT of it; a status whose only exit is "the next step" traps a document raised
+    by mistake. Query the enum (`SELECT unnest(enum_range(NULL::po_return_status))`) and grep the mutations that read each value.
+    One-time production fix (the user's call): after a `pg_dump`, a rehearsal that rolled back and a guarded transaction (aborts unless the
+    return is still submitted, has exactly one item and no cost rows, and is the PO's only return), the return and its item were deleted
+    with an audit row (`po_return.cancelled_by_admin_sql`, holding the old values). Nothing had been booked: approving is what offsets
+    project cost and what the PO pays (#65), so a SUBMITTED return touches nothing.
+    The feature (migration 363): two new end states kept as history instead of deleting the row. **Cancel** (`cancelPOReturn`, needs
+    `procurement.po.edit`, the key that raises and submits a return) is the person who raised it withdrawing it; the reason is optional.
+    **Reject** (`rejectPOReturn`, needs `procurement.po.approve`, the key that approves) is the approver refusing it; the reason is
+    required. Both are for a SUBMITTED return only, share one function (`closePOReturnGW`: same lock order PO then return, same status
+    guard, same audit with the old status and the reason, so they cannot drift), store who, when and why (`cancelled_by/at`,
+    `cancellation_reason`, `rejected_by/at`, `rejection_reason`), at most 500 characters, and are refused with a sentence for a draft (it is
+    deleted, not cancelled), for an approved or credited return (its value already came off the project and the order, #65: reversing
+    that is a separate job) and for one already cancelled or rejected. The page has Cancel Return and Reject buttons in the same two
+    permission gates as the server, each opening a dialog with a reason box (a refusal from the server keeps the dialog and the text),
+    and a closed return shows who, when and why plus a line saying it took nothing off the project or the order.
+    The part that is easy to miss: **every reader of po_returns that said "not a draft" now has to mean "still alive"**.
+    `assertPOReturnQtyWithinReceivedGW` counted received units held back by `r.status <> 'draft'`, so a cancelled or rejected return
+    would have kept its units reserved for ever and blocked a later return; it is now an allow-list (submitted, approved, credited), the
+    same rule as #33. `reverseReceipt` and `undoDirectDelivery` refuse an item "already covered by a vendor return" with no status
+    filter at all, so a cancelled return would have blocked both; they now ignore cancelled and rejected ones. Readers that already
+    filtered `IN ('approved','credited')` (the PO's returned totals, the cost offset, the returnable material quantity) needed nothing.
+    Tests: `services/gateway/tests/po-return-cancel-reject.test.ts` (real Postgres through the real resolvers and schema, 15: both
+    actions, reasons, audit, who may by key, another company, every status that refuses, the units freed again, nothing booked),
+    one test each in `reverse-receipt.test.ts` and `undo-direct-delivery.test.ts`, and web `POReturnDetail.test.tsx` (21: the buttons per
+    permission and status, both dialogs, what is sent, a server refusal, the closed note). 22 mutations (11 backend, 11 web), all killed
+    but one: the page's own "reject needs a reason" check in `doClose` is redundant with the confirm button being disabled until a
+    reason is typed (the server also refuses), so it cannot be reached from the screen.
+    Traps met. (1) *A scoped lint fixer corrupted a file with a byte-order mark.* ESLint's fix ranges are offsets into the text WITHOUT the
+    BOM, and the fixer read the file WITH it, so every replacement landed one character off and the whole file diffed (7,184 lines): the
+    typecheck caught it at once. `PurchaseOrderDetail.tsx` starts with `EF BB BF`; restore such a file byte for byte
+    (`cmd /c "git show HEAD:path > file"`) and redo the small edit with the Edit tool, and check `git diff --stat` after any fixer:
+    it must show only your lines. (2) The fixer also stripped a cast a test needed (`.value` on an element), found by `tsc`: read the
+    types after a fix, not only the lint result. (3) An enum value added in a migration cannot be used by the same migration; the file only
+    adds it. Not done: nobody is notified when a return is rejected or cancelled; the return page is English-only like the rest of that
+    page; an approved return still cannot be undone. Needs migration 363 on dev AND test (#11) and the gateway restarted. Not verified in a
+    browser. Related to #33 (a status filter that must be an allow-list), #65 (what approval books), #129 (a "wait for X, then redo Y" exit).
+211. **The same raw database error again, one table over: a pasted specification into `po_lines.description VARCHAR(500)`.** Users filing a
+    Factory Job (and any requisition) got a toast "value too long for type character varying(500)" at Create. A factory job's line is a
+    pasted specification ("Portacabin 12 x 3 m - Drivers Rest Area - Steel omega sections for base, columns, and roof ..."); the form's
+    description box is a single-line input with no limit and the server checked nothing. Same class as #153 (an invoice line description in
+    `VARCHAR(500)`): for every free-text box people paste into, find its column (`information_schema.columns`, `character_maximum_length`)
+    and ask where the screen or the server states the limit. Production on the day: the longest line was 472 characters (Al Watanyia), so it
+    was about to happen to everyone, not only factory jobs; no view depended on the column (checked with `pg_depend`, which is what blocks
+    `ALTER COLUMN TYPE`). Other `VARCHAR(500)` columns that a person types into (handover and punch descriptions, notification titles,
+    migration 007's line descriptions) were still NOT checked after #153; this closed only `po_lines.description`.
+    Fix: migration 364 makes the column TEXT (values kept, no CHECK on purpose: a limit the database enforces shows the same raw error the next
+    time it has to change); `services/gateway/src/lib/poLineDescription.ts` is the one rule, at most 2,000 characters counted as a person sees
+    them (code points), refused with "Line 2: the description is 2,350 characters, the limit is 2,000. Please shorten it." at every way a line
+    is created or typed: `createRequisition` and `createPurchaseOrder` (before any number is taken), `addReviewLine` ("The new item"), and an
+    edit request (checked when it is FILED, so nothing is queued for an approver to find later, and again inside `applyPOEditChanges` /
+    `applyRequisitionEditChanges` for a request filed before the rule). Lines made by copying an existing line (the fork, a split, the factory
+    mirror requisition) cannot exceed a length that already fit. The boxes (requisition and PO forms, the review's Add item, the edit-request
+    forms of both detail pages, the admin correction) stop at the limit (`maxLength`) and the first three show a counter ("1,700 / 2,000
+    characters", red at the limit) from 80 %; the web constant is pinned to the gateway file by a test.
+    **The print check the user asked for found a second, real defect (not caused by length): a description with no spaces (a part number, a
+    link) widened the table past the sheet and pushed Qty / UOM / Unit price / Total off the right edge of the PO and requisition printouts.**
+    The description cell now breaks anywhere (`overflow-wrap: anywhere`; `break-word` is not enough, it does not shrink the column's minimum
+    width) in `poHtml.ts`, `requisitionHtml.ts` and the worker's `packages/pdf` PO template. How it was checked (layout is invisible to
+    unit tests): the real builders rendered to PDF in headless Chrome with 2,000 characters of English prose, Arabic, an unbroken 163-character
+    token, eight 1,500-character lines (5 pages) and a mix, then PyMuPDF for the page count, the right-most text position (56 pt margin on every
+    page after the fix, 39 to 42 pt before it) and that every marker word is in the text. A 2,000-character description fits on one page. Known
+    and left: when page 1 is filled exactly, the footer alone lands on a nearly blank page 2 (any long table does this); descriptions print in
+    bold like short ones; the Store In and Store Out printouts print the product name, not the line description; `poHtml.ts` and
+    `requisitionHtml.ts` still interpolate the description unescaped (#54, still open).
+    Not covered by an automated test: the two guards inside the apply functions (the submit check answers first, and a request filed before the
+    rule cannot be made without a database edit), and the admin-correction box's server side (it takes its own path and has only the `maxLength`).
+    Tests: `services/gateway/tests/po-line-description.test.ts` (real Postgres through the real resolvers, 15: the rule alone incl. emoji and
+    Arabic, the column is TEXT, a 1,500-character line stored whole, exactly 2,000 accepted, 2,001 refused naming the line with nothing written
+    and no number taken, every purpose, a purchase order, an edit request added or changed, a post-approval request refused when filed, the
+    review's Add item), web `poLineDescription.test.ts`, `DescriptionCounter.test.tsx`, `RequisitionFormDescriptionLimit.test.tsx`,
+    `PurchaseOrderFormDescriptionLimit.test.tsx`, a block in `AddReviewItemModal.test.tsx` and `printLongDescription.test.ts`; 22 mutations,
+    all killed after four survivors were tightened (the filing check hidden by the apply check, a threshold derived from the constant it tests,
+    the detail pages with no harness). Needs migration 364 on dev AND test (#11) and the gateway restarted. Related to #153, #54, #53.
+
+213. **A required field that the redesign made meaningless is still required: the factory job's lines.** After #212 the factory raises its
+    own requisitions for an accepted job, and the job's own lines were "only the description of what is to be made" (the comment on
+    `factoryJobSubmitProblem` said so), yet three things still demanded one: `createRequisition` ("A requisition needs at least one
+    line"), `factoryJobSubmitProblem` (the same sentence at submit) and the form's checklist item, so a person asking for a job had to
+    type a fake "Custom item, 1 pc" line, which read like a shopping list again (the user's screenshot of the Lines card on a factory job).
+    Nothing downstream read them: the invoice and the Done check use the linked requisitions (#212), the job page only listed them, and
+    approval snapshots nothing from an empty set. How to spot it: after changing what a thing IS, grep for every refusal and every
+    required input that was written for the old meaning (here `at least one line`, `checkLines`), and ask who reads the value.
+    Fix: a factory job carries no lines. Server: `createRequisition` lets a factory job through with none (every other purpose still
+    needs one; an omitted `lines` is read as empty) and `factoryJobSubmitProblem` no longer asks for one, but a line a job does carry
+    (an older job) still needs a quantity above zero. Web: the form hides the Lines card, drops the lines checklist item and the line
+    and quantity tiles, and sends `lines: []` even if lines were typed under another purpose first (the state is kept when the purpose
+    is switched, so the payload, not the card, must decide); the requisition page has no Lines tab for a factory job with no lines and
+    opens on the Conversation (`shownTab`, derived, because the initial tab state is set before the requisition has loaded); the job
+    page lists "What was asked for" only when the job has lines, and the purpose text above it stays the description. Older jobs that
+    have lines look exactly as before. Nothing else changes: no migration, no permission, the purpose is still required and is now the
+    only description. Not done: the printout of such a requisition still draws an empty table; the factory's own General Stock
+    requisitions are unaffected.
+    Tests: `services/gateway/tests/factory-job-requisition.test.ts` (a "no lines" block, real Postgres: created, submitted and approved on
+    a project and a purpose alone, lines left out, still needs project and purpose, other purposes still refused), web
+    `RequisitionFormFactoryJob.test.tsx` (no card, no checklist item, no tiles, `lines: []`, lines typed under another purpose are not
+    sent), `RequisitionDetailFactoryJob.test.tsx` (tab hidden only for a lineless factory job) and `FactoryJobs.test.tsx`. 12 mutations
+    (each rule undone in turn), all killed; the first runner printed nothing for the gateway ones (shell quoting), so they were rerun
+    from Git Bash and the sources compared byte for byte afterwards. Related to #212, #178, #179, #180, #24.
+
+214. **A port that nginx owned only by luck, and a monitor that hid its own alarm behind a name.** 2026-12-15, 06:11 UTC: the
+    ERP site was down for about five minutes ("erp is showing offline but Sentinel is working fine"). Two separate faults.
+    (a) *nginx could not bind 443 because `tailscale serve` held it.* Ubuntu's unattended upgrade (nginx 1.28.3-2ubuntu1.14 to
+    .16 at 06:11:32) stopped and started nginx, and the start failed with `bind() to 0.0.0.0:443 failed (98: Address already in
+    use)`, five times, then `Failed`; nothing restarts a failed nginx by itself, so the site stayed down. The holder was
+    `tailscaled` (`ss -ltnp` showed `100.111.240.63%tailscale0:443`): on 2026-12-08 the Sentinel console was published with
+    `tailscale serve` on https:443, and a listener on the same port conflicts with nginx's wildcard `0.0.0.0:443` whenever nginx
+    has to bind AFTER it (the same Linux rule as #169: a wildcard bind fails while a specific-address listener exists). nginx had
+    survived earlier restarts (9 Dec) because it won the race for the port; the upgrade restart lost it. Fix: `tailscale serve
+    --https=443 off`, then `systemctl start nginx` (the https name `fnc-vps.tail78a701.ts.net` of Sentinel stops working; the
+    plain TCP forward on 100.111.240.63:8080 stays). Lesson: a second program that publishes a port on this host must not use
+    80 or 443 (use 8443 or another), and "it ran for days" proves nothing about a port it may not be able to take back. How to
+    spot it: `systemctl is-active nginx` says `failed`, `ss -ltnp | grep :443` lists something that is not nginx, `journalctl -u
+    nginx` shows `Address already in use`; after any package upgrade that touches nginx, check the site answers.
+    (b) *Sentinel saw the outage and said nothing.* Its probe history held four failed HTTP and four failed TLS checks for `erp`
+    (06:12 to 06:15), and no alert, because the same name `erp` was used for the HTTP, TLS and DNS probes and `probe_state` has
+    `name` as its only primary key: each round the three probes upsert the SAME row, the DNS probe (always up) writes last and
+    sets `consecutive_failures = 0`, so the row read "ok" while the history said "down". A name is not unique per kind in
+    `PROBES_*`; the config (`erp=...` three times) looked natural and the schema allowed it. Fix to make (not yet made when this
+    was written): different names per kind in `/etc/fnc-sentinel/sentinel.env`, and refuse a name repeated across kinds when the
+    config is loaded (or key the state by name AND kind). How to spot it: a probe whose latest state is ok while its
+    `probe_results` rows for the same name show `ok = false` in another kind. Related to #169, #168.
+
+215. **A refusal that is only a thrown error and an HTTP 200 leaves no trace, so probing for permission gates cannot be seen from
+    outside the gateway.** The GraphQL resolvers refuse a signed-in user with `throw new Error('Requires ...')` (about 60 wordings),
+    Apollo answers 200, and nothing logged it: nginx, Sentinel and the audit log all saw an ordinary request. A person trying every
+    gate in turn looked exactly like a person using the system. Fix (2026-12-23, `services/gateway/src/lib/permissionProbe.ts`, an
+    Apollo plugin registered in `app.ts`): every refusal of a signed-in user is written to `audit_log` (`PERMISSION_DENIED`,
+    `table_name` = `query.field` or `mutation.field`, message in `new_values`, address and browser), and a user refused on 15
+    DIFFERENT operations, or 300 times in all, within ten minutes is signed out (sessions deleted, the per-request session check
+    then refuses the token at once) and locked for 24 hours (`users.locked_until`, the same field the failed-login lock uses, so the
+    existing Unlock user button undoes it), with a `PERMISSION_PROBE_LOCKOUT` row. Sentinel reads the rows and warns at 5 different
+    operations or 100 refusals, and raises a critical alert for a lockout. Decisions worth keeping.
+    (a) *The lockout is done where the refusal is seen, never by Sentinel.* Sentinel reads the ERP through a read-only role; giving it
+    write access to sign people out would have turned the monitor into the most valuable thing on the server to attack.
+    (b) *Count DIFFERENT operations, not refusals.* A page that polls something its user may not read repeats one operation (20 an hour
+    is normal); probing hits many. The high total (300) catches one gate hammered with other people's record ids and is out of reach
+    of any polling. The response key is turned back into the real field name first, or a client could alias one field many ways to look
+    like many (or avoid looking like it) -- `realFieldName`, tested.
+    (c) *Never lock an administrator (system, company or module admin) or the person an administrator is impersonating*: both are
+    still recorded and alerted, and the kill switch is `system_config` `security.permission_probe_lockout` = `off`.
+    (d) *Classification is a list of wordings, so a test reads the whole gateway source* (`permission-probe.test.ts`): every message that
+    sounds access-related must be recognised as a refusal or be on the reviewed list of non-refusals (a bare `Unauthorized` is "not
+    signed in", `Cannot delete PO in status ...` is a business rule), and it fails when a new wording appears. The first run of the guard
+    flagged my own code comment ("throw new Error('Requires ...')" inside a comment): the scanner reads comments, so do not write error
+    examples in comments in the gateway.
+    (e) *Not baselined.* There was no history to calibrate on (nothing logged refusals), so the numbers are deliberately high and the
+    first week of `PERMISSION_DENIED` rows is the baseline: look at `SELECT user_id, count(*), count(DISTINCT table_name) FROM audit_log
+    WHERE action = 'PERMISSION_DENIED' GROUP BY 1` before lowering anything. The gateway counts in memory and is one process; a second
+    gateway instance would count half each and a restart forgets the window. A user locked this way sees the login's old wording
+    ("temporarily locked due to too many failed login attempts"), which is wrong for this case; changing that sentence is in the auth
+    service and was not done. Subscriptions (graphql-ws) use another server and are not covered. Related to #24, #48, #168.

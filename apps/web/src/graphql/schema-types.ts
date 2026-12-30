@@ -1657,6 +1657,7 @@ export type FactoryJob = {
   requester_company_name?: Maybe<Scalars['String']['output']>;
   requisition_id: Scalars['ID']['output'];
   requisition_number?: Maybe<Scalars['String']['output']>;
+  requisitions: Array<FactoryJobRequisition>;
   returned_reason?: Maybe<Scalars['String']['output']>;
   status: Scalars['String']['output'];
   stock_use?: Maybe<Array<FactoryJobStockUse>>;
@@ -1723,6 +1724,14 @@ export type FactoryJobLine = {
   qty: Scalars['String']['output'];
   sku?: Maybe<Scalars['String']['output']>;
   uom?: Maybe<Scalars['String']['output']>;
+};
+
+export type FactoryJobRequisition = {
+  created_at?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  line_count: Scalars['Int']['output'];
+  requisition_number: Scalars['String']['output'];
+  status: Scalars['String']['output'];
 };
 
 export type FactoryJobStockUse = {
@@ -2526,6 +2535,7 @@ export type Mutation = {
   cancelLeaveRequest?: Maybe<LeaveRequest>;
   cancelMaterialIssue: MaterialIssue;
   cancelPO: PurchaseOrder;
+  cancelPOReturn: PoReturn;
   cancelPayrollRun?: Maybe<PayrollRun>;
   cancelProject: Project;
   cancelProjectAfterApproval: Project;
@@ -2749,6 +2759,7 @@ export type Mutation = {
   rejectOvertimeRequest?: Maybe<OvertimeLog>;
   rejectPO: PurchaseOrder;
   rejectPOEditRequest: PoEditRequest;
+  rejectPOReturn: PoReturn;
   rejectPOToMarketPricing: PurchaseOrder;
   rejectPOVerificationToMarketPricing: PurchaseOrder;
   rejectPOVerificationToStorePricing: PurchaseOrder;
@@ -3373,6 +3384,12 @@ export type MutationCancelMaterialIssueArgs = {
 
 
 export type MutationCancelPoArgs = {
+  id: Scalars['ID']['input'];
+  reason?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type MutationCancelPoReturnArgs = {
   id: Scalars['ID']['input'];
   reason?: InputMaybe<Scalars['String']['input']>;
 };
@@ -4820,6 +4837,12 @@ export type MutationRejectPoEditRequestArgs = {
   requestId: Scalars['ID']['input'];
   requisitionId?: InputMaybe<Scalars['ID']['input']>;
   reviewNotes: Scalars['String']['input'];
+};
+
+
+export type MutationRejectPoReturnArgs = {
+  id: Scalars['ID']['input'];
+  reason: Scalars['String']['input'];
 };
 
 
@@ -6802,6 +6825,9 @@ export type PoReceiptLine = {
 export type PoReturn = {
   approved_at?: Maybe<Scalars['String']['output']>;
   approved_by_email?: Maybe<Scalars['String']['output']>;
+  cancellation_reason?: Maybe<Scalars['String']['output']>;
+  cancelled_at?: Maybe<Scalars['String']['output']>;
+  cancelled_by_email?: Maybe<Scalars['String']['output']>;
   created_at: Scalars['String']['output'];
   created_by_email?: Maybe<Scalars['String']['output']>;
   credit_note_reference?: Maybe<Scalars['String']['output']>;
@@ -6818,6 +6844,9 @@ export type PoReturn = {
   notes?: Maybe<Scalars['String']['output']>;
   po_id: Scalars['ID']['output'];
   po_number?: Maybe<Scalars['String']['output']>;
+  rejected_at?: Maybe<Scalars['String']['output']>;
+  rejected_by_email?: Maybe<Scalars['String']['output']>;
+  rejection_reason?: Maybe<Scalars['String']['output']>;
   responsible_employee_id?: Maybe<Scalars['ID']['output']>;
   responsible_employee_name?: Maybe<Scalars['String']['output']>;
   responsible_employee_number?: Maybe<Scalars['String']['output']>;
@@ -9749,6 +9778,7 @@ export type Requisition = {
   dept_review_status?: Maybe<Scalars['String']['output']>;
   edit_requests?: Maybe<Array<PoEditRequest>>;
   expected_delivery_date?: Maybe<Scalars['String']['output']>;
+  factory_job?: Maybe<RequisitionFactoryJobRef>;
   fulfilling_company_id?: Maybe<Scalars['ID']['output']>;
   fulfilling_company_name?: Maybe<Scalars['String']['output']>;
   id: Scalars['ID']['output'];
@@ -9802,11 +9832,18 @@ export type RequisitionDepartmentReview = {
   status: Scalars['String']['output'];
 };
 
+export type RequisitionFactoryJobRef = {
+  id: Scalars['ID']['output'];
+  job_number: Scalars['String']['output'];
+  status: Scalars['String']['output'];
+};
+
 export type RequisitionInput = {
   assigned_receiver_id?: InputMaybe<Scalars['ID']['input']>;
   branch_id?: InputMaybe<Scalars['ID']['input']>;
   delivery_destination?: InputMaybe<Scalars['String']['input']>;
   expected_delivery_date?: InputMaybe<Scalars['String']['input']>;
+  factory_job_id?: InputMaybe<Scalars['ID']['input']>;
   lines: Array<RequisitionLineInput>;
   notes?: InputMaybe<Scalars['String']['input']>;
   priority?: InputMaybe<Scalars['String']['input']>;

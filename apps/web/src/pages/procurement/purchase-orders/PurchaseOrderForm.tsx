@@ -15,6 +15,8 @@ import { PageHeader } from '../../../components/ui/PageHeader'
 import { Card } from '../../../components/ui/Card'
 import { ActionButton } from '../../../components/ui/ActionButton'
 import { Input } from '../../../components/ui/Input'
+import { DescriptionCounter } from '../../../components/procurement/DescriptionCounter'
+import { PO_LINE_DESCRIPTION_MAX_LENGTH } from '../../../lib/poLineDescription'
 import { Select } from '../../../components/ui/Select'
 import { SearchableSelect } from '../../../components/ui/SearchableSelect'
 import { Textarea } from '../../../components/ui/Textarea'
@@ -454,7 +456,9 @@ export default function PurchaseOrderForm() {
               updateLine(i, 'description', e.target.value)
             }}
             placeholder="Description"
+            maxLength={PO_LINE_DESCRIPTION_MAX_LENGTH}
           />
+          <DescriptionCounter value={line.description} />
         </div>
       ),
     },

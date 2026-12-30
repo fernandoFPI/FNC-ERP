@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery } from '@apollo/client'
 import { CREATE_REQUISITION } from '../../../graphql/requisitions'
+import { FACTORY_JOB_QUERY, type FactoryJobDetailData } from '../../../graphql/factoryJobs'
 import { PRODUCTS_QUERY, MY_COMPANIES_QUERY } from '../../../graphql/inventory'
 import { PROJECTS_QUERY } from '../../../graphql/projects'
 import { COMPANY_BRANCHES_QUERY } from '../../../graphql/admin'
@@ -18,6 +19,8 @@ import { StickyActionBar } from '../../../components/ui/Button'
 import { ActionButton } from '../../../components/ui/ActionButton'
 import { SectionTitle } from '../../../components/procurement/SectionTitle'
 import { Input } from '../../../components/ui/Input'
+import { DescriptionCounter } from '../../../components/procurement/DescriptionCounter'
+import { PO_LINE_DESCRIPTION_MAX_LENGTH } from '../../../lib/poLineDescription'
 import { Select } from '../../../components/ui/Select'
 import { SearchableSelect } from '../../../components/ui/SearchableSelect'
 import { Textarea } from '../../../components/ui/Textarea'
@@ -293,6 +296,17 @@ export default function RequisitionForm() {
     skip: !currentCompanyId,
   })
   const { data: employeesData } = useQuery<EmployeesQuery, EmployeesQueryVariables>(EMPLOYEES_QUERY, { variables: { is_active: true } })
+  // A requisition the factory raises FOR a factory job (playbook #212): the job page opens this form with ?factoryJobId=. It is General
+  // Stock, tied to that job, and billed to it when the job is marked done; the server checks the job is the factory's and accepted.
+  const factoryJobId = searchParams.get('factoryJobId') ?? ''
+  const { data: forJobData } = useQuery<{ factoryJob: FactoryJobDetailData | null }>(
+    FACTORY_JOB_QUERY,
+    {
+      variables: { id: factoryJobId },
+      skip: !factoryJobId,
+    },
+  )
+  const forJob = forJobData?.factoryJob ?? null
   const [createRequisition, { loading }] = useMutation<CreateRequisitionMutation, CreateRequisitionMutationVariables>(CREATE_REQUISITION)
   const [requestUploadUrl] = useMutation<RequestUploadUrlMutation, RequestUploadUrlMutationVariables>(REQUEST_UPLOAD_URL)
   const [attachFile] = useMutation<AttachFileMutation, AttachFileMutationVariables>(ATTACH_FILE)
@@ -369,7 +383,9 @@ export default function RequisitionForm() {
             value={line.description}
             onChange={(e) => { updateLine(i, 'description', e.target.value); }}
             placeholder={t('req.form.description')}
+            maxLength={PO_LINE_DESCRIPTION_MAX_LENGTH}
           />
+          <DescriptionCounter value={line.description} />
         </div>
       ),
     },
@@ -627,12 +643,15 @@ export default function RequisitionForm() {
         })
       }
     }
-    requirements.push({
-      id: 'lines',
-      label: t('req.form.checkLines'),
-      message: t('req.form.addAtLeastOneLine'),
-      done: realLines.length > 0,
-    })
+    // A factory job has no lines: the purpose above says what is to be made and the factory raises its own requisitions
+    if (!isFactoryJob) {
+      requirements.push({
+        id: 'lines',
+        label: t('req.form.checkLines'),
+        message: t('req.form.addAtLeastOneLine'),
+        done: realLines.length > 0,
+      })
+    }
     // With no pricing step after a direct supply, the typed estimate is the only price the approver will see.
     if (isDirectSupply && !isTourMode) {
       requirements.push({
@@ -786,6 +805,8 @@ export default function RequisitionForm() {
     try {
       const input = {
         purpose,
+        // only General Stock can be raised for a job (the server refuses any other purpose)
+        factory_job_id: factoryJobId && purpose === 'stock' ? factoryJobId : undefined,
         project_id:
           purpose === 'project' || isDirectSupply || isFactoryJob
             ? projectId || undefined
@@ -798,7 +819,8 @@ export default function RequisitionForm() {
         notes: notes || undefined,
         reason: asksReason ? reason.trim() || undefined : undefined,
         expected_delivery_date: expectedDeliveryDate || undefined,
-        lines: realLines.map((l) => ({
+        // a factory job says what is to be made in its purpose, so it carries no lines
+        lines: (isFactoryJob ? [] : realLines).map((l) => ({
           product_id: l.product_id || undefined,
           description: l.description,
           qty: parseFloat(l.qty) || 0,
@@ -831,6 +853,8 @@ export default function RequisitionForm() {
     ] as const
   )
     .filter(([value]) => value !== 'factory_job' || !currentCompanyIsFactory)
+    // raised for a factory job: General Stock is the only choice
+    .filter(([value]) => !factoryJobId || value === 'stock')
     .map(([value, title, description]) => ({
       value,
       title,
@@ -885,6 +909,32 @@ export default function RequisitionForm() {
               value={purpose}
               onChange={setPurpose}
             />
+            {factoryJobId && (
+              <div
+                data-testid="for-factory-job"
+                style={{
+                  padding: '10px 14px',
+                  borderRadius: '10px',
+                  border: `1px solid ${forJob && forJob.status !== 'approved' ? theme.warningBorder : theme.border}`,
+                  background:
+                    forJob && forJob.status !== 'approved' ? theme.warningBg : theme.bgSurfaceHover,
+                  fontSize: '13px',
+                  color: theme.textPrimary,
+                }}
+              >
+                <strong>{t('req.form.forFactoryJob', { job: forJob?.job_number ?? '…' })}</strong>
+                {forJob && (
+                  <div style={{ color: theme.textSecondary, marginTop: '2px' }}>
+                    {forJob.status === 'approved'
+                      ? t('req.form.forFactoryJobHint', {
+                          company: forJob.requester_company_name ?? '',
+                          project: forJob.project_code ?? '',
+                        })
+                      : t('req.form.factoryJobNotOpen', { status: forJob.status })}
+                  </div>
+                )}
+              </div>
+            )}
           </Card>
 
           <div style={{ display: 'flex', gap: '20px', flexWrap: 'wrap', alignItems: 'flex-start' }}>
@@ -1185,7 +1235,7 @@ export default function RequisitionForm() {
               </Card>
 
               {/* An advance is one amount and a reason, so it has no lines to enter. */}
-              {purpose !== 'advance' && (
+              {purpose !== 'advance' && !isFactoryJob && (
                 <Card data-tour="req-lines-card">
                   <div style={{ padding: '16px 20px', borderBottom: `1px solid ${theme.border}` }}>
                     <SectionTitle step={3}>{t('req.form.lines')}</SectionTitle>
@@ -1254,12 +1304,20 @@ export default function RequisitionForm() {
                           { label: t('req.form.total'), value: `${expenseTotal.toLocaleString()} ${cashCurrency}` },
                         ]
                       : [
-                          { label: t('req.form.lineItems'), value: String(realLines.length) },
-                          { label: t('req.form.totalQty'), value: totalQty.toLocaleString() },
-                            // nothing is priced on a factory job
+                            // a factory job has no lines and nothing priced: only its priority is summed up
                             ...(isFactoryJob
                               ? []
-                              : [{ label: t('req.form.estTotal'), value: estTotalLabel }]),
+                              : [
+                                  {
+                                    label: t('req.form.lineItems'),
+                                    value: String(realLines.length),
+                                  },
+                                  {
+                                    label: t('req.form.totalQty'),
+                                    value: totalQty.toLocaleString(),
+                                  },
+                                  { label: t('req.form.estTotal'), value: estTotalLabel },
+                                ]),
                             {
                             label: t('req.form.priority'),
                             value: priority.charAt(0).toUpperCase() + priority.slice(1),

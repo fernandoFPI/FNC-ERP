@@ -139,6 +139,12 @@ export const REQUISITION_QUERY = gql`
         decided_at
         note
       }
+      # the factory job this requisition was raised for (playbook #212); null for every other requisition
+      factory_job {
+        id
+        job_number
+        status
+      }
       # notes approvers left when they approved (migration 348), oldest first
       approval_notes {
         id

@@ -1,10 +1,11 @@
 // The factory's pages (playbook #175, slice 3): the list of jobs, one job with the three decisions, and the card on the requisition.
 // Rendered for real with Apollo mocked per operation; the server decides who may act (caller_can_manage), the page only follows it.
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { MockedProvider, type MockedResponse } from '@apollo/client/testing'
 import { ThemeProvider } from '../../../../theme/ThemeContext'
+import { useAuthStore } from '../../../../store/authStore'
 import {
   APPROVE_FACTORY_JOB_MUTATION,
   COMPLETE_FACTORY_JOB_MUTATION,
@@ -50,9 +51,7 @@ const detail = (over: Partial<FactoryJobDetailData> = {}): FactoryJobDetailData 
   decided_by_name: null,
   decided_at: null,
   returned_reason: null,
-  mirror_requisition_id: null,
-  mirror_requisition_number: null,
-  mirror_requisition_status: null,
+  requisitions: [],
   done_by_name: null,
   done_at: null,
   lines: [
@@ -233,6 +232,13 @@ describe('one job', () => {
     expect(screen.queryByRole('button', { name: 'Mark as done' })).not.toBeInTheDocument()
   })
 
+  it('lists no lines for a job that has none: the purpose is what was asked for', async () => {
+    renderDetail([jobMock(detail({ lines: [] }))])
+    expect(await screen.findByText('A site cabin, insulated')).toBeInTheDocument()
+    expect(screen.queryByText('What was asked for')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Accept the job' })).toBeInTheDocument()
+  })
+
   it('shows no buttons to someone who may not decide, and says it is read only', async () => {
     renderDetail([jobMock(detail({ caller_can_manage: false }))])
     await screen.findByText('Steel plate')
@@ -254,9 +260,6 @@ describe('one job', () => {
         detail({
           status: 'approved',
           decided_by_name: 'Omar',
-          mirror_requisition_id: 'm1',
-          mirror_requisition_number: 'NF-REQ-1',
-          mirror_requisition_status: 'draft',
         }),
       ),
     ])
@@ -268,7 +271,6 @@ describe('one job', () => {
     await waitFor(() => {
       expect(mutated).toHaveBeenCalledTimes(1)
     })
-    expect(await screen.findByText('NF-REQ-1 (draft)')).toBeInTheDocument()
     expect(toasts.addToast).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'success', message: 'Job accepted' }),
     )
@@ -373,9 +375,131 @@ describe('one job', () => {
     expect(await screen.findByText('This factory job was not found')).toBeInTheDocument()
   })
 
-  it('says there is nothing to buy when stock covers everything', async () => {
-    renderDetail([jobMock(detail({ status: 'approved', mirror_requisition_id: null }))])
-    expect(await screen.findByText('Nothing to buy: stock covers every line')).toBeInTheDocument()
+})
+
+// The factory raises its own requisitions for an accepted job (playbook #212): accepting makes none, the job page lists them and
+// opens the new-requisition form tied to the job. The section is the factory's own; the requester never sees it.
+describe('requisitions raised for the job', () => {
+  const asFactoryUser = (
+    permissions: Record<string, string> = { 'procurement.po.edit': 'edit' },
+    companyId = 'c-fac',
+  ) => {
+    useAuthStore.setState({
+      user: { id: 'u1', companyId, role: 'user', permissions } as never,
+    })
+  }
+  const linkedReq = (over: Record<string, unknown> = {}) => ({
+    id: 'q1',
+    requisition_number: 'NF-REQ-2026-0100',
+    status: 'draft',
+    line_count: 3,
+    created_at: '2026-12-31T08:00:00Z',
+    ...over,
+  })
+  const renderWithForm = (mocks: MockedResponse[]) =>
+    render(
+      <MockedProvider mocks={mocks} addTypename={false}>
+        <MemoryRouter initialEntries={['/procurement/factory-jobs/j1']}>
+          <ThemeProvider>
+            <Routes>
+              <Route path="/procurement/factory-jobs/:id" element={<FactoryJobDetail />} />
+              <Route path="/procurement/requisitions/new" element={<NewFormProbe />} />
+            </Routes>
+          </ThemeProvider>
+        </MemoryRouter>
+      </MockedProvider>,
+    )
+  function NewFormProbe() {
+    const loc = useLocation()
+    return <div data-testid="new-form">{loc.pathname + loc.search}</div>
+  }
+
+  afterEach(() => {
+    useAuthStore.setState({ user: null })
+  })
+
+  it('lists the requisitions raised for the job with their status and item count, each a link', async () => {
+    asFactoryUser()
+    renderDetail([
+      jobMock(
+        detail({
+          status: 'approved',
+          requisitions: [
+            linkedReq(),
+            linkedReq({
+              id: 'q2',
+              requisition_number: 'NF-REQ-2026-0101',
+              status: 'sourcing',
+              line_count: 1,
+            }),
+          ],
+        }),
+      ),
+    ])
+    expect(await screen.findByText('Requisitions for this job')).toBeInTheDocument()
+    const link = screen.getByRole('link', { name: 'NF-REQ-2026-0100' })
+    expect(link).toHaveAttribute('href', '/procurement/requisitions/q1')
+    expect(screen.getByRole('link', { name: 'NF-REQ-2026-0101' })).toHaveAttribute(
+      'href',
+      '/procurement/requisitions/q2',
+    )
+    expect(screen.queryByText('No requisition raised yet')).not.toBeInTheDocument()
+  })
+
+  it('says none was raised yet, and that the job cannot be marked done without one', async () => {
+    asFactoryUser()
+    renderDetail([jobMock(detail({ status: 'approved' }))])
+    expect(await screen.findByText('No requisition raised yet')).toBeInTheDocument()
+    expect(
+      screen.getByText(/cannot be marked done until at least one is raised/),
+    ).toBeInTheDocument()
+  })
+
+  it('opens the new-requisition form tied to this job', async () => {
+    asFactoryUser()
+    renderWithForm([jobMock(detail({ status: 'approved' }))])
+    fireEvent.click(await screen.findByRole('button', { name: 'Raise a requisition for this job' }))
+    expect(await screen.findByTestId('new-form')).toHaveTextContent(
+      '/procurement/requisitions/new?factoryJobId=j1',
+    )
+  })
+
+  it('offers the button to a factory person who may raise requisitions, not to one who may not', async () => {
+    asFactoryUser({})
+    renderDetail([jobMock(detail({ status: 'approved' }))])
+    await screen.findByText('Requisitions for this job')
+    expect(
+      screen.queryByRole('button', { name: 'Raise a requisition for this job' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('has no button once the job is done, but still lists what was raised', async () => {
+    asFactoryUser()
+    renderDetail([jobMock(detail({ status: 'done', requisitions: [linkedReq()] }))])
+    expect(await screen.findByRole('link', { name: 'NF-REQ-2026-0100' })).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Raise a requisition for this job' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('shows nothing of it to the requester, nor while the job waits for the factory to accept it', async () => {
+    asFactoryUser(undefined, 'c-req')
+    renderDetail([jobMock(detail({ status: 'approved' }))])
+    await screen.findByText('Steel plate')
+    expect(screen.queryByText('Requisitions for this job')).not.toBeInTheDocument()
+    cleanup()
+    asFactoryUser()
+    renderDetail([jobMock(detail({ status: 'pending_approval' }))])
+    await screen.findByText('Steel plate')
+    expect(screen.queryByText('Requisitions for this job')).not.toBeInTheDocument()
+  })
+
+  it('no longer talks about a buying requisition made on accepting', async () => {
+    asFactoryUser()
+    renderDetail([jobMock(detail({ status: 'approved' }))])
+    await screen.findByText('Steel plate')
+    expect(screen.queryByText('Factory buying requisition')).not.toBeInTheDocument()
+    expect(screen.queryByText('Nothing to buy: stock covers every line')).not.toBeInTheDocument()
   })
 })
 
