@@ -26,8 +26,6 @@
     "project": "المشروع",
     "requisition": "طلب الشراء",
     "purpose": "المطلوب تصنيعه",
-    "buyingRequisition": "طلب شراء المصنع",
-    "noBuying": "لا شيء للشراء: المخزون يغطي كل البنود",
     "decidedBy": "قرار",
     "doneBy": "أنجزه",
     "returnedReason": "أعاده المصنع: {{reason}}",
@@ -41,13 +39,13 @@
     "returnJob": "إعادته",
     "markDone": "تحديد كمنجز",
     "approveTitle": "قبول هذا العمل؟",
-    "approveMessage": "يتولى المصنع العمل. ما يجب شراؤه يصبح طلب شراء خاصاً بالمصنع وتكون أنت منظّمه.",
+    "approveMessage": "يتولى المصنع العمل. بعدها تُنشئ طلبات شراء لما يحتاجه، وكل طلب مرتبط بهذه المهمة.",
     "returnTitle": "إعادة هذا العمل إلى الجهة الطالبة",
     "returnReason": "لماذا يعيده المصنع؟",
     "returnPlaceholder": "مثال: لا يمكننا تصنيعه من الألمنيوم",
     "returnConfirm": "إعادة العمل",
     "doneTitle": "تحديد هذا العمل كمنجز؟",
-    "doneMessage": "المخزون المحجوز للعمل يخرج الآن من رفوف المصنع. لا يمكن التراجع عن ذلك.",
+    "doneMessage": "يؤدي هذا إلى محاسبة الجهة الطالبة على المخزون المأخوذ والمشتريات في كل طلب شراء أُنشئ لهذه المهمة. لا يمكن التراجع عنه.",
     "toastApproved": "تم قبول العمل",
     "toastReturned": "أُعيد العمل إلى الجهة الطالبة",
     "toastDone": "تم تحديد العمل كمنجز",
@@ -103,7 +101,12 @@
     "markupTotalsSave": "حفظ الإجماليات",
     "markupPreview": "معاينة، لم تُحفظ بعد",
     "markupEffective": "{{pct}}٪ على التكلفة",
-    "markupModeShown": "الهامش: إجمالي نهائي لكل عملة"
+    "markupModeShown": "الهامش: إجمالي نهائي لكل عملة",
+    "requisitionsHeading": "طلبات الشراء لهذه المهمة",
+    "noRequisitions": "لم يُنشأ أي طلب شراء بعد",
+    "noRequisitionsHint": "أنشئ طلباً لما يجب على المصنع أخذه من المخزون أو شراؤه. لا يمكن إنهاء المهمة قبل إنشاء طلب واحد على الأقل.",
+    "raiseRequisition": "إنشاء طلب شراء لهذه المهمة",
+    "colLines": "البنود"
   },
   "common": {
     "language": "اللغة",
@@ -1240,7 +1243,11 @@
       "advanceReason": "ما الغرض من السلفة؟",
       "advanceSubmitHint": "يوافق مديرك على الطلب، ثم يصرف أمين الصندوق المبلغ من أحد الصناديق. يمكنك متابعته في قائمة طلبات الشراء.",
       "advanceRequestSubmittedForApproval": "تم إرسال طلب السلفة للموافقة",
-      "enterTheAdvanceAmount": "أدخل مبلغ السلفة"
+      "enterTheAdvanceAmount": "أدخل مبلغ السلفة",
+      "factoryJobApprovalHint": "بعد الإرسال تعتمده أنت (المنسّق) أو أحد المسؤولين. ثم يتسلّم المصنع المهمة وينشئ طلبات الشراء الخاصة به لها.",
+      "forFactoryJob": "لمهمة المصنع {{job}}",
+      "forFactoryJobHint": "بطلب من {{company}} للمشروع {{project}}. ما يأخذه هذا الطلب من المخزون أو يشتريه يُحاسَب على تلك المهمة.",
+      "factoryJobNotOpen": "هذه المهمة {{status}}: لا يمكن إنشاء طلبات إلا لمهمة مقبولة."
     },
     "status": {
       "draft": "مسودة",
@@ -1966,7 +1973,8 @@
       "staleCostOpenItem": "فتح الصنف",
       "staleCostConfirm": "تم تأكيد السعر",
       "staleCostTag": "التكلفة لم تتغير منذ {{days}} يوماً. راجع سعر المخزن.",
-      "staleCostConfirmedToast": "تم تأكيد السعر للصنف {{name}}"
+      "staleCostConfirmedToast": "تم تأكيد السعر للصنف {{name}}",
+      "forFactoryJobBadge": "لمهمة المصنع {{job}}"
     },
     "advanceStatus": {
       "draft": "مسودة",

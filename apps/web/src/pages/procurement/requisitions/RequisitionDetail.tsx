@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { useState, useRef, useEffect, useMemo, type ReactNode } from 'react'
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation } from '@apollo/client'
 import {
   REQUISITION_QUERY,
@@ -358,6 +358,8 @@ interface Requisition {
   } | null
   /** Notes approvers left when they approved (migration 348), oldest first. */
   approval_notes?: ApprovalNote[] | null
+  // the factory job this requisition was raised for (playbook #212)
+  factory_job?: { id: string; job_number: string; status: string } | null
   /** When each side last submitted its part of Market pricing; cleared whenever the stage is entered. */
   owner_pricing_submitted_at?: string | null
   procurement_pricing_submitted_at?: string | null
@@ -2470,6 +2472,18 @@ export default function RequisitionDetail() {
           </dl>
         )}
       </Card>
+
+      {req.factory_job && (
+        <Card style={{ padding: '12px 16px', marginTop: '16px' }}>
+          <Link
+            to={`/procurement/factory-jobs/${req.factory_job.id}`}
+            data-testid="for-factory-job-badge"
+            style={{ color: theme.accentSolid, fontSize: '14px', fontWeight: 600 }}
+          >
+            {t('req.detail.forFactoryJobBadge', { job: req.factory_job.job_number })}
+          </Link>
+        </Card>
+      )}
 
       <FactoryJobCard requisitionId={req.id} isFactoryJob={req.purpose === 'factory_job'} />
 

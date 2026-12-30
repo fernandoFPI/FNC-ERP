@@ -3132,6 +3132,8 @@
     department_review: RequisitionDepartmentReview
     # Notes approvers left when they approved (migration 348), oldest first. Nullable on purpose (playbook #38).
     approval_notes: [ApprovalNote!]
+    # The factory job this requisition was raised for (playbook #212); null for every other requisition.
+    factory_job: RequisitionFactoryJobRef
     callerCanAssignDepartment: Boolean
     callerCanDecideDepartmentReview: Boolean
     # The organizer review BEFORE the approval (playbook #144): non-null only while a never-approved requisition waits in it, and says
@@ -3331,6 +3333,9 @@
   input RequisitionInput {
     project_id: ID
     purpose: String
+    # The factory job this requisition is raised for (playbook #212): the factory's, accepted, and General Stock. Nullable so every
+    # other requisition is unchanged.
+    factory_job_id: ID
     delivery_destination: String
     priority: String
     branch_id: ID
@@ -7126,6 +7131,20 @@
     source_location_name: String
   }
 
+  type RequisitionFactoryJobRef {
+    id: ID!
+    job_number: String!
+    status: String!
+  }
+
+  type FactoryJobRequisition {
+    id: ID!
+    requisition_number: String!
+    status: String!
+    line_count: Int!
+    created_at: String
+  }
+
   type FactoryJob {
     id: ID!
     job_number: String!
@@ -7143,9 +7162,12 @@
     decided_by_name: String
     decided_at: String
     returned_reason: String
+    # Retired (playbook #212): accepting a job no longer makes a requisition. Kept so an older browser tab still validates.
     mirror_requisition_id: ID
     mirror_requisition_number: String
     mirror_requisition_status: String
+    # The factory's requisitions raised for this job. Empty for the requester, who does not see the factory's buying.
+    requisitions: [FactoryJobRequisition!]!
     done_by_name: String
     done_at: String
     created_at: String!

@@ -84,8 +84,14 @@ interface Opts {
   status?: string
   purpose?: string
   callerCanApprove?: boolean
+  factoryJob?: { id: string; job_number: string; status: string } | null
 }
-function mockReq({ status = 'draft', purpose = 'factory_job', callerCanApprove = false }: Opts = {}) {
+function mockReq({
+  status = 'draft',
+  purpose = 'factory_job',
+  callerCanApprove = false,
+  factoryJob = null,
+}: Opts = {}) {
   mockUseQuery.mockImplementation((doc: unknown) => {
     const op = (
       doc as { definitions?: { kind?: string; name?: { value?: string } }[] }
@@ -125,6 +131,7 @@ function mockReq({ status = 'draft', purpose = 'factory_job', callerCanApprove =
           callerCanAssignDepartment: false,
           callerCanDecideDepartmentReview: false,
           department_review: null,
+          factory_job: factoryJob,
           organizer_check: null,
           currencyTotals: [],
           lines: [line('line-1', 1, 'Steel frame'), line('line-2', 2, 'Special paint')],
@@ -250,5 +257,23 @@ describe('a factory job waiting for approval', () => {
     expect(screen.getByRole('radio', { name: /^Draft/ })).toBeInTheDocument()
     expect(screen.queryByRole('radio', { name: /market pricing/i })).toBeNull()
     expect(screen.queryByRole('radio', { name: /inventory check/i })).toBeNull()
+  })
+})
+
+// The factory's own requisition says which job it was raised for, with a link back to the job (playbook #212).
+describe('a requisition raised for a factory job', () => {
+  it('links back to the job', async () => {
+    await open({
+      purpose: 'stock',
+      factoryJob: { id: 'job-9', job_number: 'FJ-2026-0009', status: 'approved' },
+    })
+    const badge = screen.getByTestId('for-factory-job-badge')
+    expect(badge).toHaveTextContent('For factory job FJ-2026-0009')
+    expect(badge).toHaveAttribute('href', '/procurement/factory-jobs/job-9')
+  })
+
+  it('shows nothing on a requisition that was not raised for one', async () => {
+    await open({ purpose: 'stock' })
+    expect(screen.queryByTestId('for-factory-job-badge')).toBeNull()
   })
 })

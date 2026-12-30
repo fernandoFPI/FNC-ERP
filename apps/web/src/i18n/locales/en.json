@@ -26,8 +26,6 @@
     "project": "Project",
     "requisition": "Requisition",
     "purpose": "What is to be made",
-    "buyingRequisition": "Factory buying requisition",
-    "noBuying": "Nothing to buy: stock covers every line",
     "decidedBy": "Decided by",
     "doneBy": "Finished by",
     "returnedReason": "Returned by the factory: {{reason}}",
@@ -41,13 +39,13 @@
     "returnJob": "Return it",
     "markDone": "Mark as done",
     "approveTitle": "Accept this job?",
-    "approveMessage": "The factory takes the job over. Whatever must be bought becomes the factory's own requisition, organized by you.",
+    "approveMessage": "The factory takes the job over. You then raise requisitions for what it needs, each one tied to this job.",
     "returnTitle": "Return this job to the requester",
     "returnReason": "Why is the factory returning it?",
     "returnPlaceholder": "For example: we cannot build it in aluminium",
     "returnConfirm": "Return the job",
     "doneTitle": "Mark this job as done?",
-    "doneMessage": "The stock reserved for the job leaves the factory's shelves now. This cannot be undone.",
+    "doneMessage": "This bills the requester for the stock taken and the purchases on every requisition raised for this job. It cannot be undone.",
     "toastApproved": "Job accepted",
     "toastReturned": "Job returned to the requester",
     "toastDone": "Job marked as done",
@@ -103,7 +101,12 @@
     "markupTotalsSave": "Save totals",
     "markupPreview": "Preview, not saved yet",
     "markupEffective": "{{pct}}% on the cost",
-    "markupModeShown": "Markup: final total set per currency"
+    "markupModeShown": "Markup: final total set per currency",
+    "requisitionsHeading": "Requisitions for this job",
+    "noRequisitions": "No requisition raised yet",
+    "noRequisitionsHint": "Raise one for what the factory must take from stock or buy. The job cannot be marked done until at least one is raised.",
+    "raiseRequisition": "Raise a requisition for this job",
+    "colLines": "Items"
   },
   "common": {
     "language": "Language",
@@ -1180,7 +1183,11 @@
       "advanceReason": "What is the advance for?",
       "advanceSubmitHint": "Your manager approves the request, then the cashbox handler pays it out of a cashbox. You can follow it in the Requisitions list.",
       "advanceRequestSubmittedForApproval": "Advance request submitted for approval",
-      "enterTheAdvanceAmount": "Enter the advance amount"
+      "enterTheAdvanceAmount": "Enter the advance amount",
+      "factoryJobApprovalHint": "Once submitted, you (the organizer) or an admin approve it. The factory then takes the job over and raises its own requisitions for it.",
+      "forFactoryJob": "For factory job {{job}}",
+      "forFactoryJobHint": "Requested by {{company}} for {{project}}. What this requisition takes from stock or buys is billed to that job.",
+      "factoryJobNotOpen": "This job is {{status}}: requisitions can be raised only for an accepted job."
     },
     "status": {
       "draft": "Draft",
@@ -1878,7 +1885,8 @@
       "staleCostOpenItem": "Open item",
       "staleCostConfirm": "Price confirmed",
       "staleCostTag": "Cost unchanged for {{days}} days. Double-check the store price.",
-      "staleCostConfirmedToast": "Price confirmed for {{name}}"
+      "staleCostConfirmedToast": "Price confirmed for {{name}}",
+      "forFactoryJobBadge": "For factory job {{job}}"
     },
     "advanceStatus": {
       "draft": "Draft",

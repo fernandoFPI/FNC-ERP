@@ -6568,3 +6568,29 @@ Tests: `services/gateway/tests/project-change-log.test.ts` (28, real Postgres th
     the "one bill used for several items" block of `PoPhotoViewerPage.test.tsx` (3); 18 mutations, all killed (one survived first,
     a stale choice sent in the shared mode, and got its own test). Not verified in a browser or in Arabic on the real pages.
     Related to #21 and #140 (receipt links), #80 (the shared-receipt card) and #23 (one thing, several readers).
+
+212. **A description was turned into a shopping list: the factory job's lines became a factory requisition on Accept.** The requester of a
+    factory job writes WHAT is to be made ("Portacabin 12 x 3 m ... steel omega sections ...", quantity 1 pc); that line is a description of
+    the deliverable, not something to buy. `approveFactoryJob` copied every line into one General Stock requisition of the factory
+    (`factory_jobs.mirror_requisition_id`), so the factory was handed a requisition to buy "1 pc Portacabin" and its done check and invoice read
+    that one requisition. Ask of any "copy these rows into the next document" step: are they instructions to carry out, or just a statement
+    of the request? Production had one job (FJ-2026-0001, still waiting for approval), nothing mirrored and no invoice, so no data was converted.
+    Fix (migration 365): accepting makes nothing. A requisition can carry `requisitions.factory_job_id` (CHECK: General Stock only), raised
+    through `createRequisition({ factory_job_id })`: the job must be the caller's own (the factory's) and accepted, another company's, a bad id
+    and an unknown id all read "Factory job not found", and the job row is taken `FOR SHARE` inside the transaction so a job marked done at
+    the same moment (which takes `FOR UPDATE`) either counts the new requisition or refuses it, never leaves it unbilled (a test holds the lock
+    from a second connection to prove it). The job page lists them (`FactoryJob.requisitions`, empty for the requester) and opens the New
+    Requisition form with the job fixed and General Stock the only purpose; a requisition shows a link back (`Requisition.factory_job`, a field
+    resolver so every reader has it). `completeFactoryJob` and the invoice read every requisition tied to the job: at least one, each one not
+    cancelled or deleted at Sourcing or Completed, every stock line of any of them issued; stock comes from each one's confirmed Store Outs and
+    purchases from all of them. The rules are two small pure functions in `lib/factoryJob.ts` (`factoryJobLinkProblem`,
+    `factoryJobDoneProblem`). `mirror_requisition_id` stays on the table, always null from now on (migrations are forward-only).
+    Decisions (the user's, 2026-12-30): General Stock only; a job cannot be marked done with no requisition (the invoice would be empty).
+    Not done: linking an existing requisition to a job afterwards (only at creation; to move one, cancel it and raise a new one); no
+    notice is sent to the requester when the factory raises a requisition; the requester cannot see the factory's requisitions or what the job
+    costs until the invoice is issued. Needs migration 365 on dev AND test (#11) and the gateway restarted. Not verified in a browser.
+    Tests: `factory-job-lifecycle.test.ts` (real Postgres through the real mutations and schema; the accept tests were rewritten, the others raise
+    their requisition through `raise()`; new block "raising requisitions for a job": refusals by status, purpose and company, the lock race,
+    billing several requisitions and ignoring a cancelled one, done refused with none, with an unfinished one, with an unconfirmed Store Out on
+    the second one), web `FactoryJobs.test.tsx`, `RequisitionFormForFactoryJob.test.tsx` and `RequisitionDetailFactoryJob.test.tsx`; 14 backend
+    mutations, all killed after one survived (the stock of a SECOND requisition was never billed in the first test). Related to #176, #177, #180, #38.

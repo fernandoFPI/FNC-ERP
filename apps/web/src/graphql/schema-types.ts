@@ -1657,6 +1657,7 @@ export type FactoryJob = {
   requester_company_name?: Maybe<Scalars['String']['output']>;
   requisition_id: Scalars['ID']['output'];
   requisition_number?: Maybe<Scalars['String']['output']>;
+  requisitions: Array<FactoryJobRequisition>;
   returned_reason?: Maybe<Scalars['String']['output']>;
   status: Scalars['String']['output'];
   stock_use?: Maybe<Array<FactoryJobStockUse>>;
@@ -1723,6 +1724,14 @@ export type FactoryJobLine = {
   qty: Scalars['String']['output'];
   sku?: Maybe<Scalars['String']['output']>;
   uom?: Maybe<Scalars['String']['output']>;
+};
+
+export type FactoryJobRequisition = {
+  created_at?: Maybe<Scalars['String']['output']>;
+  id: Scalars['ID']['output'];
+  line_count: Scalars['Int']['output'];
+  requisition_number: Scalars['String']['output'];
+  status: Scalars['String']['output'];
 };
 
 export type FactoryJobStockUse = {
@@ -9749,6 +9758,7 @@ export type Requisition = {
   dept_review_status?: Maybe<Scalars['String']['output']>;
   edit_requests?: Maybe<Array<PoEditRequest>>;
   expected_delivery_date?: Maybe<Scalars['String']['output']>;
+  factory_job?: Maybe<RequisitionFactoryJobRef>;
   fulfilling_company_id?: Maybe<Scalars['ID']['output']>;
   fulfilling_company_name?: Maybe<Scalars['String']['output']>;
   id: Scalars['ID']['output'];
@@ -9802,11 +9812,18 @@ export type RequisitionDepartmentReview = {
   status: Scalars['String']['output'];
 };
 
+export type RequisitionFactoryJobRef = {
+  id: Scalars['ID']['output'];
+  job_number: Scalars['String']['output'];
+  status: Scalars['String']['output'];
+};
+
 export type RequisitionInput = {
   assigned_receiver_id?: InputMaybe<Scalars['ID']['input']>;
   branch_id?: InputMaybe<Scalars['ID']['input']>;
   delivery_destination?: InputMaybe<Scalars['String']['input']>;
   expected_delivery_date?: InputMaybe<Scalars['String']['input']>;
+  factory_job_id?: InputMaybe<Scalars['ID']['input']>;
   lines: Array<RequisitionLineInput>;
   notes?: InputMaybe<Scalars['String']['input']>;
   priority?: InputMaybe<Scalars['String']['input']>;

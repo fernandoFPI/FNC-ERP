@@ -65,8 +65,7 @@ interface Job {
   job_number: string
   status: string
   requisition_id: string
-  mirror_requisition_id: string | null
-  mirror_requisition_status: string | null
+  requisitions?: { id: string; requisition_number: string; status: string; line_count: number }[]
   returned_reason: string | null
   caller_can_manage: boolean
   lines?: { description: string | null; qty: string }[]
@@ -106,7 +105,8 @@ const server = new ApolloServer<TestCtx>({ typeDefs, resolvers })
 async function jobViaSchema(id: string, who: Who): Promise<Job> {
   const res = await server.executeOperation(
     {
-      query: `query($id: ID!) { factoryJob(id: $id) { id job_number status caller_can_manage returned_reason mirror_requisition_id mirror_requisition_status
+      query: `query($id: ID!) { factoryJob(id: $id) { id job_number status caller_can_manage returned_reason
+        requisitions { id requisition_number status line_count }
         lines { description qty } stock_use { qty unit_cost currency_code } } }`,
       variables: { id },
     },
@@ -138,6 +138,26 @@ async function approvedJob(opts: { oneLine?: boolean } = {}): Promise<Job> {
   await M.submitRequisitionFactoryJob(null, { id: created.id }, ctxFor('organizer') as never)
   await M.approveRequisition(null, { id: created.id }, ctxFor('organizer') as never)
   return (await Q.factoryJobForRequisition(null, { requisitionId: created.id }, ctxFor('facAdmin') as never)) as Job
+}
+
+/**
+ * The factory raises ITS OWN requisition for an accepted job (playbook #212): General Stock, tied to the job, with what the old automatic one
+ * carried (line 1 a factory product, line 2 a described item, line 3 a described customer item), or one line with `oneLine`.
+ */
+async function raise(job: Job, opts: { oneLine?: boolean; who?: Who } = {}): Promise<string> {
+  const lines: Record<string, unknown>[] = [
+    { description: 'Steel plate', product_id: factoryProductId, qty: opts.oneLine ? 1 : 4, unit_price: 0, uom: 'pc' },
+  ]
+  if (!opts.oneLine) {
+    lines.push({ description: 'Special paint', qty: 3, unit_price: 0, uom: 'l' })
+    lines.push({ description: 'Customer product', qty: 1, unit_price: 0, uom: 'pc' })
+  }
+  const created = (await M.createRequisition(
+    null,
+    { input: { purpose: 'stock', reason: `For factory job ${job.job_number}`, factory_job_id: job.id, lines } },
+    ctxFor(opts.who ?? 'facAdmin') as never,
+  )) as { id: string }
+  return created.id
 }
 
 /**
@@ -195,6 +215,7 @@ async function cleanup(): Promise<void> {
   await pool.query(`DELETE FROM factory_job_invoices WHERE job_id IN (${jobs})`, p)
   await pool.query(`DELETE FROM factory_job_stock_use WHERE job_id IN (SELECT id FROM factory_jobs WHERE requisition_id IN (${reqs}))`, p)
   await pool.query(`DELETE FROM stock_moves WHERE source_type='factory_job' AND product_id IN (SELECT id FROM products WHERE sku LIKE $1)`, [`${SKU_PREFIX}%`])
+  await pool.query(`UPDATE requisitions SET factory_job_id=NULL WHERE factory_job_id IN (${jobs})`, p)
   await pool.query(`DELETE FROM factory_jobs WHERE requisition_id IN (${reqs})`, p)
   await pool.query(`DELETE FROM project_material_issue_lines WHERE po_line_id IN (SELECT id FROM po_lines WHERE requisition_id IN (${reqs}))`, p)
   await pool.query(`DELETE FROM project_material_issues WHERE requisition_id IN (${reqs})`, p)
@@ -390,50 +411,32 @@ describe('approving a job', () => {
     expect(((await Q.factoryJob(null, { id: job.id }, ctxFor('facOutsider') as never)) as Job).caller_can_manage).toBe(false)
   })
 
-  it('lets a job manager approve, and makes the factory its own requisition with EVERY line, priced at nothing', async () => {
+  it('lets a job manager approve, and makes NOTHING: the requester\'s lines are a description, not a requisition', async () => {
     const job = await approvedJob()
     const approved = (await M.approveFactoryJob(null, { id: job.id }, ctxFor('facManager') as never)) as Job
     expect(approved.status).toBe('approved')
-    expect(approved.mirror_requisition_id).toBeTruthy()
     // the requisition is still the requester's, still approved
     expect(await statusOf(job.requisition_id)).toBe('approved')
-    const mirror = (
-      await pool.query<{ company_id: string; purpose: string; status: string; organizer_id: string; project_id: string | null; reason: string }>(
-        `SELECT company_id, purpose, status, organizer_id, project_id, reason FROM requisitions WHERE id=$1`,
-        [approved.mirror_requisition_id],
-      )
-    ).rows[0]!
-    expect(mirror.company_id).toBe(FACTORY)
-    expect(mirror.purpose).toBe('stock')
-    expect(mirror.status).toBe('draft')
-    expect(mirror.organizer_id).toBe(userIds.facManager)
-    expect(mirror.project_id).toBeNull()
-    expect(mirror.reason).toContain(job.job_number)
-    const lines = (
-      await pool.query<{ description: string; qty_ordered: string; qty_from_stock: string; product_id: string | null; total_price: string; unit_price: string }>(
-        `SELECT description, qty_ordered, qty_from_stock, product_id, total_price, unit_price FROM po_lines WHERE requisition_id=$1 ORDER BY line_number`,
-        [approved.mirror_requisition_id],
-      )
-    ).rows
-    // every line as the requester wrote it: the factory decides what its stock covers on its own inventory check
-    expect(lines.map((l) => Number(l.qty_ordered))).toEqual([4, 3, 1])
-    expect(lines.every((l) => Number(l.qty_from_stock) === 0)).toBe(true)
-    expect(lines[0]!.product_id).toBe(factoryProductId)
-    // the customer's own product is not the factory's: it is bought as described
-    expect(lines[2]!.product_id).toBeNull()
-    expect(lines[0]!.description).toBeTruthy()
-    expect(lines.every((l) => Number(l.unit_price) === 0 && Number(l.total_price) === 0)).toBe(true)
-    const log = await pool.query(`SELECT 1 FROM requisition_approval_log WHERE requisition_id=$1 AND action='factory_approve'`, [job.requisition_id])
-    expect(log.rows.length).toBe(1)
-    // nothing was reserved or issued on the requester's side
+    // no factory requisition was made for it, and the retired link stays empty
+    const made = await pool.query(`SELECT 1 FROM requisitions WHERE factory_job_id=$1 OR (company_id=$2 AND notes LIKE 'Materials for factory job%')`, [job.id, FACTORY])
+    expect(made.rows.length).toBe(0)
+    const row = (await pool.query<{ mirror_requisition_id: string | null }>(`SELECT mirror_requisition_id FROM factory_jobs WHERE id=$1`, [job.id])).rows[0]!
+    expect(row.mirror_requisition_id).toBeNull()
+    const viaSchema = await jobViaSchema(job.id, 'facAdmin')
+    expect(viaSchema.requisitions).toEqual([])
+    // the lines are still there to read
+    expect(viaSchema.lines!.length).toBe(3)
+    const log = await pool.query<{ notes: string }>(`SELECT notes FROM requisition_approval_log WHERE requisition_id=$1 AND action='factory_approve'`, [job.requisition_id])
+    expect(log.rows.map((r) => r.notes)).toEqual(['The factory accepted the job'])
+    // nothing was reserved or issued on either side
     expect(Number((await balance()).qty_reserved)).toBe(0)
   })
 
-  it('lets a factory administrator approve it too, and makes the requisition even for one line', async () => {
+  it('lets a factory administrator approve it too, even for one line', async () => {
     const job = await approvedJob({ oneLine: true })
     const approved = (await M.approveFactoryJob(null, { id: job.id }, ctxFor('facAdmin') as never)) as Job
-    expect(approved.mirror_requisition_id).toBeTruthy()
-    expect((await lineIds(approved.mirror_requisition_id!)).length).toBe(1)
+    expect(approved.status).toBe('approved')
+    expect((await jobViaSchema(job.id, 'facAdmin')).requisitions).toEqual([])
   })
 
   it('cannot be approved twice', async () => {
@@ -502,11 +505,51 @@ describe('returning a job', () => {
 })
 
 describe('marking a job done', () => {
-  it('is refused while the factory buying requisition has not reached Sourcing', async () => {
+  it('is refused while no requisition has been raised for the job: there would be nothing to bill', async () => {
     const job = await approvedJob()
     await M.approveFactoryJob(null, { id: job.id }, ctxFor('facAdmin') as never)
-    await expect(M.completeFactoryJob(null, { id: job.id }, ctxFor('facAdmin') as never)).rejects.toThrow(/finish the purchases/)
+    await expect(M.completeFactoryJob(null, { id: job.id }, ctxFor('facAdmin') as never)).rejects.toThrow(/Raise at least one requisition/)
     expect(await statusOf(job.requisition_id)).toBe('approved')
+    const invoice = await pool.query(`SELECT 1 FROM factory_job_invoices WHERE job_id=$1`, [job.id])
+    expect(invoice.rows.length).toBe(0)
+  })
+
+  it('is refused while a requisition raised for the job has not reached Sourcing, naming it', async () => {
+    const job = await approvedJob()
+    await M.approveFactoryJob(null, { id: job.id }, ctxFor('facAdmin') as never)
+    const mirrorId = await raise(job)
+    const number = (await pool.query<{ requisition_number: string }>(`SELECT requisition_number FROM requisitions WHERE id=$1`, [mirrorId])).rows[0]!.requisition_number
+    await expect(M.completeFactoryJob(null, { id: job.id }, ctxFor('facAdmin') as never)).rejects.toThrow(new RegExp(`${number} is still draft: finish the purchases`))
+    expect(await statusOf(job.requisition_id)).toBe('approved')
+  })
+
+  it('is refused while ANY requisition of the job is unfinished, even when another one is at Sourcing', async () => {
+    const job = await approvedJob()
+    await M.approveFactoryJob(null, { id: job.id }, ctxFor('facAdmin') as never)
+    const a = await raise(job, { oneLine: true })
+    const b = await raise(job, { oneLine: true })
+    await pool.query(`UPDATE requisitions SET status='sourcing' WHERE id=$1`, [a])
+    await expect(M.completeFactoryJob(null, { id: job.id }, ctxFor('facAdmin') as never)).rejects.toThrow(/is still draft/)
+    await pool.query(`UPDATE requisitions SET status='sourcing' WHERE id=$1`, [b])
+    expect(((await M.completeFactoryJob(null, { id: job.id }, ctxFor('facAdmin') as never)) as Job).status).toBe('done')
+  })
+
+  it('ignores a cancelled requisition, but not one that is still alive', async () => {
+    const job = await approvedJob()
+    await M.approveFactoryJob(null, { id: job.id }, ctxFor('facAdmin') as never)
+    const live = await raise(job, { oneLine: true })
+    const dropped = await raise(job, { oneLine: true })
+    await pool.query(`UPDATE requisitions SET status='cancelled' WHERE id=$1`, [dropped])
+    await pool.query(`UPDATE requisitions SET status='sourcing' WHERE id=$1`, [live])
+    expect(((await M.completeFactoryJob(null, { id: job.id }, ctxFor('facAdmin') as never)) as Job).status).toBe('done')
+  })
+
+  it('is refused when every requisition raised for the job was cancelled (nothing is left to bill)', async () => {
+    const job = await approvedJob()
+    await M.approveFactoryJob(null, { id: job.id }, ctxFor('facAdmin') as never)
+    const only = await raise(job, { oneLine: true })
+    await pool.query(`UPDATE requisitions SET status='cancelled' WHERE id=$1`, [only])
+    await expect(M.completeFactoryJob(null, { id: job.id }, ctxFor('facAdmin') as never)).rejects.toThrow(/Raise at least one requisition/)
   })
 
   it('is refused for a job that is not accepted, and for people who may not', async () => {
@@ -520,13 +563,14 @@ describe('marking a job done', () => {
   it('bills the stock its own Store Out issued, at that cost, and completes the requisition', async () => {
     const job = await approvedJob()
     const approved = (await M.approveFactoryJob(null, { id: job.id }, ctxFor('facAdmin') as never)) as Job
+    const mirrorId = await raise(job)
     const before = await balance()
-    await factoryRunsRequisition(approved.mirror_requisition_id!, 2)
+    await factoryRunsRequisition(mirrorId, 2)
     // the Store Out took the stock off the shelf (the factory's own ordinary flow), not the job
     const afterStoreOut = await balance()
     expect(Number(afterStoreOut.qty_on_hand)).toBe(Number(before.qty_on_hand) - 2)
     // the factory's purchases are done: its requisition reached Sourcing
-    await pool.query(`UPDATE requisitions SET status='sourcing' WHERE id=$1`, [approved.mirror_requisition_id])
+    await pool.query(`UPDATE requisitions SET status='sourcing' WHERE id=$1`, [mirrorId])
     const done = (await M.completeFactoryJob(null, { id: job.id }, ctxFor('facManager') as never)) as Job
     expect(done.status).toBe('done')
     expect(await statusOf(job.requisition_id)).toBe('completed')
@@ -547,14 +591,15 @@ describe('marking a job done', () => {
   it('refuses, writing nothing, while a stock line still waits for its Store Out to be confirmed', async () => {
     const job = await approvedJob()
     const approved = (await M.approveFactoryJob(null, { id: job.id }, ctxFor('facAdmin') as never)) as Job
+    const mirrorId = await raise(job)
     const admin = ctxFor('facAdmin') as never
     // everything but the last step of the factory's pipeline: the Store Out exists as a draft
-    await M.submitRequisitionToInventoryCheck(null, { id: approved.mirror_requisition_id }, admin)
-    const ids = await lineIds(approved.mirror_requisition_id!)
+    await M.submitRequisitionToInventoryCheck(null, { id: mirrorId }, admin)
+    const ids = await lineIds(mirrorId)
     await M.confirmRequisitionInventoryCheck(
       null,
       {
-        id: approved.mirror_requisition_id,
+        id: mirrorId,
         lineStockQtys: ids.map((lineId, i) =>
           i === 0 ? { lineId, qtyFromStock: 2, sourceLocationId: warehouseId, productId: factoryProductId } : { lineId, qtyFromStock: 0 },
         ),
@@ -563,13 +608,13 @@ describe('marking a job done', () => {
     )
     await M.submitRequisitionMarketPricing(
       null,
-      { id: approved.mirror_requisition_id, linePrices: ids.slice(1).map((lineId) => ({ lineId, marketPrice: 50, currencyCode: 'USD' })), side: 'PROCUREMENT' },
+      { id: mirrorId, linePrices: ids.slice(1).map((lineId) => ({ lineId, marketPrice: 50, currencyCode: 'USD' })), side: 'PROCUREMENT' },
       admin,
     )
-    await M.verifyRequisitionPrices(null, { id: approved.mirror_requisition_id }, admin)
-    await M.confirmOrganizerCheck(null, { requisitionId: approved.mirror_requisition_id }, admin)
-    await M.approveRequisition(null, { id: approved.mirror_requisition_id }, admin)
-    await pool.query(`UPDATE requisitions SET status='sourcing' WHERE id=$1`, [approved.mirror_requisition_id])
+    await M.verifyRequisitionPrices(null, { id: mirrorId }, admin)
+    await M.confirmOrganizerCheck(null, { requisitionId: mirrorId }, admin)
+    await M.approveRequisition(null, { id: mirrorId }, admin)
+    await pool.query(`UPDATE requisitions SET status='sourcing' WHERE id=$1`, [mirrorId])
     await expect(M.completeFactoryJob(null, { id: job.id }, admin)).rejects.toThrow(/Confirm the Store Out for Steel plate/)
     expect(await statusOf(job.requisition_id)).toBe('approved')
     expect(((await Q.factoryJob(null, { id: job.id }, admin)) as Job).status).toBe('approved')
@@ -578,7 +623,7 @@ describe('marking a job done', () => {
     const invoice = await pool.query(`SELECT 1 FROM factory_job_invoices WHERE job_id=$1`, [job.id])
     expect(invoice.rows.length).toBe(0)
     // confirming the Store Out lets it through
-    const issues = await pool.query<{ id: string }>(`SELECT id FROM project_material_issues WHERE requisition_id=$1 AND status='draft'`, [approved.mirror_requisition_id])
+    const issues = await pool.query<{ id: string }>(`SELECT id FROM project_material_issues WHERE requisition_id=$1 AND status='draft'`, [mirrorId])
     for (const row of issues.rows) await M.issueMaterialIssue(null, { id: row.id }, admin)
     expect(((await M.completeFactoryJob(null, { id: job.id }, admin)) as Job).status).toBe('done')
   })
@@ -586,11 +631,168 @@ describe('marking a job done', () => {
   it('completes a job whose lines are all bought, with no stock to bill', async () => {
     const job = await approvedJob()
     const approved = (await M.approveFactoryJob(null, { id: job.id }, ctxFor('facAdmin') as never)) as Job
-    await pool.query(`UPDATE requisitions SET status='sourcing' WHERE id=$1`, [approved.mirror_requisition_id])
+    const mirrorId = await raise(job)
+    await pool.query(`UPDATE requisitions SET status='sourcing' WHERE id=$1`, [mirrorId])
     const done = (await M.completeFactoryJob(null, { id: job.id }, ctxFor('facAdmin') as never)) as Job
     expect(done.status).toBe('done')
     const uses = await pool.query(`SELECT 1 FROM factory_job_stock_use WHERE job_id=$1`, [job.id])
     expect(uses.rows.length).toBe(0)
+  })
+})
+
+describe('raising requisitions for a job (playbook #212)', () => {
+  const countRequisitions = async () => Number((await pool.query(`SELECT count(*) AS n FROM requisitions WHERE company_id=$1`, [FACTORY])).rows[0].n)
+  const acceptedJob = async () => {
+    const job = await approvedJob()
+    await M.approveFactoryJob(null, { id: job.id }, ctxFor('facAdmin') as never)
+    return job
+  }
+
+  it('makes a General Stock requisition of the factory, tied to the job, listed on the job for the factory only', async () => {
+    const job = await acceptedJob()
+    const id = await raise(job)
+    const row = (await pool.query<{ company_id: string; purpose: string; status: string; factory_job_id: string; fulfilling_company_id: string | null }>(
+      `SELECT company_id, purpose, status, factory_job_id, fulfilling_company_id FROM requisitions WHERE id=$1`, [id])).rows[0]!
+    expect(row).toMatchObject({ company_id: FACTORY, purpose: 'stock', status: 'draft', factory_job_id: job.id, fulfilling_company_id: null })
+    const mine = await jobViaSchema(job.id, 'facAdmin')
+    expect(mine.requisitions!.map((r) => r.id)).toEqual([id])
+    expect(mine.requisitions![0]).toMatchObject({ status: 'draft', line_count: 3 })
+    // the factory's buying is its own business: the requester sees the job but not the requisitions
+    expect((await jobViaSchema(job.id, 'reqAdmin')).requisitions).toEqual([])
+    // and the requisition says which job it was raised for, through the schema
+    const res = await server.executeOperation(
+      { query: `query($id: ID!) { requisition(id: $id) { factory_job { id job_number status } } }`, variables: { id } },
+      { contextValue: ctxFor('facAdmin') },
+    )
+    if (res.body.kind !== 'single') throw new Error('unexpected')
+    expect(res.body.singleResult.errors).toBeUndefined()
+    expect((res.body.singleResult.data as { requisition: { factory_job: { job_number: string; status: string } } }).requisition.factory_job).toMatchObject({ job_number: job.job_number, status: 'approved' })
+  })
+
+  it('any number of them, and an ordinary requisition has no job', async () => {
+    const job = await acceptedJob()
+    const a = await raise(job, { oneLine: true })
+    const b = await raise(job, { oneLine: true })
+    expect((await jobViaSchema(job.id, 'facAdmin')).requisitions!.map((r) => r.id).sort()).toEqual([a, b].sort())
+    const plain = (await M.createRequisition(null, { input: { purpose: 'stock', reason: 'Plain', lines: [{ description: 'x', qty: 1, unit_price: 0, uom: 'pc' }] } }, ctxFor('facAdmin') as never)) as { id: string }
+    expect((await pool.query(`SELECT factory_job_id FROM requisitions WHERE id=$1`, [plain.id])).rows[0].factory_job_id).toBeNull()
+  })
+
+  it('is refused for a job that is not accepted (waiting, returned or done), writing nothing', async () => {
+    const waiting = await approvedJob()
+    const returned = await approvedJob()
+    await M.returnFactoryJob(null, { id: returned.id, reason: 'no' }, ctxFor('facAdmin') as never)
+    const done = await acceptedJob()
+    const d = await raise(done, { oneLine: true })
+    await pool.query(`UPDATE requisitions SET status='sourcing' WHERE id=$1`, [d])
+    await M.completeFactoryJob(null, { id: done.id }, ctxFor('facAdmin') as never)
+    const before = await countRequisitions()
+    await expect(raise(waiting)).rejects.toThrow(/waiting for approval: requisitions can be raised only for an accepted job/)
+    await expect(raise(returned)).rejects.toThrow(/is returned: requisitions can be raised only for an accepted job/)
+    await expect(raise(done)).rejects.toThrow(/is done: requisitions can be raised only for an accepted job/)
+    expect(await countRequisitions()).toBe(before)
+  })
+
+  it('is General Stock only', async () => {
+    const job = await acceptedJob()
+    const before = await countRequisitions()
+    await expect(
+      M.createRequisition(null, { input: { purpose: 'direct_supply', factory_job_id: job.id, project_id: requesterProjectId, lines: [{ description: 'x', qty: 1, unit_price: 1, uom: 'pc', requested_currency_code: 'USD' }] } }, ctxFor('facAdmin') as never),
+    ).rejects.toThrow(/must be General Stock/)
+    expect(await countRequisitions()).toBe(before)
+    // and the database says the same, whatever writes the row
+    const id = await raise(job, { oneLine: true })
+    await expect(pool.query(`UPDATE requisitions SET purpose='project' WHERE id=$1`, [id])).rejects.toThrow(/requisitions_factory_job_link_check/)
+  })
+
+  it('only the factory can raise one: the requester, another company and a bad id read as "not found"', async () => {
+    const job = await acceptedJob()
+    const before = await countRequisitions()
+    const asRequester = ctxFor('reqAdmin') as never
+    await expect(M.createRequisition(null, { input: { purpose: 'stock', reason: 'x', factory_job_id: job.id, lines: [{ description: 'x', qty: 1, unit_price: 0, uom: 'pc' }] } }, asRequester)).rejects.toThrow(/Factory job not found/)
+    const other = ctxFor('facAdmin', '00000000-0000-0000-0000-000000000003', 'system_admin') as never
+    await expect(M.createRequisition(null, { input: { purpose: 'stock', reason: 'x', factory_job_id: job.id, lines: [{ description: 'x', qty: 1, unit_price: 0, uom: 'pc' }] } }, other)).rejects.toThrow(/Factory job not found/)
+    for (const bad of ['not-a-uuid', '00000000-0000-0000-0000-00000000dead'])
+      await expect(M.createRequisition(null, { input: { purpose: 'stock', reason: 'x', factory_job_id: bad, lines: [{ description: 'x', qty: 1, unit_price: 0, uom: 'pc' }] } }, ctxFor('facAdmin') as never)).rejects.toThrow(/Factory job not found/)
+    expect(await countRequisitions()).toBe(before)
+  })
+
+  it('a job marked done at the same moment wins: the requisition being raised is refused, not left unbilled', async () => {
+    const job = await acceptedJob()
+    const first = await raise(job, { oneLine: true })
+    await pool.query(`UPDATE requisitions SET status='sourcing' WHERE id=$1`, [first])
+    const holder = await pool.connect()
+    try {
+      await holder.query('BEGIN')
+      await holder.query(`SELECT 1 FROM factory_jobs WHERE id=$1 FOR UPDATE`, [job.id])
+      // starts raising a requisition: it passes the first check (the job is still accepted) and then waits for the row lock
+      const racing = raise(job, { oneLine: true }).then(
+        () => 'raised',
+        (e: Error) => e.message,
+      )
+      for (let i = 0; i < 60; i++) {
+        const waiting = await pool.query(`SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query ILIKE '%FROM factory_jobs WHERE id=%FOR SHARE%'`)
+        if (waiting.rows.length > 0) break
+        await new Promise((r) => setTimeout(r, 50))
+      }
+      await holder.query(`UPDATE factory_jobs SET status='done' WHERE id=$1`, [job.id])
+      await holder.query('COMMIT')
+      expect(await racing).toMatch(/is done: requisitions can be raised only for an accepted job/)
+    } finally {
+      holder.release()
+    }
+    expect((await jobViaSchema(job.id, 'facAdmin')).requisitions!.length).toBe(1)
+  })
+
+  it('bills every requisition raised for the job: stock from each one\'s Store Outs and purchases from all of them', async () => {
+    const job = await acceptedJob()
+    // requisition A: 2 units from the shelf (confirmed Store Out) and three purchases; requisition B: one purchase of 60 USD
+    const a = await raise(job)
+    await factoryRunsRequisition(a, 2)
+    const ids = await lineIds(a)
+    const buy = (lineId: string, qty: number, price: number, currency: string) =>
+      pool.query(`INSERT INTO po_line_purchases (po_line_id, vendor_id, currency_code, qty, actual_unit_price) VALUES ($1,$2,$3,$4,$5)`, [lineId, vendorId, currency, qty, price])
+    await buy(ids[0]!, 2, 40, 'USD')
+    await buy(ids[1]!, 3, 50, 'USD')
+    // requisition B: one unit from the shelf, through its own confirmed Store Out; requisition C: one purchase of 60 USD
+    const b = await raise(job, { oneLine: true })
+    await factoryRunsRequisition(b, 1)
+    const c = await raise(job, { oneLine: true })
+    await buy((await lineIds(c))[0]!, 1, 60, 'USD')
+    await pool.query(`UPDATE requisitions SET status='sourcing' WHERE id = ANY($1::uuid[])`, [[a, b, c]])
+    await M.completeFactoryJob(null, { id: job.id }, ctxFor('facAdmin') as never)
+    const inv = (await invoiceOf(job.id, 'facAdmin'))!
+    // the stock of BOTH requisitions that took some: 2 units from A and 1 from B
+    expect(inv.lines.filter((l) => l.kind === 'stock').map((l) => Number(l.qty)).sort()).toEqual([1, 2])
+    expect(inv.lines.filter((l) => l.kind === 'purchase').map((l) => Number(l.cost_amount)).sort((x, y) => x - y)).toEqual([60, 80, 150])
+    // stock 2 x 5 + 1 x 5 = 15, purchases 80 + 150 + 60
+    expect(Number(totalOf(inv, 'USD')!.cost)).toBe(305)
+  })
+
+  it('is refused while a stock line of ANY requisition of the job still waits for its Store Out', async () => {
+    const job = await acceptedJob()
+    const a = await raise(job, { oneLine: true })
+    const b = await raise(job, { oneLine: true })
+    await pool.query(`UPDATE requisitions SET status='sourcing' WHERE id = ANY($1::uuid[])`, [[a, b]])
+    // the second requisition says one unit comes from the shelf, but no Store Out was confirmed for it
+    await pool.query(`UPDATE po_lines SET qty_from_stock=1 WHERE id=$1`, [(await lineIds(b))[0]])
+    await expect(M.completeFactoryJob(null, { id: job.id }, ctxFor('facAdmin') as never)).rejects.toThrow(/Confirm the Store Out for Steel plate/)
+    expect(((await Q.factoryJob(null, { id: job.id }, ctxFor('facAdmin') as never)) as Job).status).toBe('approved')
+  })
+
+  it('a cancelled requisition\'s purchases are not billed', async () => {
+    const job = await acceptedJob()
+    const live = await raise(job, { oneLine: true })
+    const dropped = await raise(job, { oneLine: true })
+    const buy = (reqId: string, price: number) =>
+      lineIds(reqId).then((l) => pool.query(`INSERT INTO po_line_purchases (po_line_id, vendor_id, currency_code, qty, actual_unit_price) VALUES ($1,$2,'USD',1,$3)`, [l[0], vendorId, price]))
+    await buy(live, 10)
+    await buy(dropped, 999)
+    await pool.query(`UPDATE requisitions SET status='sourcing' WHERE id=$1`, [live])
+    await pool.query(`UPDATE requisitions SET status='cancelled' WHERE id=$1`, [dropped])
+    await M.completeFactoryJob(null, { id: job.id }, ctxFor('facAdmin') as never)
+    const inv = (await invoiceOf(job.id, 'facAdmin'))!
+    expect(inv.lines.map((l) => Number(l.cost_amount))).toEqual([10])
   })
 })
 
@@ -616,7 +818,7 @@ const totalOf = (inv: InvoiceData, cur: string) => inv.totals.find((x) => x.curr
 async function doneJob(): Promise<{ job: Job; mirrorId: string; invoice: InvoiceData }> {
   const job = await approvedJob()
   const approved = (await M.approveFactoryJob(null, { id: job.id }, ctxFor('facAdmin') as never)) as Job
-  const mirrorId = approved.mirror_requisition_id!
+  const mirrorId = await raise(job)
   await factoryRunsRequisition(mirrorId, 2)
   const ids = await lineIds(mirrorId)
   const buy = (lineId: string, qty: number, price: number, currency: string, extra = '', extraVal: number | null = null) =>
@@ -687,9 +889,10 @@ describe('the draft invoice made when a job is done', () => {
   it('is made once, whatever the job bills, and a job with nothing to bill gets an empty draft that cannot be issued', async () => {
     const job = await approvedJob({ oneLine: true })
     const approved = (await M.approveFactoryJob(null, { id: job.id }, ctxFor('facAdmin') as never)) as Job
+    const mirrorId = await raise(job, { oneLine: true })
     // one line, all of it from the factory's stock: nothing is bought
-    await factoryRunsRequisition(approved.mirror_requisition_id!, 1)
-    await pool.query(`UPDATE requisitions SET status='sourcing' WHERE id=$1 AND status <> 'sourcing'`, [approved.mirror_requisition_id])
+    await factoryRunsRequisition(mirrorId, 1)
+    await pool.query(`UPDATE requisitions SET status='sourcing' WHERE id=$1 AND status <> 'sourcing'`, [mirrorId])
     await M.completeFactoryJob(null, { id: job.id }, ctxFor('facAdmin') as never)
     const inv = (await invoiceOf(job.id, 'facAdmin'))!
     expect(inv.lines.length).toBe(1)

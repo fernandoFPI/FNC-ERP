@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery } from '@apollo/client'
 import { CREATE_REQUISITION } from '../../../graphql/requisitions'
+import { FACTORY_JOB_QUERY, type FactoryJobDetailData } from '../../../graphql/factoryJobs'
 import { PRODUCTS_QUERY, MY_COMPANIES_QUERY } from '../../../graphql/inventory'
 import { PROJECTS_QUERY } from '../../../graphql/projects'
 import { COMPANY_BRANCHES_QUERY } from '../../../graphql/admin'
@@ -293,6 +294,17 @@ export default function RequisitionForm() {
     skip: !currentCompanyId,
   })
   const { data: employeesData } = useQuery<EmployeesQuery, EmployeesQueryVariables>(EMPLOYEES_QUERY, { variables: { is_active: true } })
+  // A requisition the factory raises FOR a factory job (playbook #212): the job page opens this form with ?factoryJobId=. It is General
+  // Stock, tied to that job, and billed to it when the job is marked done; the server checks the job is the factory's and accepted.
+  const factoryJobId = searchParams.get('factoryJobId') ?? ''
+  const { data: forJobData } = useQuery<{ factoryJob: FactoryJobDetailData | null }>(
+    FACTORY_JOB_QUERY,
+    {
+      variables: { id: factoryJobId },
+      skip: !factoryJobId,
+    },
+  )
+  const forJob = forJobData?.factoryJob ?? null
   const [createRequisition, { loading }] = useMutation<CreateRequisitionMutation, CreateRequisitionMutationVariables>(CREATE_REQUISITION)
   const [requestUploadUrl] = useMutation<RequestUploadUrlMutation, RequestUploadUrlMutationVariables>(REQUEST_UPLOAD_URL)
   const [attachFile] = useMutation<AttachFileMutation, AttachFileMutationVariables>(ATTACH_FILE)
@@ -786,6 +798,8 @@ export default function RequisitionForm() {
     try {
       const input = {
         purpose,
+        // only General Stock can be raised for a job (the server refuses any other purpose)
+        factory_job_id: factoryJobId && purpose === 'stock' ? factoryJobId : undefined,
         project_id:
           purpose === 'project' || isDirectSupply || isFactoryJob
             ? projectId || undefined
@@ -831,6 +845,8 @@ export default function RequisitionForm() {
     ] as const
   )
     .filter(([value]) => value !== 'factory_job' || !currentCompanyIsFactory)
+    // raised for a factory job: General Stock is the only choice
+    .filter(([value]) => !factoryJobId || value === 'stock')
     .map(([value, title, description]) => ({
       value,
       title,
@@ -885,6 +901,32 @@ export default function RequisitionForm() {
               value={purpose}
               onChange={setPurpose}
             />
+            {factoryJobId && (
+              <div
+                data-testid="for-factory-job"
+                style={{
+                  padding: '10px 14px',
+                  borderRadius: '10px',
+                  border: `1px solid ${forJob && forJob.status !== 'approved' ? theme.warningBorder : theme.border}`,
+                  background:
+                    forJob && forJob.status !== 'approved' ? theme.warningBg : theme.bgSurfaceHover,
+                  fontSize: '13px',
+                  color: theme.textPrimary,
+                }}
+              >
+                <strong>{t('req.form.forFactoryJob', { job: forJob?.job_number ?? '…' })}</strong>
+                {forJob && (
+                  <div style={{ color: theme.textSecondary, marginTop: '2px' }}>
+                    {forJob.status === 'approved'
+                      ? t('req.form.forFactoryJobHint', {
+                          company: forJob.requester_company_name ?? '',
+                          project: forJob.project_code ?? '',
+                        })
+                      : t('req.form.factoryJobNotOpen', { status: forJob.status })}
+                  </div>
+                )}
+              </div>
+            )}
           </Card>
 
           <div style={{ display: 'flex', gap: '20px', flexWrap: 'wrap', alignItems: 'flex-start' }}>

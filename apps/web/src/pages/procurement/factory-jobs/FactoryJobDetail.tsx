@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery } from '@apollo/client'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import {
   APPROVE_FACTORY_JOB_MUTATION,
@@ -8,7 +8,11 @@ import {
   FACTORY_JOB_QUERY,
   RETURN_FACTORY_JOB_MUTATION,
   type FactoryJobDetailData,
+  type FactoryJobRequisitionItem,
 } from '../../../graphql/factoryJobs'
+import { getRequisitionStatusLabel } from '../../../lib/requisition-constants'
+import { usePermission } from '../../../hooks/usePermission'
+import { useAuthStore } from '../../../store/authStore'
 import { useEntityChanged } from '../../../hooks/useEntityChanged'
 import { useToastStore } from '../../../store/toastStore'
 import { useTheme } from '../../../theme/ThemeContext'
@@ -59,6 +63,9 @@ export default function FactoryJobDetail() {
   const [approve, { loading: approving }] = useMutation(APPROVE_FACTORY_JOB_MUTATION)
   const [giveBack, { loading: returningNow }] = useMutation(RETURN_FACTORY_JOB_MUTATION)
   const [complete, { loading: completing }] = useMutation(COMPLETE_FACTORY_JOB_MUTATION)
+  const navigate = useNavigate()
+  const { can } = usePermission()
+  const currentCompanyId = useAuthStore((s) => s.user?.companyId ?? '')
 
   const job = data?.factoryJob ?? null
   if (!job) {
@@ -92,6 +99,11 @@ export default function FactoryJobDetail() {
   const canFinish = job.caller_can_manage && job.status === 'approved'
   const lines = job.lines ?? []
   const stockUse = job.stock_use ?? []
+  // The factory raises requisitions for an accepted job (playbook #212): the section is the factory's own, the requester does not see it.
+  // Any factory person who may raise a requisition can, not only the job managers; the server checks the job and the permission again.
+  const isFactorySide = currentCompanyId !== '' && currentCompanyId === job.factory_company_id
+  const canRaise = isFactorySide && job.status === 'approved' && can('procurement.po.edit', 'edit')
+  const linked = job.requisitions
 
   const lineColumns: Column<FactoryJobLineItem>[] = [
     {
@@ -107,6 +119,24 @@ export default function FactoryJobDetail() {
       header: t('factoryJob.colQty'),
       render: (l) => `${Number(l.qty)} ${l.uom ?? ''}`,
     },
+  ]
+  const requisitionColumns: Column<FactoryJobRequisitionItem>[] = [
+    {
+      key: 'number',
+      header: t('factoryJob.colRequisition'),
+      mobilePrimary: true,
+      render: (r) => (
+        <Link to={`/procurement/requisitions/${r.id}`} style={{ color: theme.accentSolid }}>
+          {r.requisition_number}
+        </Link>
+      ),
+    },
+    {
+      key: 'status',
+      header: t('factoryJob.colStatus'),
+      render: (r) => <Badge variant="neutral">{getRequisitionStatusLabel(r.status)}</Badge>,
+    },
+    { key: 'lines', header: t('factoryJob.colLines'), render: (r) => String(r.line_count) },
   ]
   const useColumns: Column<FactoryJobStockUseItem>[] = [
     {
@@ -206,19 +236,6 @@ export default function FactoryJobDetail() {
               </Link>
             ) : null,
           )}
-          {fact(
-            t('factoryJob.buyingRequisition'),
-            job.mirror_requisition_id ? (
-              <Link
-                to={`/procurement/requisitions/${job.mirror_requisition_id}`}
-                style={{ color: theme.accentSolid }}
-              >
-                {job.mirror_requisition_number} ({job.mirror_requisition_status})
-              </Link>
-            ) : job.status === 'approved' || job.status === 'done' ? (
-              t('factoryJob.noBuying')
-            ) : null,
-          )}
           {job.decided_by_name && fact(t('factoryJob.decidedBy'), job.decided_by_name)}
           {job.done_by_name && fact(t('factoryJob.doneBy'), job.done_by_name)}
         </div>
@@ -255,6 +272,46 @@ export default function FactoryJobDetail() {
         </div>
         <Table columns={lineColumns} data={lines} mobileCard />
       </Card>
+      {isFactorySide && (job.status === 'approved' || job.status === 'done') && (
+        <>
+          <div style={{ height: 16 }} />
+          <Card>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                flexWrap: 'wrap',
+                padding: '12px 16px',
+              }}
+            >
+              <div style={{ fontWeight: 600, color: theme.textPrimary }}>
+                {t('factoryJob.requisitionsHeading')}
+              </div>
+              {canRaise && (
+                <ActionButton
+                  variant="solid"
+                  size="sm"
+                  onClick={() => {
+                    navigate(`/procurement/requisitions/new?factoryJobId=${job.id}`)
+                  }}
+                >
+                  {t('factoryJob.raiseRequisition')}
+                </ActionButton>
+              )}
+            </div>
+            {linked.length === 0 ? (
+              <div style={{ padding: '0 16px 16px', color: theme.textSecondary, fontSize: 13 }}>
+                <div style={{ fontWeight: 600 }}>{t('factoryJob.noRequisitions')}</div>
+                {job.status === 'approved' && <div>{t('factoryJob.noRequisitionsHint')}</div>}
+              </div>
+            ) : (
+              <Table columns={requisitionColumns} data={linked} mobileCard />
+            )}
+          </Card>
+        </>
+      )}
       {stockUse.length > 0 && (
         <>
           <div style={{ height: 16 }} />

@@ -37,9 +37,13 @@ export const FACTORY_JOB_QUERY = gql`
       decided_by_name
       decided_at
       returned_reason
-      mirror_requisition_id
-      mirror_requisition_number
-      mirror_requisition_status
+      requisitions {
+        id
+        requisition_number
+        status
+        line_count
+        created_at
+      }
       done_by_name
       done_at
       created_at
@@ -183,6 +187,14 @@ export interface FactoryJobStockUseItem {
   source_location_name: string | null
 }
 
+export interface FactoryJobRequisitionItem {
+  id: string
+  requisition_number: string
+  status: string
+  line_count: number
+  created_at: string | null
+}
+
 export interface FactoryJobDetailData extends FactoryJobListItem {
   requester_company_id: string
   factory_company_id: string
@@ -191,9 +203,8 @@ export interface FactoryJobDetailData extends FactoryJobListItem {
   decided_by_name: string | null
   decided_at: string | null
   returned_reason: string | null
-  mirror_requisition_id: string | null
-  mirror_requisition_number: string | null
-  mirror_requisition_status: string | null
+  // the factory's own requisitions raised for this job (empty for the requester, who does not see them)
+  requisitions: FactoryJobRequisitionItem[]
   done_by_name: string | null
   done_at: string | null
   lines: FactoryJobLineItem[] | null
