@@ -68,6 +68,7 @@ import {
 } from '../../../components/approval/ApprovalNotesCard'
 import { ApproveWithNoteDialog } from '../../../components/approval/ApproveWithNoteDialog'
 import { noteToSend } from '../../../lib/approvalNote'
+import { PO_LINE_DESCRIPTION_MAX_LENGTH } from '../../../lib/poLineDescription'
 import {
   OrganizerReviewPanel,
   ReviewActionsCell,
@@ -2877,6 +2878,7 @@ export default function RequisitionDetail() {
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
                       <input
                         value={line.description}
+                        maxLength={PO_LINE_DESCRIPTION_MAX_LENGTH}
                         style={inputStyle}
                         disabled={line._removed}
                         onChange={(e) => {
@@ -3122,6 +3124,7 @@ export default function RequisitionDetail() {
                                   />
                                   <input
                                     value={al.description}
+                                    maxLength={PO_LINE_DESCRIPTION_MAX_LENGTH}
                                     placeholder={t('req.detail.description')}
                                     style={inputStyle}
                                     onChange={(e) => {

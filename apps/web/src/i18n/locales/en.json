@@ -1121,6 +1121,8 @@
       "pleaseSelectAProject": "Please select a project",
       "priority": "Priority",
       "productDescription": "Product / Description",
+      "descriptionCounter": "{{n}} / {{max}} characters",
+      "descriptionAtLimit": "The limit of {{max}} characters is reached: the text stops here.",
       "project": "Project *",
       "projectOptional": "Project (optional)",
       "projectSupply": "Project Supply",

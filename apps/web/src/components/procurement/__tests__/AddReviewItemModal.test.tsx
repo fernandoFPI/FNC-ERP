@@ -717,3 +717,14 @@ describe('line total', () => {
     expect(totalBox()).toHaveValue(null)
   })
 })
+
+describe('the item name box (playbook #211)', () => {
+  it('stops at the limit the server enforces and counts once the text is long', () => {
+    show()
+    const name = box('Item name')
+    expect(name).toHaveAttribute('maxlength', '2000')
+    expect(screen.queryByRole('status')).toBeNull()
+    fireEvent.change(name, { target: { value: 'x'.repeat(1700) } })
+    expect(screen.getByRole('status')).toHaveTextContent('1,700 / 2,000 characters')
+  })
+})

@@ -134,6 +134,11 @@ import { normalizeInvoiceUnit } from '../lib/invoiceUnit.js'
 import { INVOICE_AUDIT_ACTIONS, loadInvoiceActivity } from '../lib/invoiceActivity.js'
 import { summariseInvoiceEdit } from '../lib/invoiceChangeSummary.js'
 import { assertInvoiceLineDescription } from '../lib/invoiceLineDescription.js'
+import {
+  assertEditChangesDescriptions,
+  assertPOLineDescription,
+  assertPOLineDescriptions,
+} from '../lib/poLineDescription.js'
 import { assertVendorNameFree } from '../lib/vendorName.js'
 import { addApprovalNote, listApprovalNotes, requireApprovalNote } from '../lib/approvalNotes.js'
 import {
@@ -906,6 +911,7 @@ async function applyPOEditChanges(
   poId: string,
   changes: EditChanges,
 ): Promise<DetachedMove[]> {
+  assertEditChangesDescriptions(changes)
   const allowed = [
     'notes',
     'expected_delivery_date',
@@ -1207,6 +1213,7 @@ async function applyRequisitionEditChanges(
   reqId: string,
   changes: EditChanges,
 ): Promise<DetachedMove[]> {
+  assertEditChangesDescriptions(changes)
   const allowed = [
     'notes',
     'priority',
@@ -17440,6 +17447,7 @@ export const resolvers = {
       if (!ctx.auth) throw new Error('Unauthorized')
       await requirePermGW(ctx.auth, 'procurement.po.edit', 'edit')
       const i = args.input
+      assertPOLineDescriptions(i.lines)
       // Funding source (vendor AP vs employee advance) isn't decided here —
       // the requester creating the PO usually has no idea how it'll end up
       // being paid, and Finance is better placed to make that call once the
@@ -37660,6 +37668,7 @@ const phase5MutationResolvers = {
     } catch {
       throw new Error('changes must be valid JSON')
     }
+    assertEditChangesDescriptions(changesObj)
 
     if (args.requisitionId) {
       const reqId = args.requisitionId
@@ -38167,6 +38176,8 @@ const phase5MutationResolvers = {
     await requirePermGW(ctx.auth, 'procurement.po.edit', 'edit')
     const i = args.input
     if (!i.lines || i.lines.length === 0) throw new Error('A requisition needs at least one line')
+    // a long pasted description is refused with a plain message, not the database's (playbook #211)
+    assertPOLineDescriptions(i.lines)
     const reasonCheck = requisitionReason(i.purpose, i.reason)
     if (reasonCheck.problem) throw new Error(reasonCheck.problem)
     // A requisition the factory raises FOR a factory job (playbook #212): the job must be this company's and accepted, and it is
@@ -41031,6 +41042,7 @@ const phase5MutationResolvers = {
     if (!/^[A-Z]{3}$/.test(currency)) throw new Error('Choose the currency of the purchase')
     const typed = (i.description ?? '').trim()
     if (!typed && !i.productId) throw new Error('Name the item: pick a product or type a description')
+    assertPOLineDescription(typed, 'The new item')
 
     const req = await loadRequisitionInReviewGW(i.requisitionId, auth, 'organizer_review')
     const isAdmin = await hasProcurementAuthorityGW(auth)

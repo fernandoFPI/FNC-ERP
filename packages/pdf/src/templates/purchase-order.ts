@@ -36,7 +36,7 @@ export function renderPurchaseOrder(data: POData): string {
       (line) => `
     <tr>
       <td>${line.lineNumber}</td>
-      <td>${line.description}</td>
+      <td style="overflow-wrap:anywhere">${line.description}</td>
       <td class="text-center">${line.qty} ${line.uom}</td>
       <td class="text-right amount">${formatCurrency(line.unitPrice, line.currency)}</td>
       <td class="text-right amount" style="font-weight:600">

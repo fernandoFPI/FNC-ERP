@@ -6,6 +6,8 @@ import { useToastStore } from '../../store/toastStore'
 import { Modal } from '../ui/Modal'
 import { ActionButton } from '../ui/ActionButton'
 import { Input } from '../ui/Input'
+import { DescriptionCounter } from './DescriptionCounter'
+import { PO_LINE_DESCRIPTION_MAX_LENGTH } from '../../lib/poLineDescription'
 import { MoneyField } from '../ui/MoneyField'
 import { SearchableSelect } from '../ui/SearchableSelect'
 import { ReceiptDropZone } from './ReceiptDropZone'
@@ -278,10 +280,12 @@ export function AddReviewItemModal({
           label={t('req.review.addNameLabel')}
           placeholder={t('req.review.addNamePlaceholder')}
           value={description}
+          maxLength={PO_LINE_DESCRIPTION_MAX_LENGTH}
           onChange={(e) => {
             setDescription(e.target.value)
           }}
         />
+        <DescriptionCounter value={description} />
         <div
           style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px' }}
         >

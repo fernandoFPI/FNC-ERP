@@ -1181,6 +1181,8 @@
       "pleaseSelectAProject": "يرجى اختيار مشروع",
       "priority": "الأولوية",
       "productDescription": "المنتج / الوصف",
+      "descriptionCounter": "{{n}} / {{max}} حرف",
+      "descriptionAtLimit": "تم بلوغ الحد الأقصى ({{max}} حرف): يتوقف النص هنا.",
       "project": "المشروع *",
       "projectOptional": "المشروع (اختياري)",
       "projectSupply": "توريد مشروع",

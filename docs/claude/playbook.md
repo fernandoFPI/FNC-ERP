@@ -6636,3 +6636,40 @@ Tests: `services/gateway/tests/project-change-log.test.ts` (28, real Postgres th
     adds it. Not done: nobody is notified when a return is rejected or cancelled; the return page is English-only like the rest of that
     page; an approved return still cannot be undone. Needs migration 363 on dev AND test (#11) and the gateway restarted. Not verified in a
     browser. Related to #33 (a status filter that must be an allow-list), #65 (what approval books), #129 (a "wait for X, then redo Y" exit).
+211. **The same raw database error again, one table over: a pasted specification into `po_lines.description VARCHAR(500)`.** Users filing a
+    Factory Job (and any requisition) got a toast "value too long for type character varying(500)" at Create. A factory job's line is a
+    pasted specification ("Portacabin 12 x 3 m - Drivers Rest Area - Steel omega sections for base, columns, and roof ..."); the form's
+    description box is a single-line input with no limit and the server checked nothing. Same class as #153 (an invoice line description in
+    `VARCHAR(500)`): for every free-text box people paste into, find its column (`information_schema.columns`, `character_maximum_length`)
+    and ask where the screen or the server states the limit. Production on the day: the longest line was 472 characters (Al Watanyia), so it
+    was about to happen to everyone, not only factory jobs; no view depended on the column (checked with `pg_depend`, which is what blocks
+    `ALTER COLUMN TYPE`). Other `VARCHAR(500)` columns that a person types into (handover and punch descriptions, notification titles,
+    migration 007's line descriptions) were still NOT checked after #153; this closed only `po_lines.description`.
+    Fix: migration 364 makes the column TEXT (values kept, no CHECK on purpose: a limit the database enforces shows the same raw error the next
+    time it has to change); `services/gateway/src/lib/poLineDescription.ts` is the one rule, at most 2,000 characters counted as a person sees
+    them (code points), refused with "Line 2: the description is 2,350 characters, the limit is 2,000. Please shorten it." at every way a line
+    is created or typed: `createRequisition` and `createPurchaseOrder` (before any number is taken), `addReviewLine` ("The new item"), and an
+    edit request (checked when it is FILED, so nothing is queued for an approver to find later, and again inside `applyPOEditChanges` /
+    `applyRequisitionEditChanges` for a request filed before the rule). Lines made by copying an existing line (the fork, a split, the factory
+    mirror requisition) cannot exceed a length that already fit. The boxes (requisition and PO forms, the review's Add item, the edit-request
+    forms of both detail pages, the admin correction) stop at the limit (`maxLength`) and the first three show a counter ("1,700 / 2,000
+    characters", red at the limit) from 80 %; the web constant is pinned to the gateway file by a test.
+    **The print check the user asked for found a second, real defect (not caused by length): a description with no spaces (a part number, a
+    link) widened the table past the sheet and pushed Qty / UOM / Unit price / Total off the right edge of the PO and requisition printouts.**
+    The description cell now breaks anywhere (`overflow-wrap: anywhere`; `break-word` is not enough, it does not shrink the column's minimum
+    width) in `poHtml.ts`, `requisitionHtml.ts` and the worker's `packages/pdf` PO template. How it was checked (layout is invisible to
+    unit tests): the real builders rendered to PDF in headless Chrome with 2,000 characters of English prose, Arabic, an unbroken 163-character
+    token, eight 1,500-character lines (5 pages) and a mix, then PyMuPDF for the page count, the right-most text position (56 pt margin on every
+    page after the fix, 39 to 42 pt before it) and that every marker word is in the text. A 2,000-character description fits on one page. Known
+    and left: when page 1 is filled exactly, the footer alone lands on a nearly blank page 2 (any long table does this); descriptions print in
+    bold like short ones; the Store In and Store Out printouts print the product name, not the line description; `poHtml.ts` and
+    `requisitionHtml.ts` still interpolate the description unescaped (#54, still open).
+    Not covered by an automated test: the two guards inside the apply functions (the submit check answers first, and a request filed before the
+    rule cannot be made without a database edit), and the admin-correction box's server side (it takes its own path and has only the `maxLength`).
+    Tests: `services/gateway/tests/po-line-description.test.ts` (real Postgres through the real resolvers, 15: the rule alone incl. emoji and
+    Arabic, the column is TEXT, a 1,500-character line stored whole, exactly 2,000 accepted, 2,001 refused naming the line with nothing written
+    and no number taken, every purpose, a purchase order, an edit request added or changed, a post-approval request refused when filed, the
+    review's Add item), web `poLineDescription.test.ts`, `DescriptionCounter.test.tsx`, `RequisitionFormDescriptionLimit.test.tsx`,
+    `PurchaseOrderFormDescriptionLimit.test.tsx`, a block in `AddReviewItemModal.test.tsx` and `printLongDescription.test.ts`; 22 mutations,
+    all killed after four survivors were tightened (the filing check hidden by the apply check, a threshold derived from the constant it tests,
+    the detail pages with no harness). Needs migration 364 on dev AND test (#11) and the gateway restarted. Related to #153, #54, #53.

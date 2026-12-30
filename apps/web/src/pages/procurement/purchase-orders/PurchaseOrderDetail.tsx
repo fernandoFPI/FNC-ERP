@@ -107,6 +107,7 @@ import { useTableView } from '../../../hooks/useTableView'
 import { Textarea } from '../../../components/ui/Textarea'
 import { UndoDeliveryCard } from '../../../components/procurement/UndoDeliveryCard'
 import { canUndoDelivery, undoableDeliveryLines } from '../../../lib/undoDelivery'
+import { PO_LINE_DESCRIPTION_MAX_LENGTH } from '../../../lib/poLineDescription'
 import { Select } from '../../../components/ui/Select'
 import { SearchableSelect } from '../../../components/ui/SearchableSelect'
 import { buildPurchaseOrderHTML } from '../../../lib/poHtml'
@@ -5294,6 +5295,7 @@ export default function PurchaseOrderDetail() {
                           render: (line, i) => (
                             <input
                               value={line.description}
+                              maxLength={PO_LINE_DESCRIPTION_MAX_LENGTH}
                               style={inputStyle}
                               disabled={line._removed}
                               onChange={(e) => {
@@ -5461,6 +5463,7 @@ export default function PurchaseOrderDetail() {
                               <input
                                 placeholder={t('po.detail.description')}
                                 value={line.description}
+                                maxLength={PO_LINE_DESCRIPTION_MAX_LENGTH}
                                 style={inputStyle}
                                 onChange={(e) => {
                                   const a = [...editDraft.linesAdded]
@@ -5904,6 +5907,7 @@ export default function PurchaseOrderDetail() {
               render: (line, i) => (
                 <input
                   value={line.description}
+                  maxLength={PO_LINE_DESCRIPTION_MAX_LENGTH}
                   style={inputStyle}
                   onChange={(e) => {
                     if (!adminCorrectionDraft) return

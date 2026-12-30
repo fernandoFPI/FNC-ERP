@@ -19,6 +19,8 @@ import { StickyActionBar } from '../../../components/ui/Button'
 import { ActionButton } from '../../../components/ui/ActionButton'
 import { SectionTitle } from '../../../components/procurement/SectionTitle'
 import { Input } from '../../../components/ui/Input'
+import { DescriptionCounter } from '../../../components/procurement/DescriptionCounter'
+import { PO_LINE_DESCRIPTION_MAX_LENGTH } from '../../../lib/poLineDescription'
 import { Select } from '../../../components/ui/Select'
 import { SearchableSelect } from '../../../components/ui/SearchableSelect'
 import { Textarea } from '../../../components/ui/Textarea'
@@ -381,7 +383,9 @@ export default function RequisitionForm() {
             value={line.description}
             onChange={(e) => { updateLine(i, 'description', e.target.value); }}
             placeholder={t('req.form.description')}
+            maxLength={PO_LINE_DESCRIPTION_MAX_LENGTH}
           />
+          <DescriptionCounter value={line.description} />
         </div>
       ),
     },

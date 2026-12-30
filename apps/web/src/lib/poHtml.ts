@@ -115,7 +115,7 @@ export function buildPurchaseOrderHTML(po: POPrintData): string {
       (l, i) => `
     <tr>
       <td style="padding:10px 12px;border-bottom:1px solid #f0f0f0;font-size:12px;color:#888">${i + 1}</td>
-      <td style="padding:10px 12px;border-bottom:1px solid #f0f0f0;font-size:12px">
+      <td style="padding:10px 12px;border-bottom:1px solid #f0f0f0;font-size:12px;overflow-wrap:anywhere">
         <div style="font-weight:600;color:#1a1a1a">${l.description || l.product_name || '—'}</div>
         ${l.product_name_ar ? `<div dir="rtl" style="color:#888;margin-top:2px;text-align:left">${l.product_name_ar}</div>` : ''}
         ${
