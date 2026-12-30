@@ -305,6 +305,12 @@ const PO_RETURN_FIELDS = gql`
     approved_at
     credited_at
     credit_note_reference
+    cancelled_by_email
+    cancelled_at
+    cancellation_reason
+    rejected_by_email
+    rejected_at
+    rejection_reason
     responsible_employee_id
     responsible_employee_name
     responsible_employee_number
@@ -375,6 +381,25 @@ export const CREDIT_PO_RETURN = gql`
   ${PO_RETURN_FIELDS}
   mutation CreditPOReturn($id: ID!, $creditNoteReference: String) {
     creditPOReturn(id: $id, creditNoteReference: $creditNoteReference) {
+      ...POReturnFields
+    }
+  }
+`
+
+// A submitted return that should not go ahead: withdrawn by whoever raised it, or refused by the approver (playbook #210).
+export const CANCEL_PO_RETURN = gql`
+  ${PO_RETURN_FIELDS}
+  mutation CancelPOReturn($id: ID!, $reason: String) {
+    cancelPOReturn(id: $id, reason: $reason) {
+      ...POReturnFields
+    }
+  }
+`
+
+export const REJECT_PO_RETURN = gql`
+  ${PO_RETURN_FIELDS}
+  mutation RejectPOReturn($id: ID!, $reason: String!) {
+    rejectPOReturn(id: $id, reason: $reason) {
       ...POReturnFields
     }
   }

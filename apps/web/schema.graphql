@@ -3567,6 +3567,13 @@
     approved_at: String
     credited_at: String
     credit_note_reference: String
+    # Playbook #210: a submitted return can be withdrawn by whoever raised it (cancelled) or refused by the approver (rejected).
+    cancelled_by_email: String
+    cancelled_at: String
+    cancellation_reason: String
+    rejected_by_email: String
+    rejected_at: String
+    rejection_reason: String
     responsible_employee_id: ID
     responsible_employee_name: String
     responsible_employee_number: String
@@ -3613,6 +3620,8 @@
     approvePOReturn(id: ID!, input: ApprovePOReturnInput): POReturn!
     creditPOReturn(id: ID!, creditNoteReference: String): POReturn!
     deletePOReturn(id: ID!): Boolean!
+    cancelPOReturn(id: ID!, reason: String): POReturn!
+    rejectPOReturn(id: ID!, reason: String!): POReturn!
   }
 
   # ── Phase 2: Inventory ───────────────────────────────────────

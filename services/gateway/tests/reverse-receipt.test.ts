@@ -421,4 +421,27 @@ describe('reverseReceipt — guards', () => {
 
     expect(await getBalance(productId, warehouseId)).toBe(5)
   })
+
+  it('a cancelled or rejected vendor return no longer covers the receipt (playbook #210)', async () => {
+    for (const state of ['cancelled', 'rejected']) {
+      const productId = await makeProduct('ret-' + state)
+      const poId = await makePO('approved')
+      const lineId = await makePOLine(poId, productId, 5, 10)
+      const receiptId = await receiveAndConfirm(poId, lineId, 5, 10)
+      const returnR = await pool.query<{ id: string }>(
+        `INSERT INTO po_returns (company_id, po_id, return_number, currency_code, created_by, status)
+         VALUES ($1,$2,$3,'IQD',$4,$5) RETURNING id`,
+        [TEST_COMPANY_ID, poId, `REVTEST-RET-${state}-${Date.now()}`, userId, state],
+      )
+      await pool.query(
+        `INSERT INTO po_return_items (return_id, po_line_id, description, quantity_returned, original_unit_price, assessed_unit_price)
+         VALUES ($1,$2,'damaged',2,10,10)`,
+        [returnR.rows[0]!.id, lineId],
+      )
+      await expect(
+        resolvers.Mutation.reverseReceipt(null, { id: receiptId, reason: 'test' }, ctx as never),
+      ).resolves.toBeTruthy()
+      expect(await getBalance(productId, warehouseId)).toBe(0)
+    }
+  })
 })

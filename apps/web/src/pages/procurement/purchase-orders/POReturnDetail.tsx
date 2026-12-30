@@ -7,6 +7,8 @@ import {
   APPROVE_PO_RETURN,
   CREDIT_PO_RETURN,
   DELETE_PO_RETURN,
+  CANCEL_PO_RETURN,
+  REJECT_PO_RETURN,
 } from '../../../graphql/procurement'
 import type {
   PoReturnQuery,
@@ -19,6 +21,10 @@ import type {
   CreditPoReturnMutationVariables,
   DeletePoReturnMutation,
   DeletePoReturnMutationVariables,
+  CancelPoReturnMutation,
+  CancelPoReturnMutationVariables,
+  RejectPoReturnMutation,
+  RejectPoReturnMutationVariables,
 } from '../../../graphql/generated'
 import { api } from '../../../lib/axios'
 import { apiErrMsg } from '../../../lib/apiError'
@@ -27,6 +33,8 @@ import type { ThemeTokens } from '../../../theme/tokens'
 import { denseFormStyles } from '../../../components/ui/fieldStyles'
 import { PageHeader } from '../../../components/ui/PageHeader'
 import { ActionButton } from '../../../components/ui/ActionButton'
+import { Modal } from '../../../components/ui/Modal'
+import { Textarea } from '../../../components/ui/Textarea'
 import { useToastStore } from '../../../store/toastStore'
 import { usePermission } from '../../../hooks/usePermission'
 import type { Column } from '../../../components/ui/Table'
@@ -54,7 +62,7 @@ interface POReturn {
   id: string
   return_number: string
   return_type: 'full_refund' | 'damage'
-  status: 'draft' | 'submitted' | 'approved' | 'credited'
+  status: 'draft' | 'submitted' | 'approved' | 'credited' | 'cancelled' | 'rejected'
   notes: string | null
   damage_description: string | null
   total_returned_value: string
@@ -67,6 +75,12 @@ interface POReturn {
   approved_at: string | null
   credited_at: string | null
   credit_note_reference: string | null
+  cancelled_by_email: string | null
+  cancelled_at: string | null
+  cancellation_reason: string | null
+  rejected_by_email: string | null
+  rejected_at: string | null
+  rejection_reason: string | null
   created_at: string
   items: ReturnItem[]
   // employee deduction fields
@@ -88,6 +102,8 @@ function statusColors(theme: ThemeTokens): Record<string, { bg: string; text: st
     submitted: { bg: theme.warningBg, text: theme.warning, border: theme.warningBorder },
     approved: { bg: theme.successBg, text: theme.success, border: theme.successBorder },
     credited: { bg: theme.infoBg, text: theme.info, border: theme.infoBorder },
+    cancelled: { bg: theme.bgCanvas, text: theme.textSecondary, border: theme.borderInput },
+    rejected: { bg: theme.dangerBg, text: theme.danger, border: theme.dangerBorder },
   }
 }
 
@@ -96,7 +112,12 @@ const STATUS_LABEL: Record<string, string> = {
   submitted: 'Submitted',
   approved: 'Approved',
   credited: 'Credited',
+  cancelled: 'Cancelled',
+  rejected: 'Rejected',
 }
+
+// The longest reason the server accepts (resolvers.ts, closePOReturnGW).
+const CLOSE_REASON_MAX = 500
 
 export default function POReturnDetail() {
   const { id, returnId } = useParams<{ id: string; returnId: string }>()
@@ -133,6 +154,15 @@ export default function POReturnDetail() {
   const [deleteReturn] = useMutation<DeletePoReturnMutation, DeletePoReturnMutationVariables>(
     DELETE_PO_RETURN,
   )
+  const [cancelReturn] = useMutation<CancelPoReturnMutation, CancelPoReturnMutationVariables>(
+    CANCEL_PO_RETURN,
+  )
+  const [rejectReturn] = useMutation<RejectPoReturnMutation, RejectPoReturnMutationVariables>(
+    REJECT_PO_RETURN,
+  )
+  // The dialog that cancels or rejects a submitted return: which one, and the reason typed so far.
+  const [closing, setClosing] = useState<'cancel' | 'reject' | null>(null)
+  const [closeReason, setCloseReason] = useState('')
   const [actionLoading, setActionLoading] = useState(false)
   const [creditRef, setCreditRef] = useState('')
   const [showCreditModal, setShowCreditModal] = useState(false)
@@ -283,6 +313,48 @@ export default function POReturnDetail() {
       await refetch()
     } catch (e) {
       addToast({ type: 'error', message: apiErrMsg(e, 'Failed to mark as credited') })
+    } finally {
+      setActionLoading(false)
+    }
+  }
+
+  function openClosing(kind: 'cancel' | 'reject') {
+    setCloseReason('')
+    setClosing(kind)
+  }
+
+  // Cancel (the person who raised it withdraws it) or reject (the approver refuses it): the server judges who may and what state
+  // the return must be in, this only asks for the reason (required to reject, optional to cancel) and shows the server's answer.
+  async function doClose() {
+    if (!returnId || !closing) return
+    const reason = closeReason.trim()
+    if (closing === 'reject' && reason === '') {
+      addToast({ type: 'error', message: 'Write the reason the return is rejected' })
+      return
+    }
+    setActionLoading(true)
+    try {
+      if (closing === 'cancel') {
+        await cancelReturn({
+          variables: { id: returnId, reason: reason === '' ? undefined : reason },
+        })
+        addToast({ type: 'success', message: 'Return cancelled' })
+      } else {
+        await rejectReturn({ variables: { id: returnId, reason } })
+        addToast({ type: 'success', message: 'Return rejected' })
+      }
+      setClosing(null)
+      setCloseReason('')
+      await refetch()
+    } catch (e) {
+      // the dialog stays open with what was typed
+      addToast({
+        type: 'error',
+        message: apiErrMsg(
+          e,
+          closing === 'cancel' ? 'Failed to cancel the return' : 'Failed to reject the return',
+        ),
+      })
     } finally {
       setActionLoading(false)
     }
@@ -449,15 +521,37 @@ export default function POReturnDetail() {
                 </ActionButton>
               </>
             )}
-            {ret.status === 'submitted' && can('procurement.po.approve', 'approve') && (
+            {ret.status === 'submitted' && can('procurement.po.edit', 'edit') && (
               <ActionButton
-                variant="solid"
+                variant="outline"
                 size="sm"
-                loading={actionLoading}
-                onClick={() => void doApprove()}
+                onClick={() => {
+                  openClosing('cancel')
+                }}
               >
-                Approve Return
+                Cancel Return
               </ActionButton>
+            )}
+            {ret.status === 'submitted' && can('procurement.po.approve', 'approve') && (
+              <>
+                <ActionButton
+                  variant="danger"
+                  size="sm"
+                  onClick={() => {
+                    openClosing('reject')
+                  }}
+                >
+                  Reject
+                </ActionButton>
+                <ActionButton
+                  variant="solid"
+                  size="sm"
+                  loading={actionLoading}
+                  onClick={() => void doApprove()}
+                >
+                  Approve Return
+                </ActionButton>
+              </>
             )}
             {ret.status === 'approved' && can('finance.ap.edit', 'edit') && (
               <ActionButton
@@ -551,6 +645,40 @@ export default function POReturnDetail() {
           ))}
         </div>
       </div>
+
+      {/* Why it was cancelled or rejected, and by whom */}
+      {(ret.status === 'cancelled' || ret.status === 'rejected') && (
+        <div
+          data-testid="return-closed-note"
+          style={{
+            ...cardStyle,
+            background: ret.status === 'rejected' ? theme.dangerBg : theme.bgCanvas,
+            border: `1px solid ${ret.status === 'rejected' ? theme.dangerBorder : theme.border}`,
+          }}
+        >
+          <div
+            style={{
+              ...labelStyle,
+              color: ret.status === 'rejected' ? theme.danger : theme.textSecondary,
+              marginBottom: '6px',
+            }}
+          >
+            {ret.status === 'rejected' ? 'Rejected' : 'Cancelled'}
+            {' · '}
+            {fmtDate(ret.status === 'rejected' ? ret.rejected_at : ret.cancelled_at)}
+            {(ret.status === 'rejected' ? ret.rejected_by_email : ret.cancelled_by_email) &&
+              ` · ${ret.status === 'rejected' ? (ret.rejected_by_email ?? '') : (ret.cancelled_by_email ?? '')}`}
+          </div>
+          <div style={{ fontSize: '13px', color: theme.textPrimary, whiteSpace: 'pre-wrap' }}>
+            {(ret.status === 'rejected' ? ret.rejection_reason : ret.cancellation_reason) ??
+              'No reason was given.'}
+          </div>
+          <div style={{ fontSize: '12px', color: theme.textSecondary, marginTop: '8px' }}>
+            This return took nothing off the project or the purchase order, and its quantity is free
+            to be returned again.
+          </div>
+        </div>
+      )}
 
       {/* Damage description */}
       {ret.return_type === 'damage' && ret.damage_description && (
@@ -916,6 +1044,56 @@ export default function POReturnDetail() {
           }}
         />
       </div>
+
+      {/* Cancel / reject dialog */}
+      <Modal
+        open={closing !== null}
+        onClose={() => {
+          if (!actionLoading) setClosing(null)
+        }}
+        title={closing === 'reject' ? 'Reject this return?' : 'Cancel this return?'}
+        description={
+          closing === 'reject'
+            ? 'It will not be approved and cannot be undone. The person who raised it sees your reason.'
+            : 'It is withdrawn and cannot be undone; you can raise a new return if it is needed after all.'
+        }
+        size="sm"
+        footer={
+          <>
+            <ActionButton
+              variant="outline"
+              disabled={actionLoading}
+              onClick={() => {
+                setClosing(null)
+              }}
+            >
+              {closing === 'reject' ? 'Back' : 'Keep return'}
+            </ActionButton>
+            <ActionButton
+              variant="danger"
+              loading={actionLoading}
+              disabled={closing === 'reject' && closeReason.trim() === ''}
+              onClick={() => void doClose()}
+            >
+              {closing === 'reject' ? 'Reject return' : 'Cancel return'}
+            </ActionButton>
+          </>
+        }
+      >
+        <Textarea
+          field
+          label={closing === 'reject' ? 'Reason (required)' : 'Reason (optional)'}
+          placeholder={
+            closing === 'reject' ? 'Why is this return refused?' : 'Why is it being cancelled?'
+          }
+          value={closeReason}
+          rows={3}
+          disabled={actionLoading}
+          onChange={(e) => {
+            setCloseReason(e.target.value.slice(0, CLOSE_REASON_MAX))
+          }}
+        />
+      </Modal>
 
       {/* Credit modal */}
       {showCreditModal && (

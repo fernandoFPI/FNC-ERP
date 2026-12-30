@@ -6394,6 +6394,8 @@ async function loadPOReturnsGW(
             r.notes, r.damage_description, r.total_returned_value, r.currency_code,
             cb.email AS created_by_email, ab.email AS approved_by_email,
             r.created_at, r.submitted_at, r.approved_at, r.credited_at, r.credit_note_reference,
+            cxb.email AS cancelled_by_email, r.cancelled_at, r.cancellation_reason,
+            rjb.email AS rejected_by_email, r.rejected_at, r.rejection_reason,
             r.responsible_employee_id,
             emp.first_name || ' ' || emp.last_name AS responsible_employee_name,
             emp.employee_number AS responsible_employee_number,
@@ -6405,6 +6407,8 @@ async function loadPOReturnsGW(
      LEFT JOIN vendors v ON v.id = po.vendor_id
      LEFT JOIN users cb ON cb.id = r.created_by
      LEFT JOIN users ab ON ab.id = r.approved_by
+     LEFT JOIN users cxb ON cxb.id = r.cancelled_by
+     LEFT JOIN users rjb ON rjb.id = r.rejected_by
      LEFT JOIN employees emp ON emp.id = r.responsible_employee_id
      LEFT JOIN LATERAL (
        SELECT id, status, applied_at FROM salary_deduction_requests
@@ -6433,6 +6437,79 @@ async function loadPOReturnsGW(
   return headers.rows.map((h) => ({ ...h, items: byReturn.get(h.id as string) ?? [] }))
 }
 
+// Cancel (the person who raised it withdraws it) and reject (the approver refuses it) a SUBMITTED vendor return. One function so
+// the two cannot drift: same lock order, same status guard, same audit, differing only in who may and whether a reason is needed.
+async function closePOReturnGW(
+  ctx: GQLContext,
+  args: { id: string; reason?: string | null },
+  to: 'cancelled' | 'rejected',
+): Promise<Record<string, unknown> | undefined> {
+  if (!ctx.auth) throw new Error('Unauthorized')
+  const auth = ctx.auth as GWAuth
+  // cancelling needs the right to edit returns (the same as raising one), rejecting the right to approve them
+  await requirePermGW(
+    auth,
+    to === 'cancelled' ? 'procurement.po.edit' : 'procurement.po.approve',
+    to === 'cancelled' ? 'edit' : 'approve',
+  )
+  const reason = trimToNullGW(args.reason)
+  if (to === 'rejected' && !reason) throw new Error('Write the reason the return is rejected')
+  if (reason && reason.length > 500) throw new Error('The reason can be at most 500 characters')
+  await withTransaction(
+    { companyId: auth.companyId, userId: auth.userId, role: auth.role },
+    async (client) => {
+      const head = await client.query<{ po_id: string }>(
+        `SELECT po_id FROM po_returns WHERE id=$1 AND company_id=$2`,
+        [args.id, auth.companyId],
+      )
+      if (!head.rows[0]) throw new Error('Return not found')
+      await client.query(`SELECT id FROM purchase_orders WHERE id=$1 FOR UPDATE`, [head.rows[0].po_id])
+      const cur = await client.query<{ status: string; return_number: string }>(
+        `SELECT status::text AS status, return_number FROM po_returns
+         WHERE id=$1 AND company_id=$2 FOR UPDATE`,
+        [args.id, auth.companyId],
+      )
+      const ret = cur.rows[0]
+      if (!ret) throw new Error('Return not found')
+      if (ret.status !== 'submitted') {
+        throw new Error(
+          ret.status === 'draft'
+            ? 'A draft return is deleted, not cancelled'
+            : ret.status === 'approved' || ret.status === 'credited'
+              ? `Return ${ret.return_number} is already ${ret.status}: its value was taken off the project and the order, so it cannot be ${to === 'cancelled' ? 'cancelled' : 'rejected'} here`
+              : `Return ${ret.return_number} is already ${ret.status}`,
+        )
+      }
+      if (to === 'cancelled') {
+        await client.query(
+          `UPDATE po_returns
+           SET status='cancelled', cancelled_by=$1, cancelled_at=now(), cancellation_reason=$2, updated_at=now()
+           WHERE id=$3 AND status='submitted'`,
+          [auth.userId, reason, args.id],
+        )
+      } else {
+        await client.query(
+          `UPDATE po_returns
+           SET status='rejected', rejected_by=$1, rejected_at=now(), rejection_reason=$2, updated_at=now()
+           WHERE id=$3 AND status='submitted'`,
+          [auth.userId, reason, args.id],
+        )
+      }
+      await logAudit({
+        action: to === 'cancelled' ? 'po_return.cancelled' : 'po_return.rejected',
+        tableName: 'po_returns',
+        recordId: args.id,
+        userId: auth.userId,
+        companyId: auth.companyId,
+        oldValues: { status: 'submitted' },
+        newValues: { status: to, reason },
+        client,
+      })
+    },
+  )
+  return (await loadPOReturnsGW(auth.companyId, { id: args.id }))[0]
+}
+
 // A return can only send back what was received, net of every other return
 // that is no longer a draft (submitted, approved or credited all count, so
 // two returns waiting for approval can't both claim the same units). Run
@@ -6457,7 +6534,7 @@ async function assertPOReturnQtyWithinReceivedGW(
               FROM po_return_items ri
               JOIN po_returns r ON r.id = ri.return_id
               WHERE ri.po_line_id = pl.id
-                AND r.status <> 'draft'
+                AND r.status::text IN ('submitted', 'approved', 'credited')
                 AND ($3::uuid IS NULL OR r.id <> $3::uuid)
             ), 0) AS available
      FROM po_lines pl
@@ -18103,7 +18180,7 @@ export const resolvers = {
           const returnConflict = await client.query<{ return_number: string }>(
             `SELECT pr.return_number FROM po_return_items pri
              JOIN po_returns pr ON pr.id = pri.return_id
-             WHERE pri.po_line_id = ANY($1) LIMIT 1`,
+             WHERE pri.po_line_id = ANY($1) AND pr.status::text NOT IN ('cancelled', 'rejected') LIMIT 1`,
             [poLineIds],
           )
           if (returnConflict.rows[0])
@@ -18838,6 +18915,22 @@ export const resolvers = {
       return true
     },
 
+    // A submitted return that should not go ahead (playbook #210). Both end states are kept as history, never deleted, and
+    // neither counts as returned: only approved and credited returns take value off a project or off what a PO pays, and an
+    // approved return already did, so it cannot be cancelled or rejected here (that needs the cost offset reversed).
+    // Lock order is the PO then the return, as in submitPOReturn.
+    cancelPOReturn: async (
+      _: unknown,
+      args: { id: string; reason?: string | null },
+      ctx: GQLContext,
+    ) => closePOReturnGW(ctx, args, 'cancelled'),
+
+    rejectPOReturn: async (
+      _: unknown,
+      args: { id: string; reason: string },
+      ctx: GQLContext,
+    ) => closePOReturnGW(ctx, args, 'rejected'),
+
     // For PO lines delivered straight to a project's jobsite instead of
     // company inventory — no Store In record, no stock_moves, no draft/photos.
     // Just marks the lines received and posts their cost straight to the
@@ -19070,7 +19163,7 @@ export const resolvers = {
             await assertNoVendorInvoiceLineConflict(client, [line.id])
             const returned = await client.query<{ return_number: string }>(
               `SELECT pr.return_number FROM po_return_items pri JOIN po_returns pr ON pr.id = pri.return_id
-               WHERE pri.po_line_id=$1 LIMIT 1`,
+               WHERE pri.po_line_id=$1 AND pr.status::text NOT IN ('cancelled', 'rejected') LIMIT 1`,
               [line.id],
             )
             if (returned.rows[0])

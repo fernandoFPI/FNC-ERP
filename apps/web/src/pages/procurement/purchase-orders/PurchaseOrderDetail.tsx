@@ -5018,6 +5018,8 @@ export default function PurchaseOrderDetail() {
               submitted: { bg: theme.warningBg, text: theme.warning },
               approved: { bg: theme.successBg, text: theme.success },
               credited: { bg: theme.infoBg, text: theme.info },
+              cancelled: { bg: theme.bgCanvas, text: theme.textSecondary },
+              rejected: { bg: theme.dangerBg, text: theme.danger },
             }
             const c = sc[ret.status] ?? sc.draft
             const openReturn = () => {

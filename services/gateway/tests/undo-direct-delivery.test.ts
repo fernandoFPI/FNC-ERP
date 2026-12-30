@@ -477,6 +477,26 @@ describe('refusals leave nothing changed', () => {
     expect(await received(lineIds[0]!)).toBe(3)
   })
 
+  it('a cancelled or rejected vendor return no longer covers the item (playbook #210)', async () => {
+    const { poId, lineIds } = await delivered()
+    const ret = (await resolvers.Mutation.createPOReturn(
+      null,
+      {
+        poId,
+        input: {
+          return_type: 'full_refund',
+          items: [{ po_line_id: lineIds[0]!, description: 'Returned item', quantity_returned: 1 }],
+        },
+      } as never,
+      ctxFor(adminId),
+    )) as { id: string }
+    for (const state of ['cancelled', 'rejected']) {
+      await pool.query(`UPDATE po_returns SET status = $2::po_return_status WHERE id = $1`, [ret.id, state])
+      await undo(poId, [{ id: lineIds[0]!, qty: 1 }])
+    }
+    expect(await received(lineIds[0]!)).toBe(1)
+  })
+
   it('refuses an item that is on an AP invoice', async () => {
     const { poId, lineIds } = await delivered()
     const vendor = await pool.query<{ id: string }>(`INSERT INTO vendors (company_id, name) VALUES ($1,$2) RETURNING id`, [

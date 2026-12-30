@@ -6594,3 +6594,45 @@ Tests: `services/gateway/tests/project-change-log.test.ts` (28, real Postgres th
     billing several requisitions and ignoring a cancelled one, done refused with none, with an unfinished one, with an unconfirmed Store Out on
     the second one), web `FactoryJobs.test.tsx`, `RequisitionFormForFactoryJob.test.tsx` and `RequisitionDetailFactoryJob.test.tsx`; 14 backend
     mutations, all killed after one survived (the stock of a SECOND requisition was never billed in the first test). Related to #176, #177, #180, #38.
+
+210. **A state with no way out: a submitted vendor return could only go forward.** RTN-NF-PO-2026-0323 (Nishtimani Factory, 2 units at
+    3 USD) was raised and submitted on 24 Dec by mistake and could not be taken back: `deletePOReturn` accepts drafts only
+    (`status='draft'`), and the page offered one button on a submitted return, Approve Return. The status is a Postgres ENUM
+    (`po_return_status`: draft, submitted, approved, credited), so there was also nowhere to record "withdrawn" or "refused". How to spot
+    the class: for every workflow status, list the ways OUT of it; a status whose only exit is "the next step" traps a document raised
+    by mistake. Query the enum (`SELECT unnest(enum_range(NULL::po_return_status))`) and grep the mutations that read each value.
+    One-time production fix (the user's call): after a `pg_dump`, a rehearsal that rolled back and a guarded transaction (aborts unless the
+    return is still submitted, has exactly one item and no cost rows, and is the PO's only return), the return and its item were deleted
+    with an audit row (`po_return.cancelled_by_admin_sql`, holding the old values). Nothing had been booked: approving is what offsets
+    project cost and what the PO pays (#65), so a SUBMITTED return touches nothing.
+    The feature (migration 363): two new end states kept as history instead of deleting the row. **Cancel** (`cancelPOReturn`, needs
+    `procurement.po.edit`, the key that raises and submits a return) is the person who raised it withdrawing it; the reason is optional.
+    **Reject** (`rejectPOReturn`, needs `procurement.po.approve`, the key that approves) is the approver refusing it; the reason is
+    required. Both are for a SUBMITTED return only, share one function (`closePOReturnGW`: same lock order PO then return, same status
+    guard, same audit with the old status and the reason, so they cannot drift), store who, when and why (`cancelled_by/at`,
+    `cancellation_reason`, `rejected_by/at`, `rejection_reason`), at most 500 characters, and are refused with a sentence for a draft (it is
+    deleted, not cancelled), for an approved or credited return (its value already came off the project and the order, #65: reversing
+    that is a separate job) and for one already cancelled or rejected. The page has Cancel Return and Reject buttons in the same two
+    permission gates as the server, each opening a dialog with a reason box (a refusal from the server keeps the dialog and the text),
+    and a closed return shows who, when and why plus a line saying it took nothing off the project or the order.
+    The part that is easy to miss: **every reader of po_returns that said "not a draft" now has to mean "still alive"**.
+    `assertPOReturnQtyWithinReceivedGW` counted received units held back by `r.status <> 'draft'`, so a cancelled or rejected return
+    would have kept its units reserved for ever and blocked a later return; it is now an allow-list (submitted, approved, credited), the
+    same rule as #33. `reverseReceipt` and `undoDirectDelivery` refuse an item "already covered by a vendor return" with no status
+    filter at all, so a cancelled return would have blocked both; they now ignore cancelled and rejected ones. Readers that already
+    filtered `IN ('approved','credited')` (the PO's returned totals, the cost offset, the returnable material quantity) needed nothing.
+    Tests: `services/gateway/tests/po-return-cancel-reject.test.ts` (real Postgres through the real resolvers and schema, 15: both
+    actions, reasons, audit, who may by key, another company, every status that refuses, the units freed again, nothing booked),
+    one test each in `reverse-receipt.test.ts` and `undo-direct-delivery.test.ts`, and web `POReturnDetail.test.tsx` (21: the buttons per
+    permission and status, both dialogs, what is sent, a server refusal, the closed note). 22 mutations (11 backend, 11 web), all killed
+    but one: the page's own "reject needs a reason" check in `doClose` is redundant with the confirm button being disabled until a
+    reason is typed (the server also refuses), so it cannot be reached from the screen.
+    Traps met. (1) *A scoped lint fixer corrupted a file with a byte-order mark.* ESLint's fix ranges are offsets into the text WITHOUT the
+    BOM, and the fixer read the file WITH it, so every replacement landed one character off and the whole file diffed (7,184 lines): the
+    typecheck caught it at once. `PurchaseOrderDetail.tsx` starts with `EF BB BF`; restore such a file byte for byte
+    (`cmd /c "git show HEAD:path > file"`) and redo the small edit with the Edit tool, and check `git diff --stat` after any fixer:
+    it must show only your lines. (2) The fixer also stripped a cast a test needed (`.value` on an element), found by `tsc`: read the
+    types after a fix, not only the lint result. (3) An enum value added in a migration cannot be used by the same migration; the file only
+    adds it. Not done: nobody is notified when a return is rejected or cancelled; the return page is English-only like the rest of that
+    page; an approved return still cannot be undone. Needs migration 363 on dev AND test (#11) and the gateway restarted. Not verified in a
+    browser. Related to #33 (a status filter that must be an allow-list), #65 (what approval books), #129 (a "wait for X, then redo Y" exit).

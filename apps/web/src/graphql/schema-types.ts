@@ -2535,6 +2535,7 @@ export type Mutation = {
   cancelLeaveRequest?: Maybe<LeaveRequest>;
   cancelMaterialIssue: MaterialIssue;
   cancelPO: PurchaseOrder;
+  cancelPOReturn: PoReturn;
   cancelPayrollRun?: Maybe<PayrollRun>;
   cancelProject: Project;
   cancelProjectAfterApproval: Project;
@@ -2758,6 +2759,7 @@ export type Mutation = {
   rejectOvertimeRequest?: Maybe<OvertimeLog>;
   rejectPO: PurchaseOrder;
   rejectPOEditRequest: PoEditRequest;
+  rejectPOReturn: PoReturn;
   rejectPOToMarketPricing: PurchaseOrder;
   rejectPOVerificationToMarketPricing: PurchaseOrder;
   rejectPOVerificationToStorePricing: PurchaseOrder;
@@ -3382,6 +3384,12 @@ export type MutationCancelMaterialIssueArgs = {
 
 
 export type MutationCancelPoArgs = {
+  id: Scalars['ID']['input'];
+  reason?: InputMaybe<Scalars['String']['input']>;
+};
+
+
+export type MutationCancelPoReturnArgs = {
   id: Scalars['ID']['input'];
   reason?: InputMaybe<Scalars['String']['input']>;
 };
@@ -4829,6 +4837,12 @@ export type MutationRejectPoEditRequestArgs = {
   requestId: Scalars['ID']['input'];
   requisitionId?: InputMaybe<Scalars['ID']['input']>;
   reviewNotes: Scalars['String']['input'];
+};
+
+
+export type MutationRejectPoReturnArgs = {
+  id: Scalars['ID']['input'];
+  reason: Scalars['String']['input'];
 };
 
 
@@ -6811,6 +6825,9 @@ export type PoReceiptLine = {
 export type PoReturn = {
   approved_at?: Maybe<Scalars['String']['output']>;
   approved_by_email?: Maybe<Scalars['String']['output']>;
+  cancellation_reason?: Maybe<Scalars['String']['output']>;
+  cancelled_at?: Maybe<Scalars['String']['output']>;
+  cancelled_by_email?: Maybe<Scalars['String']['output']>;
   created_at: Scalars['String']['output'];
   created_by_email?: Maybe<Scalars['String']['output']>;
   credit_note_reference?: Maybe<Scalars['String']['output']>;
@@ -6827,6 +6844,9 @@ export type PoReturn = {
   notes?: Maybe<Scalars['String']['output']>;
   po_id: Scalars['ID']['output'];
   po_number?: Maybe<Scalars['String']['output']>;
+  rejected_at?: Maybe<Scalars['String']['output']>;
+  rejected_by_email?: Maybe<Scalars['String']['output']>;
+  rejection_reason?: Maybe<Scalars['String']['output']>;
   responsible_employee_id?: Maybe<Scalars['ID']['output']>;
   responsible_employee_name?: Maybe<Scalars['String']['output']>;
   responsible_employee_number?: Maybe<Scalars['String']['output']>;
