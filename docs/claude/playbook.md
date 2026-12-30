@@ -6698,3 +6698,56 @@ Tests: `services/gateway/tests/project-change-log.test.ts` (28, real Postgres th
     sent), `RequisitionDetailFactoryJob.test.tsx` (tab hidden only for a lineless factory job) and `FactoryJobs.test.tsx`. 12 mutations
     (each rule undone in turn), all killed; the first runner printed nothing for the gateway ones (shell quoting), so they were rerun
     from Git Bash and the sources compared byte for byte afterwards. Related to #212, #178, #179, #180, #24.
+
+214. **A port that nginx owned only by luck, and a monitor that hid its own alarm behind a name.** 2026-12-15, 06:11 UTC: the
+    ERP site was down for about five minutes ("erp is showing offline but Sentinel is working fine"). Two separate faults.
+    (a) *nginx could not bind 443 because `tailscale serve` held it.* Ubuntu's unattended upgrade (nginx 1.28.3-2ubuntu1.14 to
+    .16 at 06:11:32) stopped and started nginx, and the start failed with `bind() to 0.0.0.0:443 failed (98: Address already in
+    use)`, five times, then `Failed`; nothing restarts a failed nginx by itself, so the site stayed down. The holder was
+    `tailscaled` (`ss -ltnp` showed `100.111.240.63%tailscale0:443`): on 2026-12-08 the Sentinel console was published with
+    `tailscale serve` on https:443, and a listener on the same port conflicts with nginx's wildcard `0.0.0.0:443` whenever nginx
+    has to bind AFTER it (the same Linux rule as #169: a wildcard bind fails while a specific-address listener exists). nginx had
+    survived earlier restarts (9 Dec) because it won the race for the port; the upgrade restart lost it. Fix: `tailscale serve
+    --https=443 off`, then `systemctl start nginx` (the https name `fnc-vps.tail78a701.ts.net` of Sentinel stops working; the
+    plain TCP forward on 100.111.240.63:8080 stays). Lesson: a second program that publishes a port on this host must not use
+    80 or 443 (use 8443 or another), and "it ran for days" proves nothing about a port it may not be able to take back. How to
+    spot it: `systemctl is-active nginx` says `failed`, `ss -ltnp | grep :443` lists something that is not nginx, `journalctl -u
+    nginx` shows `Address already in use`; after any package upgrade that touches nginx, check the site answers.
+    (b) *Sentinel saw the outage and said nothing.* Its probe history held four failed HTTP and four failed TLS checks for `erp`
+    (06:12 to 06:15), and no alert, because the same name `erp` was used for the HTTP, TLS and DNS probes and `probe_state` has
+    `name` as its only primary key: each round the three probes upsert the SAME row, the DNS probe (always up) writes last and
+    sets `consecutive_failures = 0`, so the row read "ok" while the history said "down". A name is not unique per kind in
+    `PROBES_*`; the config (`erp=...` three times) looked natural and the schema allowed it. Fix to make (not yet made when this
+    was written): different names per kind in `/etc/fnc-sentinel/sentinel.env`, and refuse a name repeated across kinds when the
+    config is loaded (or key the state by name AND kind). How to spot it: a probe whose latest state is ok while its
+    `probe_results` rows for the same name show `ok = false` in another kind. Related to #169, #168.
+
+215. **A refusal that is only a thrown error and an HTTP 200 leaves no trace, so probing for permission gates cannot be seen from
+    outside the gateway.** The GraphQL resolvers refuse a signed-in user with `throw new Error('Requires ...')` (about 60 wordings),
+    Apollo answers 200, and nothing logged it: nginx, Sentinel and the audit log all saw an ordinary request. A person trying every
+    gate in turn looked exactly like a person using the system. Fix (2026-12-23, `services/gateway/src/lib/permissionProbe.ts`, an
+    Apollo plugin registered in `app.ts`): every refusal of a signed-in user is written to `audit_log` (`PERMISSION_DENIED`,
+    `table_name` = `query.field` or `mutation.field`, message in `new_values`, address and browser), and a user refused on 15
+    DIFFERENT operations, or 300 times in all, within ten minutes is signed out (sessions deleted, the per-request session check
+    then refuses the token at once) and locked for 24 hours (`users.locked_until`, the same field the failed-login lock uses, so the
+    existing Unlock user button undoes it), with a `PERMISSION_PROBE_LOCKOUT` row. Sentinel reads the rows and warns at 5 different
+    operations or 100 refusals, and raises a critical alert for a lockout. Decisions worth keeping.
+    (a) *The lockout is done where the refusal is seen, never by Sentinel.* Sentinel reads the ERP through a read-only role; giving it
+    write access to sign people out would have turned the monitor into the most valuable thing on the server to attack.
+    (b) *Count DIFFERENT operations, not refusals.* A page that polls something its user may not read repeats one operation (20 an hour
+    is normal); probing hits many. The high total (300) catches one gate hammered with other people's record ids and is out of reach
+    of any polling. The response key is turned back into the real field name first, or a client could alias one field many ways to look
+    like many (or avoid looking like it) -- `realFieldName`, tested.
+    (c) *Never lock an administrator (system, company or module admin) or the person an administrator is impersonating*: both are
+    still recorded and alerted, and the kill switch is `system_config` `security.permission_probe_lockout` = `off`.
+    (d) *Classification is a list of wordings, so a test reads the whole gateway source* (`permission-probe.test.ts`): every message that
+    sounds access-related must be recognised as a refusal or be on the reviewed list of non-refusals (a bare `Unauthorized` is "not
+    signed in", `Cannot delete PO in status ...` is a business rule), and it fails when a new wording appears. The first run of the guard
+    flagged my own code comment ("throw new Error('Requires ...')" inside a comment): the scanner reads comments, so do not write error
+    examples in comments in the gateway.
+    (e) *Not baselined.* There was no history to calibrate on (nothing logged refusals), so the numbers are deliberately high and the
+    first week of `PERMISSION_DENIED` rows is the baseline: look at `SELECT user_id, count(*), count(DISTINCT table_name) FROM audit_log
+    WHERE action = 'PERMISSION_DENIED' GROUP BY 1` before lowering anything. The gateway counts in memory and is one process; a second
+    gateway instance would count half each and a restart forgets the window. A user locked this way sees the login's old wording
+    ("temporarily locked due to too many failed login attempts"), which is wrong for this case; changing that sentence is in the auth
+    service and was not done. Subscriptions (graphql-ws) use another server and are not covered. Related to #24, #48, #168.
