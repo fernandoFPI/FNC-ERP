@@ -37,8 +37,9 @@ export function factoryJobCreateProblem(input: {
 }
 
 /**
- * What is wrong with a factory job that is about to be submitted for approval, or null. It must be a factory job with a project and at
- * least one line, and every line needs a quantity above zero: the requester says WHAT is to be made and how much, the factory prices it.
+ * What is wrong with a factory job that is about to be submitted for approval, or null. It must be a factory job with a project. It
+ * carries no lines of its own (the purpose says what is to be made and the factory raises its own requisitions, playbook #213); a job
+ * made before that may still have some, and each of those needs a quantity above zero.
  */
 export function factoryJobSubmitProblem(
   req: { purpose: string | null; project_id: string | null },
@@ -46,7 +47,6 @@ export function factoryJobSubmitProblem(
 ): string | null {
   if (!isFactoryJob(req.purpose)) return 'Only a factory job is submitted for approval this way'
   if (!req.project_id) return 'A factory job must be tied to a project'
-  if (lines.length === 0) return 'A requisition needs at least one line'
   for (let i = 0; i < lines.length; i++) {
     if (!((Number(lines[i].qty_ordered) || 0) > 0)) {
       const name = lines[i].description ? ` (${lines[i].description})` : ''

@@ -265,13 +265,18 @@ export default function FactoryJobDetail() {
           </div>
         )}
       </Card>
-      <div style={{ height: 16 }} />
-      <Card>
-        <div style={{ padding: '12px 16px', fontWeight: 600, color: theme.textPrimary }}>
-          {t('factoryJob.linesHeading')}
-        </div>
-        <Table columns={lineColumns} data={lines} mobileCard />
-      </Card>
+      {/* A job carries no lines of its own (its purpose says what is to be made); only a job made before that still lists some */}
+      {lines.length > 0 && (
+        <>
+          <div style={{ height: 16 }} />
+          <Card>
+            <div style={{ padding: '12px 16px', fontWeight: 600, color: theme.textPrimary }}>
+              {t('factoryJob.linesHeading')}
+            </div>
+            <Table columns={lineColumns} data={lines} mobileCard />
+          </Card>
+        </>
+      )}
       {isFactorySide && (job.status === 'approved' || job.status === 'done') && (
         <>
           <div style={{ height: 16 }} />

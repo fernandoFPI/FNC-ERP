@@ -6673,3 +6673,28 @@ Tests: `services/gateway/tests/project-change-log.test.ts` (28, real Postgres th
     `PurchaseOrderFormDescriptionLimit.test.tsx`, a block in `AddReviewItemModal.test.tsx` and `printLongDescription.test.ts`; 22 mutations,
     all killed after four survivors were tightened (the filing check hidden by the apply check, a threshold derived from the constant it tests,
     the detail pages with no harness). Needs migration 364 on dev AND test (#11) and the gateway restarted. Related to #153, #54, #53.
+
+213. **A required field that the redesign made meaningless is still required: the factory job's lines.** After #212 the factory raises its
+    own requisitions for an accepted job, and the job's own lines were "only the description of what is to be made" (the comment on
+    `factoryJobSubmitProblem` said so), yet three things still demanded one: `createRequisition` ("A requisition needs at least one
+    line"), `factoryJobSubmitProblem` (the same sentence at submit) and the form's checklist item, so a person asking for a job had to
+    type a fake "Custom item, 1 pc" line, which read like a shopping list again (the user's screenshot of the Lines card on a factory job).
+    Nothing downstream read them: the invoice and the Done check use the linked requisitions (#212), the job page only listed them, and
+    approval snapshots nothing from an empty set. How to spot it: after changing what a thing IS, grep for every refusal and every
+    required input that was written for the old meaning (here `at least one line`, `checkLines`), and ask who reads the value.
+    Fix: a factory job carries no lines. Server: `createRequisition` lets a factory job through with none (every other purpose still
+    needs one; an omitted `lines` is read as empty) and `factoryJobSubmitProblem` no longer asks for one, but a line a job does carry
+    (an older job) still needs a quantity above zero. Web: the form hides the Lines card, drops the lines checklist item and the line
+    and quantity tiles, and sends `lines: []` even if lines were typed under another purpose first (the state is kept when the purpose
+    is switched, so the payload, not the card, must decide); the requisition page has no Lines tab for a factory job with no lines and
+    opens on the Conversation (`shownTab`, derived, because the initial tab state is set before the requisition has loaded); the job
+    page lists "What was asked for" only when the job has lines, and the purpose text above it stays the description. Older jobs that
+    have lines look exactly as before. Nothing else changes: no migration, no permission, the purpose is still required and is now the
+    only description. Not done: the printout of such a requisition still draws an empty table; the factory's own General Stock
+    requisitions are unaffected.
+    Tests: `services/gateway/tests/factory-job-requisition.test.ts` (a "no lines" block, real Postgres: created, submitted and approved on
+    a project and a purpose alone, lines left out, still needs project and purpose, other purposes still refused), web
+    `RequisitionFormFactoryJob.test.tsx` (no card, no checklist item, no tiles, `lines: []`, lines typed under another purpose are not
+    sent), `RequisitionDetailFactoryJob.test.tsx` (tab hidden only for a lineless factory job) and `FactoryJobs.test.tsx`. 12 mutations
+    (each rule undone in turn), all killed; the first runner printed nothing for the gateway ones (shell quoting), so they were rerun
+    from Git Bash and the sources compared byte for byte afterwards. Related to #212, #178, #179, #180, #24.

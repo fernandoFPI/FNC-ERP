@@ -238,13 +238,15 @@ describe('the rules in lib/factoryJob.ts', () => {
     expect(factoryJobCreateProblem({ ...ok, factoryCompanyId: null })).toMatch(/No factory company/)
   })
 
-  it('wants a project, a quantity above zero on every line and a factory job to submit it for approval', () => {
+  it('wants a project and a factory job to submit it for approval, and a quantity above zero on any line it has', () => {
     const ok = { purpose: 'factory_job', project_id: 'p' }
     const line = { description: 'Cabin', qty_ordered: '2' }
     expect(factoryJobSubmitProblem(ok, [line])).toBeNull()
     expect(factoryJobSubmitProblem({ ...ok, purpose: 'project' }, [line])).toMatch(/Only a factory job/)
     expect(factoryJobSubmitProblem({ ...ok, project_id: null }, [line])).toMatch(/project/)
-    expect(factoryJobSubmitProblem(ok, [])).toMatch(/at least one line/)
+    // a factory job carries no lines (playbook #213): none is fine
+    expect(factoryJobSubmitProblem(ok, [])).toBeNull()
+    expect(factoryJobSubmitProblem({ ...ok, project_id: null }, [])).toMatch(/project/)
     expect(factoryJobSubmitProblem(ok, [line, { description: 'Paint', qty_ordered: '0' }])).toMatch(/Line 2 \(Paint\) needs a quantity above zero/)
     expect(factoryJobSubmitProblem(ok, [{ description: null, qty_ordered: 'x' }])).toMatch(/Line 1 needs a quantity/)
   })
@@ -315,6 +317,46 @@ describe('creating a factory job', () => {
     await expect(
       pool.query(`UPDATE requisitions SET fulfilling_company_id=company_id WHERE id=$1`, [job.id]),
     ).rejects.toThrow(/requisitions_factory_job_shape_check/)
+  })
+})
+
+describe('a factory job with no lines (playbook #213)', () => {
+  it('is created, submitted and approved with a project and a purpose alone', async () => {
+    const job = await createJob({ lines: [] })
+    expect(job.status).toBe('draft')
+    expect(await lineIds(job.id)).toEqual([])
+    const reasonRow = await pool.query<{ reason: string }>(`SELECT reason FROM requisitions WHERE id=$1`, [job.id])
+    expect(reasonRow.rows[0]!.reason).toBe('A site cabin, 6 x 3 m, insulated')
+    expect((await submitJob(job.id)).status).toBe('pending_approval')
+    expect((await approveJob(job.id)).status).toBe('approved')
+    const jobs = await pool.query(`SELECT 1 FROM factory_jobs WHERE requisition_id=$1`, [job.id])
+    expect(jobs.rows.length).toBe(1)
+    // nothing to snapshot, nothing issued, nothing bought
+    const totals = await pool.query(`SELECT 1 FROM requisition_approved_totals WHERE requisition_id=$1`, [job.id])
+    expect(totals.rows.length).toBe(0)
+    const actions = (await logRows(job.id)).map((l) => l.action)
+    expect(actions).not.toContain('start_buying')
+  })
+
+  it('is created when the lines are left out altogether', async () => {
+    const job = await createJob({ lines: undefined })
+    expect(await lineIds(job.id)).toEqual([])
+  })
+
+  it('still needs a project and a written purpose', async () => {
+    await expect(createJob({ lines: [], project_id: undefined })).rejects.toThrow(/tied to a project/)
+    await expect(createJob({ lines: [], reason: '   ' })).rejects.toThrow(/purpose/)
+  })
+
+  it('is still refused for any other purpose: they need a line', async () => {
+    for (const purpose of ['stock', 'project', 'direct_supply'])
+      await expect(
+        M.createRequisition(
+          null,
+          { input: { purpose, project_id: requesterProjectId, reason: 'x', delivery_destination: 'jobsite', lines: [] } },
+          ctxFor('organizer', REQUESTER, 'system_admin') as never,
+        ),
+      ).rejects.toThrow(/needs at least one line/)
   })
 })
 

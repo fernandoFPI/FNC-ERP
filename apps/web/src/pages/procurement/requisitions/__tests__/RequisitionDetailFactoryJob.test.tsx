@@ -59,6 +59,9 @@ vi.mock('../../../../components/inventory/EntityAttachments', () => ({
 vi.mock('../../../../components/procurement/FactoryJobCard', () => ({
   FactoryJobCard: () => null,
 }))
+vi.mock('../../../../components/procurement/ConversationTab', () => ({
+  ConversationTab: () => <div data-testid="conversation" />,
+}))
 
 const line = (id: string, n: number, description: string) => ({
   id,
@@ -85,12 +88,14 @@ interface Opts {
   purpose?: string
   callerCanApprove?: boolean
   factoryJob?: { id: string; job_number: string; status: string } | null
+  noLines?: boolean
 }
 function mockReq({
   status = 'draft',
   purpose = 'factory_job',
   callerCanApprove = false,
   factoryJob = null,
+  noLines = false,
 }: Opts = {}) {
   mockUseQuery.mockImplementation((doc: unknown) => {
     const op = (
@@ -134,7 +139,9 @@ function mockReq({
           factory_job: factoryJob,
           organizer_check: null,
           currencyTotals: [],
-          lines: [line('line-1', 1, 'Steel frame'), line('line-2', 2, 'Special paint')],
+          lines: noLines
+            ? []
+            : [line('line-1', 1, 'Steel frame'), line('line-2', 2, 'Special paint')],
           approval_log: [],
           edit_requests: [],
           review: null,
@@ -275,5 +282,42 @@ describe('a requisition raised for a factory job', () => {
   it('shows nothing on a requisition that was not raised for one', async () => {
     await open({ purpose: 'stock' })
     expect(screen.queryByTestId('for-factory-job-badge')).toBeNull()
+  })
+})
+
+describe('a factory job with no lines (playbook #213)', () => {
+  const tabButtons = () => screen.queryAllByRole('button', { name: /^(lines|conversation|edit requests)/i }).map((b) => b.textContent)
+
+  it('has no Lines tab and opens on the conversation', async () => {
+    await open({ noLines: true })
+    expect(screen.queryByRole('button', { name: /^lines$/i })).toBeNull()
+    expect(screen.getByRole('button', { name: /^conversation/i })).toBeInTheDocument()
+    expect(screen.getByTestId('conversation')).toBeInTheDocument()
+    // no table of lines, no empty one
+    expect(document.querySelector('table')).toBeNull()
+    expect(tabButtons().length).toBeGreaterThan(0)
+  })
+
+  it('still offers Submit for approval to its owner', async () => {
+    await open({ noLines: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Submit for approval' }))
+    expect(h.mutations.get('SubmitRequisitionFactoryJob')).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the Lines tab for an older job that has lines', async () => {
+    await open()
+    expect(screen.getByRole('button', { name: /^lines$/i })).toBeInTheDocument()
+    expect(document.querySelector('table')).not.toBeNull()
+    expect(screen.queryByTestId('conversation')).toBeNull()
+  })
+
+  it('keeps the Lines tab for an ordinary requisition', async () => {
+    await open({ purpose: 'project' })
+    expect(screen.getByRole('button', { name: /^lines$/i })).toBeInTheDocument()
+  })
+
+  it('does not hide the Lines tab of an ordinary requisition that has none', async () => {
+    await open({ purpose: 'project', noLines: true })
+    expect(screen.getByRole('button', { name: /^lines$/i })).toBeInTheDocument()
   })
 })

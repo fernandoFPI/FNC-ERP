@@ -643,12 +643,15 @@ export default function RequisitionForm() {
         })
       }
     }
-    requirements.push({
-      id: 'lines',
-      label: t('req.form.checkLines'),
-      message: t('req.form.addAtLeastOneLine'),
-      done: realLines.length > 0,
-    })
+    // A factory job has no lines: the purpose above says what is to be made and the factory raises its own requisitions
+    if (!isFactoryJob) {
+      requirements.push({
+        id: 'lines',
+        label: t('req.form.checkLines'),
+        message: t('req.form.addAtLeastOneLine'),
+        done: realLines.length > 0,
+      })
+    }
     // With no pricing step after a direct supply, the typed estimate is the only price the approver will see.
     if (isDirectSupply && !isTourMode) {
       requirements.push({
@@ -816,7 +819,8 @@ export default function RequisitionForm() {
         notes: notes || undefined,
         reason: asksReason ? reason.trim() || undefined : undefined,
         expected_delivery_date: expectedDeliveryDate || undefined,
-        lines: realLines.map((l) => ({
+        // a factory job says what is to be made in its purpose, so it carries no lines
+        lines: (isFactoryJob ? [] : realLines).map((l) => ({
           product_id: l.product_id || undefined,
           description: l.description,
           qty: parseFloat(l.qty) || 0,
@@ -1231,7 +1235,7 @@ export default function RequisitionForm() {
               </Card>
 
               {/* An advance is one amount and a reason, so it has no lines to enter. */}
-              {purpose !== 'advance' && (
+              {purpose !== 'advance' && !isFactoryJob && (
                 <Card data-tour="req-lines-card">
                   <div style={{ padding: '16px 20px', borderBottom: `1px solid ${theme.border}` }}>
                     <SectionTitle step={3}>{t('req.form.lines')}</SectionTitle>
@@ -1300,12 +1304,20 @@ export default function RequisitionForm() {
                           { label: t('req.form.total'), value: `${expenseTotal.toLocaleString()} ${cashCurrency}` },
                         ]
                       : [
-                          { label: t('req.form.lineItems'), value: String(realLines.length) },
-                          { label: t('req.form.totalQty'), value: totalQty.toLocaleString() },
-                            // nothing is priced on a factory job
+                            // a factory job has no lines and nothing priced: only its priority is summed up
                             ...(isFactoryJob
                               ? []
-                              : [{ label: t('req.form.estTotal'), value: estTotalLabel }]),
+                              : [
+                                  {
+                                    label: t('req.form.lineItems'),
+                                    value: String(realLines.length),
+                                  },
+                                  {
+                                    label: t('req.form.totalQty'),
+                                    value: totalQty.toLocaleString(),
+                                  },
+                                  { label: t('req.form.estTotal'), value: estTotalLabel },
+                                ]),
                             {
                             label: t('req.form.priority'),
                             value: priority.charAt(0).toUpperCase() + priority.slice(1),

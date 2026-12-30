@@ -38175,7 +38175,10 @@ const phase5MutationResolvers = {
     if (!ctx.auth) throw new Error('Unauthorized')
     await requirePermGW(ctx.auth, 'procurement.po.edit', 'edit')
     const i = args.input
-    if (!i.lines || i.lines.length === 0) throw new Error('A requisition needs at least one line')
+    // A factory job says what is to be made in its purpose and carries no lines (playbook #213); every other requisition needs one.
+    if ((!i.lines || i.lines.length === 0) && !isFactoryJob(i.purpose))
+      throw new Error('A requisition needs at least one line')
+    i.lines = i.lines ?? []
     // a long pasted description is refused with a plain message, not the database's (playbook #211)
     assertPOLineDescriptions(i.lines)
     const reasonCheck = requisitionReason(i.purpose, i.reason)

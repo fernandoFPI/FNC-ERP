@@ -232,6 +232,13 @@ describe('one job', () => {
     expect(screen.queryByRole('button', { name: 'Mark as done' })).not.toBeInTheDocument()
   })
 
+  it('lists no lines for a job that has none: the purpose is what was asked for', async () => {
+    renderDetail([jobMock(detail({ lines: [] }))])
+    expect(await screen.findByText('A site cabin, insulated')).toBeInTheDocument()
+    expect(screen.queryByText('What was asked for')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Accept the job' })).toBeInTheDocument()
+  })
+
   it('shows no buttons to someone who may not decide, and says it is read only', async () => {
     renderDetail([jobMock(detail({ caller_can_manage: false }))])
     await screen.findByText('Steel plate')

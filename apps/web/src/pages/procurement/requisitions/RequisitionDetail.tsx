@@ -980,6 +980,9 @@ export default function RequisitionDetail() {
   // approver, who sees the Est. Unit Price typed at creation; the pricing columns below would only ever be empty.
   const isDirectSupply = req.purpose === DIRECT_SUPPLY_PURPOSE
   const isFactoryJob = req.purpose === FACTORY_JOB_PURPOSE
+  // A factory job carries no lines: its purpose says what is to be made (playbook #213), so there is no Lines tab to open
+  const hidesLinesTab = isFactoryJob && req.lines.length === 0
+  const shownTab: Tab = hidesLinesTab && activeTab === 'lines' ? 'log' : activeTab
   const canSubmitDraft = isSystemLevel || isOrganizer
   // Deliberately NOT isOrganizer — only a Store Keeper (or admin) can
   // confirm inventory check, even for your own requisition.
@@ -2558,12 +2561,12 @@ export default function RequisitionDetail() {
             <TabBar
               readable
               tabs={[
-                { key: 'lines', label: t('req.detail.lines') },
+                ...(hidesLinesTab ? [] : [{ key: 'lines', label: t('req.detail.lines') }]),
                 {
                   key: 'log',
                   label: t('convo.tab'),
                   // reading the conversation clears it, so the badge only shows while another tab is open
-                  badge: activeTab === 'log' ? undefined : conversationAttention || undefined,
+                  badge: shownTab === 'log' ? undefined : conversationAttention || undefined,
                 },
                 {
                   key: 'changes',
@@ -2573,14 +2576,14 @@ export default function RequisitionDetail() {
                     undefined,
                 },
               ]}
-              active={activeTab}
+              active={shownTab}
               onChange={(key) => {
                 setActiveTab(key as Tab)
               }}
             />
           </div>
 
-          {activeTab === 'lines' && (
+          {shownTab === 'lines' && (
             <Card
               style={
                 isPhone
@@ -2847,7 +2850,7 @@ export default function RequisitionDetail() {
             </Card>
           )}
 
-          {activeTab === 'log' && (
+          {shownTab === 'log' && (
             <ConversationTab
               docType="requisition"
               docId={req.id}
@@ -2866,7 +2869,7 @@ export default function RequisitionDetail() {
             />
           )}
 
-          {activeTab === 'changes' &&
+          {shownTab === 'changes' &&
             (() => {
               const hasPendingEdit = (req.edit_requests ?? []).some((r) => r.status === 'pending')
 

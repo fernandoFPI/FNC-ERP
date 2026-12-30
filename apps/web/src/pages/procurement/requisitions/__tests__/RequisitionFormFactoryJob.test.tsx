@@ -175,16 +175,24 @@ describe('RequisitionForm: purpose Factory Job', () => {
     expect(selects(container).some((s) => s.querySelector('option[value="jobsite"]'))).toBe(false)
   })
 
-  it('has no price: the requester says what to make and the factory prices it', () => {
+  it('has no lines and no price: the purpose says what to make and the factory prices it', () => {
     const { container } = chooseFactoryJob()
     expect(screen.queryByText(t('req.form.estUnitPrice'))).not.toBeInTheDocument()
     expect(screen.queryByText(t('req.form.estTotal'))).not.toBeInTheDocument()
-    // the only number box of a line is its quantity
-    expect(container.querySelectorAll('tbody input[type="number"]').length).toBe(1)
-    // another purpose still has both
+    // the Lines card, its Add Line button and every line box are gone
+    expect(container.querySelector('[data-tour="req-lines-card"]')).toBeNull()
+    expect(screen.queryByText(t('req.form.lines'))).not.toBeInTheDocument()
+    expect(screen.queryAllByPlaceholderText('Description')).toHaveLength(0)
+    expect(screen.queryByRole('button', { name: /add line/i })).not.toBeInTheDocument()
+    // the summary does not count lines or quantity either
+    expect(screen.queryByText(t('req.form.lineItems'))).not.toBeInTheDocument()
+    expect(screen.queryByText(t('req.form.totalQty'))).not.toBeInTheDocument()
+    // another purpose still has the card, the price and the totals
     choosePurpose(t('req.form.projectSupply'))
+    expect(container.querySelector('[data-tour="req-lines-card"]')).not.toBeNull()
     expect(screen.getByText(t('req.form.estUnitPrice'))).toBeInTheDocument()
     expect(screen.getByText(t('req.form.estTotal'))).toBeInTheDocument()
+    expect(screen.getByText(t('req.form.lineItems'))).toBeInTheDocument()
   })
 
   it('asks for the purpose, like General Stock and Project Supply', () => {
@@ -204,7 +212,6 @@ describe('RequisitionForm: purpose Factory Job', () => {
 
   it('does not create one with no project', () => {
     chooseFactoryJob('/procurement/requisitions/new')
-    typeLine('Steel frame')
     typeReason('A frame for the gate')
     submit()
     expect(createRequisition).not.toHaveBeenCalled()
@@ -213,7 +220,6 @@ describe('RequisitionForm: purpose Factory Job', () => {
 
   it('does not create one with no written purpose', () => {
     chooseFactoryJob()
-    typeLine('Steel frame')
     submit()
     expect(createRequisition).not.toHaveBeenCalled()
     expect(toasts()).toContain(t('req.form.pleaseWriteThePurpose'))
@@ -223,17 +229,29 @@ describe('RequisitionForm: purpose Factory Job', () => {
     expect(createRequisition).not.toHaveBeenCalled()
   })
 
-  it('does not create one with no lines', () => {
+  it('is created with a project and a purpose alone: no line is asked for or sent', () => {
     chooseFactoryJob()
     typeReason('A frame for the gate')
     submit()
-    expect(createRequisition).not.toHaveBeenCalled()
-    expect(toasts()).toContain(t('req.form.addAtLeastOneLine'))
+    expect(toasts()).not.toContain(t('req.form.addAtLeastOneLine'))
+    expect(createRequisition).toHaveBeenCalledTimes(1)
+    expect(sentInput().lines).toEqual([])
+  })
+
+  it('does not send lines typed under another purpose', () => {
+    mount()
+    choosePurpose(t('req.form.projectSupply'))
+    typeLine('Steel frame')
+    choosePurpose(t('req.form.factoryJob'))
+    typeReason('A frame for the gate')
+    submit()
+    expect(createRequisition).toHaveBeenCalledTimes(1)
+    expect(sentInput().purpose).toBe('factory_job')
+    expect(sentInput().lines).toEqual([])
   })
 
   it('sends the purpose, the project and the trimmed purpose text, and no destination or currency', () => {
     chooseFactoryJob()
-    typeLine('Steel frame')
     typeReason('  A frame for the gate  ')
     submit()
     expect(createRequisition).toHaveBeenCalledTimes(1)
@@ -242,14 +260,14 @@ describe('RequisitionForm: purpose Factory Job', () => {
     expect(input.project_id).toBe('proj-1')
     expect(input.reason).toBe('A frame for the gate')
     expect(input.delivery_destination).toBeUndefined()
-    expect(input.lines[0].requested_currency_code).toBeUndefined()
+    expect(input.lines).toEqual([])
   })
 
-  it('lists the project, the purpose and the lines as what is still to do', () => {
+  it('lists the project and the purpose, not lines, as what is still to do', () => {
     chooseFactoryJob('/procurement/requisitions/new')
     expect(screen.getByText(t('req.form.checkProject'))).toBeInTheDocument()
     expect(screen.getByText(t('req.form.checkReason'))).toBeInTheDocument()
-    expect(screen.getByText(t('req.form.checkLines'))).toBeInTheDocument()
+    expect(screen.queryByText(t('req.form.checkLines'))).not.toBeInTheDocument()
     expect(screen.queryByText(t('req.form.checkDestination'))).not.toBeInTheDocument()
   })
 
